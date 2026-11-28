@@ -3,30 +3,30 @@
   "request": "IMRAM_20261123_1910_SCHEDULED.json",
   "query": "Имрам как правильно формулировать желание конечный результат",
   "knowledge_tag": "IMRAM",
-  "generated_at": "2026-11-28T00:01:27.881717+00:00",
+  "generated_at": "2026-11-28T22:30:11.509538+00:00",
   "videos": [
     {
-      "video_id": "U2YERsND90E",
-      "url": "https://www.youtube.com/watch?v=U2YERsND90E",
-      "title": "Ваше представление о мире сразу изменится / Как легко получать желаемое, зная законы мироздания?",
+      "video_id": "a8XcgOxE8G8",
+      "url": "https://www.youtube.com/watch?v=a8XcgOxE8G8",
+      "title": "Если вы еще не встретили своего человека, посмотрите это видео",
       "channel": "Имрам Крийя - Йога",
-      "duration": 1335,
+      "duration": 1161,
       "timestamp": null,
-      "query": "Имрам состояние исполненного желания",
+      "query": "Имрам как правильно формулировать желание конечный результат shorts",
       "kind": "video",
-      "transcript": "transcripts/2026-11-28_IMRAM_video_U2YERsND90E.md",
+      "transcript": "transcripts/2026-11-28_IMRAM_video_a8XcgOxE8G8.md",
       "method": "FreeTranscriptAPI"
     },
     {
-      "video_id": "FMs8Mb8Llt0",
-      "url": "https://www.youtube.com/watch?v=FMs8Mb8Llt0",
-      "title": "Эти фразы привлекают счастливые события мгновенно. Всемогущие слова",
+      "video_id": "V8e5BJnH3VU",
+      "url": "https://www.youtube.com/watch?v=V8e5BJnH3VU",
+      "title": "ДУХОВНЫЙ УЧИТЕЛЬ: «Сделай Это Перед Сном, Ты Удивишься Как Быстро Решаться Проблемы»",
       "channel": "Имрам Крийя - Йога",
-      "duration": 971,
+      "duration": 673,
       "timestamp": null,
-      "query": "Имрам состояние исполненного желания",
+      "query": "Имрам как правильно формулировать желание конечный результат shorts",
       "kind": "video",
-      "transcript": "transcripts/2026-11-28_IMRAM_video_FMs8Mb8Llt0.md",
+      "transcript": "transcripts/2026-11-28_IMRAM_video_V8e5BJnH3VU.md",
       "method": "FreeTranscriptAPI"
     }
   ],
@@ -36,6 +36,12 @@
       "url": "",
       "title": "Имрам визуализация желаемого как будто уже есть shorts",
       "error": "no results"
+    },
+    {
+      "video_id": "cSniq0k6tSE",
+      "url": "https://www.youtube.com/watch?v=cSniq0k6tSE",
+      "title": "🕉️ Музыка, открывающая сердца… #музыка",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=cSniq0k6tSE! This is most likely caused by:\n\nThe video is unplayable for the following reason: This content isn’t available.\n\nIf you are sure that the described cause is not responsible for this error and that a transcript should be retrievable, please create an issue at https://github.com/jdepoix/youtube-transcript-api/issues. Please add which version of youtube_transcript_api you are using and provide the information needed to replicate the error. Also make sure that there are no open issues which already describe your problem! | transcript_ai: HTTP Error 401: Unauthorized | free_api: HTTP Error 404: Not Found"
     }
   ]
 }

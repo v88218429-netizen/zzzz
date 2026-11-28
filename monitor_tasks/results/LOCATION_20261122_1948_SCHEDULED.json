@@ -3,42 +3,54 @@
   "request": "LOCATION_20261122_1948_SCHEDULED.json",
   "query": "лучшие места для жизни с семьей предпринимателю Россия 2026",
   "knowledge_tag": "LOCATION",
-  "generated_at": "2026-11-28T00:01:59.887014+00:00",
+  "generated_at": "2026-11-28T22:30:41.595189+00:00",
   "videos": [
     {
-      "video_id": "u0TgXCfpWX4",
-      "url": "https://www.youtube.com/watch?v=u0TgXCfpWX4",
-      "title": "Мир НЕ БУДЕТ прежним! Где жить и покупать недвижимость, чтобы не потерять всё в ближайшие 5 лет?",
-      "channel": "Артур Васильев ",
-      "duration": 3540,
-      "timestamp": null,
-      "query": "лучшие места для жизни с семьей предпринимателю Россия 2026",
-      "kind": "video",
-      "transcript": "transcripts/2026-11-28_LOCATION_video_u0TgXCfpWX4.md",
-      "method": "FreeTranscriptAPI"
-    },
-    {
-      "video_id": "gqwlMilOejQ",
-      "url": "https://www.youtube.com/watch?v=gqwlMilOejQ",
-      "title": "Жизнь в 70 лет. Уехали из России в Грузию.",
-      "channel": "Alexander Short",
-      "duration": 2289,
+      "video_id": "HthGe4bMMsY",
+      "url": "https://www.youtube.com/watch?v=HthGe4bMMsY",
+      "title": "САМЫЙ УЮТНЫЙ БАССЕЙН В РОССИИ. Вода 32°C, сауна и наблюдение за самолётами. Grace Global.!",
+      "channel": "Путешествия бизнесмена",
+      "duration": 236,
       "timestamp": null,
       "query": "лучшие места для жизни с семьей предпринимателю Россия 2026 shorts",
       "kind": "video",
-      "transcript": "transcripts/2026-11-28_LOCATION_video_gqwlMilOejQ.md",
+      "transcript": "transcripts/2026-11-28_LOCATION_video_HthGe4bMMsY.md",
       "method": "FreeTranscriptAPI"
     },
     {
-      "video_id": "HALkTGdpDDA",
-      "url": "https://www.youtube.com/watch?v=HALkTGdpDDA",
-      "title": "Are universities abroad CLOSED to Russians? The reality of 2026",
-      "channel": "Канал о хорошей жизни | Сила прошлого and ОБРАЗОВАНИЕ ЗА РУБЕЖОМ 🌍🎓",
-      "duration": 386,
+      "video_id": "_C8peZGM900",
+      "url": "https://www.youtube.com/watch?v=_C8peZGM900",
+      "title": "⚠️ Сербия 2026: вся правда о жизни русских. Цены, ВНЖ и подводные камни",
+      "channel": "МУЛЬТИЧЕЛ",
+      "duration": 2599,
       "timestamp": null,
       "query": "лучшие места для жизни с семьей предпринимателю Россия 2026 shorts",
       "kind": "video",
-      "transcript": "transcripts/2026-11-28_LOCATION_video_HALkTGdpDDA.md",
+      "transcript": "transcripts/2026-11-28_LOCATION_video__C8peZGM900.md",
+      "method": "FreeTranscriptAPI"
+    },
+    {
+      "video_id": "35Gmr5aQml4",
+      "url": "https://www.youtube.com/watch?v=35Gmr5aQml4",
+      "title": "НОВОСИБИРСК — ЛУЧШИЙ город в мире. ВИКТОР ТОЛОКОНСКИЙ о перспективах развития региона и своей мечте",
+      "channel": "Привет! Чем занимаешься? | ПЧЗ подкаст",
+      "duration": 4598,
+      "timestamp": null,
+      "query": "лучшие места для жизни с семьей предпринимателю Россия 2026 shorts",
+      "kind": "video",
+      "transcript": "transcripts/2026-11-28_LOCATION_video_35Gmr5aQml4.md",
+      "method": "FreeTranscriptAPI"
+    },
+    {
+      "video_id": "5mLAZXG29kU",
+      "url": "https://www.youtube.com/watch?v=5mLAZXG29kU",
+      "title": "Super Hosts | Yates Family | BlackRock Financial wellbeing stories",
+      "channel": "BlackRock",
+      "duration": 70,
+      "timestamp": null,
+      "query": "remote entrepreneur best places to live family shorts",
+      "kind": "short",
+      "transcript": "transcripts/2026-11-28_LOCATION_short_5mLAZXG29kU.md",
       "method": "FreeTranscriptAPI"
     }
   ],
@@ -47,19 +59,13 @@
       "video_id": "kWRoREpyYFk",
       "url": "https://www.youtube.com/watch?v=kWRoREpyYFk",
       "title": "Продажа дома в станице Натухаевская",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=kWRoREpyYFk! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=kWRoREpyYFk! This is most likely caused by:\n\nThe video is unplayable for the following reason: This content isn’t available.\n\nIf you are sure that the described cause is not responsible for this error and that a transcript should be retrievable, please create an issue at https://github.com/jdepoix/youtube-transcript-api/issues. Please add which version of youtube_transcript_api you are using and provide the information needed to replicate the error. Also make sure that there are no open issues which already describe your problem! | transcript_ai: HTTP Error 401: Unauthorized | free_api: HTTP Error 404: Not Found"
     },
     {
-      "video_id": "SYsTDKjF8u8",
-      "url": "https://www.youtube.com/watch?v=SYsTDKjF8u8",
-      "title": "Дом в хуторе Семигорский/80м2 на 4,5 сотках /т. 8 966 767 6868 Максим/🔽🔽🔽НИЖЕ ПОЛЕЗНАЯ ИНФОРМАЦИЯ🔽🔽🔽",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=SYsTDKjF8u8! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
-    },
-    {
-      "video_id": "450LrjcURUI",
-      "url": "https://www.youtube.com/watch?v=450LrjcURUI",
-      "title": "Зажигательный танец уборщицы в Хабаровске",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=450LrjcURUI! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+      "video_id": "-a2OBr1aBv8",
+      "url": "https://www.youtube.com/watch?v=-a2OBr1aBv8",
+      "title": "No Interview Remote Jobs That Pay $5,000+ Monthly | Always Hiring in 2025",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=-a2OBr1aBv8! This is most likely caused by:\n\nThe video is unplayable for the following reason: This content isn’t available.\n\nIf you are sure that the described cause is not responsible for this error and that a transcript should be retrievable, please create an issue at https://github.com/jdepoix/youtube-transcript-api/issues. Please add which version of youtube_transcript_api you are using and provide the information needed to replicate the error. Also make sure that there are no open issues which already describe your problem! | transcript_ai: HTTP Error 401: Unauthorized | free_api: HTTP Error 404: Not Found"
     }
   ]
 }
