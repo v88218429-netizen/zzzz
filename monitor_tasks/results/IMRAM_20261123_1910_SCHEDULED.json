@@ -3,30 +3,30 @@
   "request": "IMRAM_20261123_1910_SCHEDULED.json",
   "query": "Имрам как правильно формулировать желание конечный результат",
   "knowledge_tag": "IMRAM",
-  "generated_at": "2026-11-28T22:30:11.509538+00:00",
+  "generated_at": "2026-11-29T22:40:22.020370+00:00",
   "videos": [
     {
-      "video_id": "a8XcgOxE8G8",
-      "url": "https://www.youtube.com/watch?v=a8XcgOxE8G8",
-      "title": "Если вы еще не встретили своего человека, посмотрите это видео",
+      "video_id": "gqTRhzZZZgg",
+      "url": "https://www.youtube.com/watch?v=gqTRhzZZZgg",
+      "title": "Как понять, для чего ВЫ пришли в ЭТОТ МИР? Шаги к пониманию себя и достижению целей",
       "channel": "Имрам Крийя - Йога",
-      "duration": 1161,
+      "duration": 893,
       "timestamp": null,
-      "query": "Имрам как правильно формулировать желание конечный результат shorts",
+      "query": "Имрам как правильно формулировать желание конечный результат",
       "kind": "video",
-      "transcript": "transcripts/2026-11-28_IMRAM_video_a8XcgOxE8G8.md",
+      "transcript": "transcripts/2026-11-29_IMRAM_video_gqTRhzZZZgg.md",
       "method": "FreeTranscriptAPI"
     },
     {
-      "video_id": "V8e5BJnH3VU",
-      "url": "https://www.youtube.com/watch?v=V8e5BJnH3VU",
-      "title": "ДУХОВНЫЙ УЧИТЕЛЬ: «Сделай Это Перед Сном, Ты Удивишься Как Быстро Решаться Проблемы»",
+      "video_id": "fnLt_cYCsKY",
+      "url": "https://www.youtube.com/watch?v=fnLt_cYCsKY",
+      "title": "Здоровье тела и души. Как открыть забытые знания | Что объединяет йогу и русские традиции",
       "channel": "Имрам Крийя - Йога",
-      "duration": 673,
+      "duration": 8870,
       "timestamp": null,
-      "query": "Имрам как правильно формулировать желание конечный результат shorts",
+      "query": "Имрам состояние исполненного желания",
       "kind": "video",
-      "transcript": "transcripts/2026-11-28_IMRAM_video_V8e5BJnH3VU.md",
+      "transcript": "transcripts/2026-11-29_IMRAM_video_fnLt_cYCsKY.md",
       "method": "FreeTranscriptAPI"
     }
   ],
@@ -36,12 +36,6 @@
       "url": "",
       "title": "Имрам визуализация желаемого как будто уже есть shorts",
       "error": "no results"
-    },
-    {
-      "video_id": "cSniq0k6tSE",
-      "url": "https://www.youtube.com/watch?v=cSniq0k6tSE",
-      "title": "🕉️ Музыка, открывающая сердца… #музыка",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=cSniq0k6tSE! This is most likely caused by:\n\nThe video is unplayable for the following reason: This content isn’t available.\n\nIf you are sure that the described cause is not responsible for this error and that a transcript should be retrievable, please create an issue at https://github.com/jdepoix/youtube-transcript-api/issues. Please add which version of youtube_transcript_api you are using and provide the information needed to replicate the error. Also make sure that there are no open issues which already describe your problem! | transcript_ai: HTTP Error 401: Unauthorized | free_api: HTTP Error 404: Not Found"
     }
   ]
 }

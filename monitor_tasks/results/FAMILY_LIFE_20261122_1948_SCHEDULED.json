@@ -3,42 +3,54 @@
   "request": "FAMILY_LIFE_20261122_1948_SCHEDULED.json",
   "query": "семейная жизнь предпринимателя как совмещать бизнес и семью",
   "knowledge_tag": "FAMILY",
-  "generated_at": "2026-11-28T22:29:23.672717+00:00",
+  "generated_at": "2026-11-29T22:39:40.616648+00:00",
   "videos": [
     {
-      "video_id": "PsLDkrj-F_0",
-      "url": "https://www.youtube.com/watch?v=PsLDkrj-F_0",
-      "title": "Как совмещать бизнес и материнство: опыт основателя премиального бренда Persve",
-      "channel": "Доктор Юрьева",
-      "duration": 2980,
+      "video_id": "vLVHGFuJM2A",
+      "url": "https://www.youtube.com/watch?v=vLVHGFuJM2A",
+      "title": "КАК СОВМЕЩАТЬ СЕМЬЮ И БИЗНЕС, НЕ ЗАБЫВАЯ О СЕБЕ. Многодетные мамы Елена Карнеева и Мария Гинзбург",
+      "channel": "МАРИЯ ПРО",
+      "duration": 4730,
       "timestamp": null,
       "query": "семейная жизнь предпринимателя как совмещать бизнес и семью",
       "kind": "video",
-      "transcript": "transcripts/2026-11-28_FAMILY_LIFE_video_PsLDkrj-F_0.md",
+      "transcript": "transcripts/2026-11-29_FAMILY_LIFE_video_vLVHGFuJM2A.md",
       "method": "FreeTranscriptAPI"
     },
     {
-      "video_id": "fGE-Zit3O8s",
-      "url": "https://www.youtube.com/watch?v=fGE-Zit3O8s",
-      "title": "МАТЕРИНСТВО И БИЗНЕС, КАК СОВМЕСТИТЬ? ДАРЬЯ КИРИЛЛОВА #7 ВЫПУСК LASH AND BROW БИЗНЕС: ВЗГЛЯД ИЗНУТРИ",
-      "channel": "Elvira Samolova",
-      "duration": 2897,
+      "video_id": "Krp_8ZYdibw",
+      "url": "https://www.youtube.com/watch?v=Krp_8ZYdibw",
+      "title": "Бизнес  и семья.   Реально ли совмещать?",
+      "channel": "Мастерская магнитов",
+      "duration": 1321,
       "timestamp": null,
       "query": "семейная жизнь предпринимателя как совмещать бизнес и семью",
       "kind": "video",
-      "transcript": "transcripts/2026-11-28_FAMILY_LIFE_video_fGE-Zit3O8s.md",
+      "transcript": "transcripts/2026-11-29_FAMILY_LIFE_video_Krp_8ZYdibw.md",
       "method": "FreeTranscriptAPI"
     },
     {
-      "video_id": "biVXx6B_VeI",
-      "url": "https://www.youtube.com/watch?v=biVXx6B_VeI",
-      "title": "Content creators on entrepreneurship, parenting and building trust and joy",
-      "channel": "ABC News",
-      "duration": 173,
+      "video_id": "A4W6MDwi6ak",
+      "url": "https://www.youtube.com/watch?v=A4W6MDwi6ak",
+      "title": "Как совмещать бизнес, спорт и семью",
+      "channel": "INNOVATOR",
+      "duration": 163,
       "timestamp": null,
-      "query": "family entrepreneur parenting schedule",
+      "query": "семейная жизнь предпринимателя как совмещать бизнес и семью",
       "kind": "short",
-      "transcript": "transcripts/2026-11-28_FAMILY_LIFE_short_biVXx6B_VeI.md",
+      "transcript": "transcripts/2026-11-29_FAMILY_LIFE_short_A4W6MDwi6ak.md",
+      "method": "FreeTranscriptAPI"
+    },
+    {
+      "video_id": "2uZhpRvvVM4",
+      "url": "https://www.youtube.com/watch?v=2uZhpRvvVM4",
+      "title": "the power of CHOICE (a short film to motivate you)",
+      "channel": "Anna Engelschall",
+      "duration": 141,
+      "timestamp": null,
+      "query": "family entrepreneur parenting schedule shorts",
+      "kind": "short",
+      "transcript": "transcripts/2026-11-29_FAMILY_LIFE_short_2uZhpRvvVM4.md",
       "method": "FreeTranscriptAPI"
     }
   ],
@@ -47,7 +59,7 @@
       "video_id": "VEdS1mMONpI",
       "url": "https://www.youtube.com/watch?v=VEdS1mMONpI",
       "title": "СЕМЬЯ И БИЗНЕС! Как Совмещать? Зарабатываю Больше Мужа!",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=VEdS1mMONpI! This is most likely caused by:\n\nThe video is unplayable for the following reason: This content isn’t available.\n\nIf you are sure that the described cause is not responsible for this error and that a transcript should be retrievable, please create an issue at https://github.com/jdepoix/youtube-transcript-api/issues. Please add which version of youtube_transcript_api you are using and provide the information needed to replicate the error. Also make sure that there are no open issues which already describe your problem! | transcript_ai: HTTP Error 401: Unauthorized | free_api: HTTP Error 404: Not Found"
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=VEdS1mMONpI! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     }
   ]
 }
