@@ -650,7 +650,25 @@ if ozon_archive_marker not in source and "OZON_ARCHIVE_IDEMPOTENCY_V2" not in so
   return payload.length;
 }"""
 
-    source = replace_exact(source, archive_old, archive_new, 1, "Ozon archive idempotency")
+    archive_v2_anchor = "  var operationKey='OZON_ARCHIVE_V2_'+sellmonitorGithubOzonHash_({target:String(target),range:String(rangeA1),rows:oldRows});"
+    archive_v2_shape = (
+        "var operationKey='OZON_ARCHIVE_V2_'",
+        "function saveState()",
+        "function makeChunks_(rows)",
+        "function rowMatches_",
+        "OZON_ARCHIVE_PART_VERIFIED="
+    )
+    if archive_old in source:
+        source = replace_exact(source, archive_old, archive_new, 1, "Ozon archive idempotency")
+    elif source.count(archive_v2_anchor) == 1 and all(marker in source for marker in archive_v2_shape):
+        source = replace_exact(
+            source, archive_v2_anchor,
+            "  /* OZON_ARCHIVE_IDEMPOTENCY_V2 */\\n" + archive_v2_anchor,
+            1, "Ozon archive v2 marker"
+        )
+        print("OZON_ARCHIVE_IDEMPOTENCY_V2=verified_existing")
+    else:
+        raise SystemExit("Ozon archive migration anchor changed: no recognized V1, V2, or legacy helper")
 
 ozon_readback_archive_marker = "OZON_CHUNKED_READBACK_ARCHIVE_V1"
 if ozon_readback_archive_marker not in source:
