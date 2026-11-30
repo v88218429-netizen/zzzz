@@ -594,7 +594,7 @@ if ozon_notes_marker not in source:
         source = replace_exact(source, "        var newNotes=[", "        /* " + ozon_notes_marker + " */\n        var newNotes=[", 1, "Ozon helper notes marker")
 
 ozon_archive_marker = "OZON_ARCHIVE_IDEMPOTENCY_V1"
-if ozon_archive_marker not in source:
+if ozon_archive_marker not in source and "OZON_ARCHIVE_IDEMPOTENCY_V2" not in source:
     archive_old = """function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, sourceUpdated, archiveId) {
   if (!oldRows || !oldRows.length) return 0;
   var start = Math.max(2, archive.getLastRow()+1);
