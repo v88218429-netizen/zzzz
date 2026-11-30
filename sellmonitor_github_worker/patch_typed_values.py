@@ -663,7 +663,7 @@ if ozon_archive_marker not in source and "OZON_ARCHIVE_IDEMPOTENCY_V2" not in so
     elif source.count(archive_v2_anchor) == 1 and all(marker in source for marker in archive_v2_shape):
         source = replace_exact(
             source, archive_v2_anchor,
-            "  /* OZON_ARCHIVE_IDEMPOTENCY_V2 */\\n" + archive_v2_anchor,
+            "  /* OZON_ARCHIVE_IDEMPOTENCY_V2 */\n" + archive_v2_anchor,
             1, "Ozon archive v2 marker"
         )
         print("OZON_ARCHIVE_IDEMPOTENCY_V2=verified_existing")
