@@ -47,7 +47,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: wb-bridge-production-mutations
+  group: sellmonitor-summary-writers
+  queue: max
   cancel-in-progress: false
 
 jobs:
