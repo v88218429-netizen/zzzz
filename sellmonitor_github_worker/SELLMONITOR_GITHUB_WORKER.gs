@@ -5956,9 +5956,8 @@ function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, source
     var priorOffset=0;
     sourceRowOffsets.forEach(function(offset){if(typeof offset!=='number'||Math.floor(offset)!==offset||offset<1||offset<=priorOffset)throw new Error('OZON_ARCHIVE_SOURCE_OFFSETS_INVALID:'+target+':'+rangeA1);priorOffset=offset;});
   }
-  var operationIdentity={target:String(target),range:String(rangeA1),rows:oldRows};
-  if(sourceRowOffsets)operationIdentity.source_row_offsets=sourceRowOffsets;
-  var operationKey='OZON_ARCHIVE_V2_'+sellmonitorGithubOzonHash_(operationIdentity);
+  var operationKey='OZON_ARCHIVE_V2_'+sellmonitorGithubOzonHash_({target:String(target),range:String(rangeA1),rows:oldRows});
+  if(sourceRowOffsets)operationKey='OZON_ARCHIVE_V2_'+sellmonitorGithubOzonHash_({target:String(target),range:String(rangeA1),rows:oldRows,source_row_offsets:sourceRowOffsets});
   var props=PropertiesService.getScriptProperties();
   var propertyKey='SM_OZON_ARCHIVE_STATE_V2_'+archive.getParent().getId();
   var stateMap={};
@@ -5975,7 +5974,8 @@ function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, source
     }
     props.setProperty(propertyKey,JSON.stringify(stateMap));
   }
-  function makeChunks_(rows,offsets){
+  function makeChunks_(rows){
+    var offsets=sourceRowOffsets||null;
     var chunks=[],cursor=0;
     function add_(part,startRow,partOffsets){
       var estimateObject={version:2,chunk_index:999999,total_chunks:999999,row_start:startRow,row_count:part.length,sha256:'0'.repeat(64),rows:part};
@@ -5996,7 +5996,7 @@ function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, source
     }
     return chunks;
   }
-  var chunks=makeChunks_(oldRows,sourceRowOffsets);
+  var chunks=makeChunks_(oldRows);
   function encodeChunk_(chunk,index){
     var saved={version:2,chunk_index:index+1,total_chunks:chunks.length,row_start:chunk.row_start,
       row_count:chunk.rows.length,sha256:sellmonitorGithubOzonHash_(chunk.rows),rows:chunk.rows};
