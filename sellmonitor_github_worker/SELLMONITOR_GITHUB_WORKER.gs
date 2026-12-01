@@ -5949,9 +5949,16 @@ function sellmonitorGithubOzonEnsureRows_(sheet, lastRow, context, audit) {
   return detail;
 }
 
-function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, sourceUpdated, archiveId, gridAudit) {
+function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, sourceUpdated, archiveId, gridAudit, sourceRowOffsets) {
   if(!oldRows||!oldRows.length)return 0;
-  var operationKey='OZON_ARCHIVE_V2_'+sellmonitorGithubOzonHash_({target:String(target),range:String(rangeA1),rows:oldRows});
+  if(sourceRowOffsets){
+    if(!Array.isArray(sourceRowOffsets)||sourceRowOffsets.length!==oldRows.length)throw new Error('OZON_ARCHIVE_SOURCE_OFFSETS_SHAPE:'+target+':'+rangeA1);
+    var priorOffset=0;
+    sourceRowOffsets.forEach(function(offset){if(typeof offset!=='number'||Math.floor(offset)!==offset||offset<1||offset<=priorOffset)throw new Error('OZON_ARCHIVE_SOURCE_OFFSETS_INVALID:'+target+':'+rangeA1);priorOffset=offset;});
+  }
+  var operationIdentity={target:String(target),range:String(rangeA1),rows:oldRows};
+  if(sourceRowOffsets)operationIdentity.source_row_offsets=sourceRowOffsets;
+  var operationKey='OZON_ARCHIVE_V2_'+sellmonitorGithubOzonHash_(operationIdentity);
   var props=PropertiesService.getScriptProperties();
   var propertyKey='SM_OZON_ARCHIVE_STATE_V2_'+archive.getParent().getId();
   var stateMap={};
@@ -5968,28 +5975,33 @@ function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, source
     }
     props.setProperty(propertyKey,JSON.stringify(stateMap));
   }
-  function makeChunks_(rows){
+  function makeChunks_(rows,offsets){
     var chunks=[],cursor=0;
-    function add_(part,startRow){
-      var estimate=JSON.stringify({version:2,chunk_index:999999,total_chunks:999999,row_start:startRow,row_count:part.length,sha256:'0'.repeat(64),rows:part});
+    function add_(part,startRow,partOffsets){
+      var estimateObject={version:2,chunk_index:999999,total_chunks:999999,row_start:startRow,row_count:part.length,sha256:'0'.repeat(64),rows:part};
+      if(partOffsets)estimateObject.source_row_offsets=partOffsets;
+      var estimate=JSON.stringify(estimateObject);
       if(estimate.length>38000&&part.length>1){
         var split=Math.ceil(part.length/2);
-        add_(part.slice(0,split),startRow);
-        add_(part.slice(split),startRow+split);
+        add_(part.slice(0,split),partOffsets?partOffsets[0]:startRow,partOffsets?partOffsets.slice(0,split):null);
+        add_(part.slice(split),partOffsets?partOffsets[split]:startRow+split,partOffsets?partOffsets.slice(split):null);
         return;
       }
       if(estimate.length>38000)throw new Error('OZON_ARCHIVE_CELL_PAYLOAD_TOO_LARGE:'+target+':'+rangeA1+':row='+startRow+':chars='+estimate.length);
-      chunks.push({rows:part,row_start:startRow});
+      chunks.push({rows:part,row_start:startRow,source_row_offsets:partOffsets||null});
     }
-    for(cursor=0;cursor<rows.length;cursor+=100)add_(rows.slice(cursor,Math.min(rows.length,cursor+100)),cursor+1);
+    for(cursor=0;cursor<rows.length;cursor+=100){
+      var end=Math.min(rows.length,cursor+100),part=rows.slice(cursor,end),partOffsets=offsets?offsets.slice(cursor,end):null;
+      add_(part,partOffsets?partOffsets[0]:cursor+1,partOffsets);
+    }
     return chunks;
   }
-  var chunks=makeChunks_(oldRows);
+  var chunks=makeChunks_(oldRows,sourceRowOffsets);
   function encodeChunk_(chunk,index){
-    return JSON.stringify({
-      version:2,chunk_index:index+1,total_chunks:chunks.length,row_start:chunk.row_start,
-      row_count:chunk.rows.length,sha256:sellmonitorGithubOzonHash_(chunk.rows),rows:chunk.rows
-    });
+    var saved={version:2,chunk_index:index+1,total_chunks:chunks.length,row_start:chunk.row_start,
+      row_count:chunk.rows.length,sha256:sellmonitorGithubOzonHash_(chunk.rows),rows:chunk.rows};
+    if(chunk.source_row_offsets)saved.source_row_offsets=chunk.source_row_offsets;
+    return JSON.stringify(saved);
   }
   function rowMatches_(row,chunk,index){
     if(!row||String(row[0])!==operationKey||String(row[2])!==String(target)
@@ -6000,7 +6012,8 @@ function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, source
         &&Number(saved.total_chunks)===chunks.length&&Number(saved.row_start)===chunk.row_start
         &&Number(saved.row_count)===chunk.rows.length
         &&String(saved.sha256)===sellmonitorGithubOzonHash_(chunk.rows)
-        &&JSON.stringify(saved.rows)===JSON.stringify(chunk.rows);
+        &&JSON.stringify(saved.rows)===JSON.stringify(chunk.rows)
+        &&(chunk.source_row_offsets?JSON.stringify(saved.source_row_offsets)===JSON.stringify(chunk.source_row_offsets):!Object.prototype.hasOwnProperty.call(saved,'source_row_offsets'));
     }catch(parseErr){return false;}
   }
   function allRowsMatch(check){
@@ -6052,7 +6065,7 @@ function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, source
       stage:'archive_part_readback',target_range:archive.getName()+'!A'+writeStart+':G'+writeEnd,
       snapshot:String(target)+'!'+String(rangeA1),source_rows:partChunks.reduce(function(n,x){return n+x.rows.length;},0),
       archive_rows:payload.length,first_source_row:partChunks[0].row_start,
-      last_source_row:partChunks[partChunks.length-1].row_start+partChunks[partChunks.length-1].rows.length-1,
+      last_source_row:(function(){var lastChunk=partChunks[partChunks.length-1];return lastChunk.source_row_offsets?lastChunk.source_row_offsets[lastChunk.source_row_offsets.length-1]:lastChunk.row_start+lastChunk.rows.length-1;})(),
       sha256:sellmonitorGithubOzonHash_(partChunks.map(function(x){return x.rows;})),
       cells_before:beforePart,cells_after:sellmonitorGithubOzonWorkbookGridCells_(archive.getParent()),
       readback:partOk
@@ -6553,8 +6566,33 @@ function sellmonitorGithubPublishOzonSummaryOrders_(payload) {
       if(!sameView){
         var viewArchiveId=archiveId;
         var archiveColNumber=oldWidth,archiveColName='';while(archiveColNumber>0){var archiveRemainder=(archiveColNumber-1)%26;archiveColName=String.fromCharCode(65+archiveRemainder)+archiveColName;archiveColNumber=Math.floor((archiveColNumber-1)/26);}
-        archived+=sellmonitorGithubOzonArchive_(archive,target.name,'A1:'+archiveColName+oldLast,oldView,sourceUpdated,viewArchiveId,ozonGridAudit);
-        var viewNeed=4+viewRows.length;
+        var viewNeed=4+viewRows.length,archiveViewRows=[],archiveViewOffsets=[];
+        for(var archiveRowIndex=0;archiveRowIndex<oldLast;archiveRowIndex++){
+          var archiveOldRow=oldView[archiveRowIndex],archiveNextValues=[];
+          for(var archiveColumnIndex=0;archiveColumnIndex<oldWidth;archiveColumnIndex++)archiveNextValues.push('');
+          if(archiveRowIndex===0)archiveNextValues[0]=viewTitle[0];
+          else if(archiveRowIndex===1)archiveNextValues[0]=viewDescription[0];
+          else if(archiveRowIndex===2)archiveNextValues[0]=viewCoverage[0];
+          else if(archiveRowIndex===3)viewHeader.forEach(function(value,columnIndex){if(columnIndex<oldWidth)archiveNextValues[columnIndex]=value;});
+          else if(archiveRowIndex>=4&&archiveRowIndex<viewNeed)storedViewRows[archiveRowIndex-4].forEach(function(value,columnIndex){if(columnIndex<oldWidth)archiveNextValues[columnIndex]=value;});
+          var archiveNextRow=archiveNextValues.map(function(value){return {value:value,formula:''};});
+          var archiveHadOld=archiveOldRow.some(function(cell){return cell&&(String(cell.formula||'')!==''||(cell.value!==''&&cell.value!==null&&cell.value!==undefined));});
+          if(archiveHadOld&&JSON.stringify(archiveOldRow)!==JSON.stringify(archiveNextRow)){
+            archiveViewRows.push(archiveOldRow);archiveViewOffsets.push(archiveRowIndex+1);
+          }
+        }
+        if(archiveViewRows.length){
+          var offsetRanges=[],offsetStart=null,offsetEnd=null;
+          archiveViewOffsets.forEach(function(offset){
+            if(offsetStart===null){offsetStart=offset;offsetEnd=offset;return;}
+            if(offset===offsetEnd+1){offsetEnd=offset;return;}
+            offsetRanges.push(offsetStart===offsetEnd?String(offsetStart):String(offsetStart)+'-'+String(offsetEnd));
+            offsetStart=offset;offsetEnd=offset;
+          });
+          if(offsetStart!==null)offsetRanges.push(offsetStart===offsetEnd?String(offsetStart):String(offsetStart)+'-'+String(offsetEnd));
+          var archiveRange='A1:'+archiveColName+oldLast+';changed_rows='+offsetRanges.join(',');
+          archived+=sellmonitorGithubOzonArchive_(archive,target.name,archiveRange,archiveViewRows,sourceUpdated,viewArchiveId,ozonGridAudit,archiveViewOffsets);
+        }
         sellmonitorGithubOzonEnsureRows_(view,viewNeed,{stage:'article_view_write',target_range:target.name+'!A1:L'+viewNeed},ozonGridAudit);
         if(view.getFilter())view.getFilter().remove();
         view.getRange(1,1,Math.max(oldLast,viewNeed),oldWidth).clearContent();
