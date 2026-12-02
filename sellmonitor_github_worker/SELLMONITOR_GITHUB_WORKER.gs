@@ -6149,18 +6149,38 @@ function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, source
     if(chunk.source_row_offsets)saved.source_row_offsets=chunk.source_row_offsets;
     return JSON.stringify(saved);
   }
-  function rowMatches_(row,chunk,index){
-    if(!row||String(row[0])!==operationKey||String(row[2])!==String(target)
-       ||String(row[3])!==String(rangeA1)||Number(row[4])!==chunk.row_start)return false;
+  function chunkSignature_(chunk){
+    return sellmonitorGithubOzonHash_({
+      target:String(target),range:String(rangeA1),row_start:Number(chunk.row_start),
+      row_count:chunk.rows.length,sha256:sellmonitorGithubOzonHash_(chunk.rows),
+      source_row_offsets:chunk.source_row_offsets||null
+    });
+  }
+  function archiveRowInfo_(row){
+    if(!row||String(row[0]).indexOf('OZON_ARCHIVE_V2_')!==0
+       ||String(row[2])!==String(target)||String(row[3])!==String(rangeA1))return null;
     try{
       var saved=JSON.parse(String(row[6]||''));
-      return saved.version===2&&Number(saved.chunk_index)===index+1
-        &&Number(saved.total_chunks)===chunks.length&&Number(saved.row_start)===chunk.row_start
-        &&Number(saved.row_count)===chunk.rows.length
-        &&String(saved.sha256)===sellmonitorGithubOzonHash_(chunk.rows)
-        &&JSON.stringify(saved.rows)===JSON.stringify(chunk.rows)
-        &&(chunk.source_row_offsets?JSON.stringify(saved.source_row_offsets)===JSON.stringify(chunk.source_row_offsets):!Object.prototype.hasOwnProperty.call(saved,'source_row_offsets'));
-    }catch(parseErr){return false;}
+      if(saved.version!==2||!Array.isArray(saved.rows)
+         ||Number(saved.row_start)!==Number(row[4])
+         ||Number(saved.row_count)!==saved.rows.length
+         ||String(saved.sha256)!==sellmonitorGithubOzonHash_(saved.rows))return null;
+      var offsets=Object.prototype.hasOwnProperty.call(saved,'source_row_offsets')?saved.source_row_offsets:null;
+      var signature=sellmonitorGithubOzonHash_({
+        target:String(row[2]),range:String(row[3]),row_start:Number(row[4]),
+        row_count:Number(saved.row_count),sha256:String(saved.sha256),source_row_offsets:offsets
+      });
+      return {signature:signature,target:String(row[2]),range:String(row[3]),saved:saved};
+    }catch(parseErr){return null;}
+  }
+  function rowMatches_(row,chunk,index){
+    if(!row||String(row[2])!==String(target)||String(row[3])!==String(rangeA1)
+       ||Number(row[4])!==Number(chunk.row_start))return false;
+    var info=archiveRowInfo_(row);
+    return Boolean(info&&info.signature===chunkSignature_(chunk)
+      &&Number(info.saved.row_count)===chunk.rows.length
+      &&JSON.stringify(info.saved.rows)===JSON.stringify(chunk.rows)
+      &&JSON.stringify(info.saved.source_row_offsets||null)===JSON.stringify(chunk.source_row_offsets||null));
   }
   function allRowsMatch(check){
     return check.length===chunks.length&&check.every(function(row,index){return rowMatches_(row,chunks[index],index);});
@@ -6188,6 +6208,176 @@ function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, source
     }
     return result;
   }
+  function entryChunkRows_(savedEntry){
+    if(!savedEntry)return [];
+    if(Array.isArray(savedEntry.chunk_rows))return savedEntry.chunk_rows.map(function(value){return Number(value);});
+    var legacyStart=Number(savedEntry.start),legacyCount=Number(savedEntry.chunks);
+    if(!isFinite(legacyStart)||legacyStart<2||!isFinite(legacyCount)||legacyCount<1||legacyCount>20000)return [];
+    var legacyRows=[];
+    for(var legacyIndex=0;legacyIndex<legacyCount;legacyIndex++)legacyRows.push(legacyStart+legacyIndex);
+    return legacyRows;
+  }
+  function nextAvailableArchiveRow_(){
+    var maxRow=Math.max(1,archive.getLastRow());
+    Object.keys(stateMap).forEach(function(key){
+      var savedEntry=stateMap[key];
+      if(!savedEntry||savedEntry.state!=='PENDING')return;
+      entryChunkRows_(savedEntry).forEach(function(row){
+        if(isFinite(row)&&row>=2&&Math.floor(row)===row)maxRow=Math.max(maxRow,row);
+      });
+    });
+    return Math.max(2,maxRow+1);
+  }
+  var allStateEntryRecords=[];
+  Object.keys(stateMap).forEach(function(key){
+    var savedEntry=stateMap[key],refs=entryChunkRows_(savedEntry);
+    if(refs.length)allStateEntryRecords.push({key:key,entry:savedEntry,refs:refs});
+  });
+  allStateEntryRecords.sort(function(a,b){
+    return String(b.entry.updated_at||'').localeCompare(String(a.entry.updated_at||''));
+  });
+  var selectedStateKeys={};
+  allStateEntryRecords.slice(0,180).forEach(function(rec){selectedStateKeys[rec.key]=true;});
+  allStateEntryRecords.forEach(function(rec){
+    if(rec.key===operationKey||rec.entry.state==='PENDING'
+       ||(String(rec.entry.target||'')===String(target)&&String(rec.entry.range||'')===String(rangeA1)))
+      selectedStateKeys[rec.key]=true;
+  });
+  var stateEntryRecords=allStateEntryRecords.filter(function(rec){return Boolean(selectedStateKeys[rec.key]);});
+  var firstStateRows=readRowsAt_(stateEntryRecords.map(function(rec){return rec.refs[0];}));
+  var candidateStateEntries=stateEntryRecords.filter(function(rec){
+    if(rec.key===operationKey)return true;
+    if(String(rec.entry.target||'')===String(target)&&String(rec.entry.range||'')===String(rangeA1))return true;
+    if(rec.entry.state==='PENDING')return true;
+    var first=firstStateRows[String(rec.refs[0])];
+    return Boolean(first&&String(first[2])===String(target)&&String(first[3])===String(rangeA1));
+  });
+  var candidateRefNumbers=[];
+  candidateStateEntries.forEach(function(rec){rec.refs.forEach(function(row){candidateRefNumbers.push(row);});});
+  var candidateRowCache=readRowsAt_(candidateRefNumbers),reusableRowsBySignature={};
+  candidateStateEntries.forEach(function(rec){
+    rec.refs.forEach(function(rowNumber){
+      var row=candidateRowCache[String(rowNumber)],info=archiveRowInfo_(row);
+      if(!info)return;
+      var list=reusableRowsBySignature[info.signature]||[];
+      if(!list.some(function(item){return item.row===Number(rowNumber);}))
+        list.push({row:Number(rowNumber),values:row,info:info});
+      reusableRowsBySignature[info.signature]=list;
+    });
+  });
+  Object.keys(reusableRowsBySignature).forEach(function(signature){
+    reusableRowsBySignature[signature].sort(function(a,b){return a.row-b.row;});
+  });
+  function reusableRowForChunk_(chunk){
+    var list=reusableRowsBySignature[chunkSignature_(chunk)]||[];
+    for(var candidateIndex=0;candidateIndex<list.length;candidateIndex++){
+      if(rowMatches_(list[candidateIndex].values,chunk,0))return list[candidateIndex].row;
+    }
+    return null;
+  }
+  function deduplicateKnownArchiveRows_(){
+    var records=candidateStateEntries.slice();
+    var liveEntry=stateMap[operationKey]||entry;
+    var liveRefs=chunkRows.slice();
+    records.push({key:operationKey,entry:liveEntry,refs:liveRefs});
+    var allRefs=[],seenRefs={};
+    records.forEach(function(rec){(rec.refs||[]).forEach(function(row){
+      row=Number(row);
+      if(isFinite(row)&&row>=2&&Math.floor(row)===row&&!seenRefs[row]){seenRefs[row]=true;allRefs.push(row);}
+    });});
+    var valuesByRow=readRowsAt_(allRefs),groups={};
+    allRefs.forEach(function(rowNumber){
+      var row=valuesByRow[String(rowNumber)],info=archiveRowInfo_(row);
+      if(!info)return;
+      var group=groups[info.signature]||[];
+      var exact=JSON.stringify({rows:info.saved.rows,source_row_offsets:info.saved.source_row_offsets||null});
+      var existing=group.find(function(item){return item.exact===exact;});
+      if(!existing)group.push({exact:exact,rows:[Number(rowNumber)],info:info});
+      else if(existing.rows.indexOf(Number(rowNumber))<0)existing.rows.push(Number(rowNumber));
+      groups[info.signature]=group;
+    });
+    var rowToCanonical={},duplicateRows=[];
+    Object.keys(groups).forEach(function(signature){
+      groups[signature].forEach(function(group){
+        group.rows.sort(function(a,b){return a-b;});
+        var canonical=group.rows[0];
+        group.rows.slice(1).forEach(function(duplicate){
+          rowToCanonical[String(duplicate)]=canonical;
+          duplicateRows.push(duplicate);
+        });
+      });
+    });
+    if(!duplicateRows.length){
+      console.log('OZON_ARCHIVE_CROSS_OPERATION_DEDUP='+JSON.stringify({
+        target:String(target),range:String(rangeA1),candidate_rows:allRefs.length,
+        duplicate_rows_cleared:0,readback:true
+      }));
+      return 0;
+    }
+    Object.keys(stateMap).forEach(function(key){
+      var savedEntry=stateMap[key],refs=entryChunkRows_(savedEntry);
+      if(!refs.length)return;
+      var changed=false;
+      var remapped=refs.map(function(row){
+        var canonical=rowToCanonical[String(row)];
+        if(canonical!=null){changed=true;return canonical;}
+        return row;
+      });
+      if(changed){
+        savedEntry.chunk_rows=remapped;
+        if(remapped.length)savedEntry.start=remapped[0];
+      }
+    });
+    chunkRows=chunkRows.map(function(row){
+      var canonical=rowToCanonical[String(row)];
+      return canonical==null?row:canonical;
+    });
+    liveEntry=stateMap[operationKey]||liveEntry;
+    if(liveEntry){
+      liveEntry.chunk_rows=chunkRows.slice();
+      liveEntry.target=String(target);liveEntry.range=String(rangeA1);
+      liveEntry.start=chunkRows.length?chunkRows[0]:start;
+    }
+    saveState();
+    var duplicateSet={};
+    duplicateRows.forEach(function(row){duplicateSet[String(row)]=true;});
+    Object.keys(stateMap).forEach(function(key){
+      entryChunkRows_(stateMap[key]).forEach(function(row){
+        if(duplicateSet[String(row)])throw new Error('OZON_ARCHIVE_DEDUP_STATE_REFERENCE_REMAINS:'+target+':'+rangeA1+':row='+row);
+      });
+    });
+    var canonicalRefs=duplicateRows.map(function(row){return rowToCanonical[String(row)];}).concat(chunkRows);
+    var canonicalCache=readRowsAt_(canonicalRefs),canonicalOk=chunks.every(function(chunk,index){
+      return rowMatches_(canonicalCache[String(chunkRows[index])],chunk,index);
+    });
+    if(!canonicalOk)throw new Error('OZON_ARCHIVE_DEDUP_CANONICAL_READBACK_FAILED:'+target+':'+rangeA1);
+    duplicateRows.sort(function(a,b){return a-b;});
+    for(var clearStart=0;clearStart<duplicateRows.length;){
+      var clearEnd=clearStart+1;
+      while(clearEnd<duplicateRows.length&&duplicateRows[clearEnd]===duplicateRows[clearEnd-1]+1)clearEnd++;
+      var firstRow=duplicateRows[clearStart],lastRow=duplicateRows[clearEnd-1];
+      var expectedRows=archive.getRange(firstRow,1,lastRow-firstRow+1,7).getValues();
+      var expectedOk=expectedRows.every(function(row,offset){
+        var sourceInfo=archiveRowInfo_(row);
+        var canonical=canonicalCache[String(rowToCanonical[String(firstRow+offset)])];
+        var canonicalInfo=archiveRowInfo_(canonical);
+        return Boolean(sourceInfo&&canonicalInfo&&sourceInfo.signature===canonicalInfo.signature
+          &&JSON.stringify(sourceInfo.saved.rows)===JSON.stringify(canonicalInfo.saved.rows)
+          &&JSON.stringify(sourceInfo.saved.source_row_offsets||null)===JSON.stringify(canonicalInfo.saved.source_row_offsets||null));
+      });
+      if(!expectedOk)throw new Error('OZON_ARCHIVE_DEDUP_SOURCE_CHANGED:'+target+':'+rangeA1+':rows='+firstRow+'-'+lastRow);
+      archive.getRange(firstRow,1,lastRow-firstRow+1,7).clearContent();
+      SpreadsheetApp.flush();
+      var cleared=archive.getRange(firstRow,1,lastRow-firstRow+1,7).getValues().every(blankArchiveRow_);
+      if(!cleared)throw new Error('OZON_ARCHIVE_DEDUP_CLEAR_READBACK_FAILED:'+target+':'+rangeA1+':rows='+firstRow+'-'+lastRow);
+      clearStart=clearEnd;
+    }
+    console.log('OZON_ARCHIVE_CROSS_OPERATION_DEDUP='+JSON.stringify({
+      target:String(target),range:String(rangeA1),candidate_rows:allRefs.length,
+      duplicate_rows_cleared:duplicateRows.length,readback:true
+    }));
+    return duplicateRows.length;
+  }
   if(entry){
     if(Number(entry.rows)!==oldRows.length||Number(entry.chunks)!==chunks.length)
       throw new Error('OZON_ARCHIVE_KEY_SHAPE_MISMATCH:'+target+':'+rangeA1);
@@ -6200,43 +6390,37 @@ function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, source
         if(!isFinite(row)||row<2||Math.floor(row)!==row)throw new Error('OZON_ARCHIVE_KEY_ROW_INVALID:'+target+':'+rangeA1);
         return row;
       });
-      var uniqueRows={};
-      chunkRows.forEach(function(row){if(uniqueRows[row])throw new Error('OZON_ARCHIVE_KEY_ROW_DUPLICATE:'+target+':'+rangeA1+':row='+row);uniqueRows[row]=true;});
-      rowCache=readRowsAt_(chunkRows);
-      var allSavedRowsMatch=chunks.every(function(chunk,index){return rowMatches_(rowCache[String(chunkRows[index])],chunk,index);});
-      if(entry.state==='VERIFIED'){
-        if(!allSavedRowsMatch)throw new Error('OZON_ARCHIVE_VERIFIED_READBACK_MISMATCH:'+target+':'+rangeA1);
-        return 0;
-      }
-      chunks.forEach(function(chunk,index){
-        var current=rowCache[String(chunkRows[index])];
-        if(!rowMatches_(current,chunk,index)&&!blankArchiveRow_(current))
-          throw new Error('OZON_ARCHIVE_PENDING_CHUNK_CONFLICT:'+target+':'+rangeA1+':chunk='+(index+1)+':row='+chunkRows[index]);
-      });
+      var uniqueOriginalRows={};
+      chunkRows.forEach(function(row){if(uniqueOriginalRows[row])throw new Error('OZON_ARCHIVE_KEY_ROW_DUPLICATE:'+target+':'+rangeA1+':row='+row);uniqueOriginalRows[row]=true;});
     }else{
-      var available=Math.min(chunks.length,Math.max(0,archive.getMaxRows()-start+1));
-      var originalRows=[];
-      if(available)originalRows=archive.getRange(start,1,available,7).getValues();
-      for(var legacyIndex=0;legacyIndex<chunks.length;legacyIndex++){
-        var originalRow=start+legacyIndex,existing=legacyIndex<available?originalRows[legacyIndex]:null;
-        if(rowMatches_(existing,chunks[legacyIndex],legacyIndex))chunkRows[legacyIndex]=originalRow;
-        else if(blankArchiveRow_(existing))chunkRows[legacyIndex]=originalRow;
-        else chunkRows[legacyIndex]=null;
-      }
-      var legacyAllMatch=chunks.every(function(chunk,index){
-        return rowMatches_(index<available?originalRows[index]:null,chunk,index);
-      });
-      if(entry.state==='VERIFIED'){
-        if(!legacyAllMatch)throw new Error('OZON_ARCHIVE_VERIFIED_READBACK_MISMATCH:'+target+':'+rangeA1);
-        entry.chunk_rows=chunkRows;entry.next_chunk=chunks.length;entry.updated_at=new Date().toISOString();saveState();
-        return 0;
-      }
+      for(var legacyIndex=0;legacyIndex<chunks.length;legacyIndex++)chunkRows[legacyIndex]=start+legacyIndex;
     }
   }else{
-    start=Math.max(2,archive.getLastRow()+1);
-    for(var newIndex=0;newIndex<chunks.length;newIndex++)chunkRows[newIndex]=start+newIndex;
+    start=nextAvailableArchiveRow_();
+    for(var newIndex=0;newIndex<chunks.length;newIndex++)chunkRows[newIndex]=null;
   }
-  var appendRow=Math.max(2,archive.getLastRow()+1),appendedChunks=0;
+  var originalRowsCache=readRowsAt_(chunkRows),remappedChunks=0,staleReservationRows=[];
+  chunks.forEach(function(chunk,index){
+    var originalRow=chunkRows[index],reusableRow=reusableRowForChunk_(chunk);
+    if(reusableRow!=null){
+      if(Number(originalRow)!==reusableRow)remappedChunks++;
+      chunkRows[index]=reusableRow;
+      return;
+    }
+    if(originalRow==null||originalRow===undefined)return;
+    var original=originalRowsCache[String(originalRow)];
+    if(rowMatches_(original,chunk,index)||blankArchiveRow_(original))return;
+    staleReservationRows.push(Number(originalRow));
+    chunkRows[index]=null;
+  });
+  var uniqueAssignedRows={};
+  chunkRows.forEach(function(row){
+    if(row==null||row===undefined)return;
+    if(uniqueAssignedRows[row])throw new Error('OZON_ARCHIVE_KEY_ROW_DUPLICATE:'+target+':'+rangeA1+':row='+row);
+    uniqueAssignedRows[row]=true;
+  });
+  rowCache=readRowsAt_(chunkRows);
+  var appendRow=nextAvailableArchiveRow_(),appendedChunks=0;
   for(var assignIndex=0;assignIndex<chunks.length;assignIndex++){
     if(chunkRows[assignIndex]===null||chunkRows[assignIndex]===undefined){
       chunkRows[assignIndex]=appendRow++;
@@ -6253,10 +6437,13 @@ function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, source
     assignedRows[row]=true;maxArchiveRow=Math.max(maxArchiveRow,row);minArchiveRow=Math.min(minArchiveRow,row);
   });
   if(entry){
-    entry.chunk_rows=chunkRows;entry.state='PENDING';entry.updated_at=new Date().toISOString();
+    entry.chunk_rows=chunkRows;entry.start=chunkRows.length?chunkRows[0]:start;
+    entry.target=String(target);entry.range=String(rangeA1);
+    entry.state='PENDING';entry.updated_at=new Date().toISOString();
     stateMap[operationKey]=entry;
   }else{
-    stateMap[operationKey]={start:start,rows:oldRows.length,chunks:chunks.length,state:'PENDING',
+    stateMap[operationKey]={start:chunkRows.length?chunkRows[0]:start,rows:oldRows.length,chunks:chunks.length,
+      target:String(target),range:String(rangeA1),state:'PENDING',
       next_chunk:0,chunk_rows:chunkRows,updated_at:new Date().toISOString()};
     entry=stateMap[operationKey];
   }
@@ -6264,6 +6451,7 @@ function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, source
   console.log('OZON_ARCHIVE_RESUME_MAPPING='+JSON.stringify({
     target:String(target),range:String(rangeA1),operation_key:operationKey,
     total_chunks:chunks.length,already_matched_chunks:matchedChunks,
+    remapped_chunks:remappedChunks,stale_reservation_rows:staleReservationRows.length,
     appended_chunks:appendedChunks,first_archive_row:minArchiveRow,last_archive_row:maxArchiveRow
   }));
   var appendRange=archive.getName()+'!A'+minArchiveRow+':G'+maxArchiveRow+';snapshot='+target+'!'+rangeA1;
@@ -6337,6 +6525,7 @@ function sellmonitorGithubOzonArchive_(archive, target, rangeA1, oldRows, source
   stateMap[operationKey].next_chunk=chunks.length;
   stateMap[operationKey].updated_at=new Date().toISOString();
   saveState();
+  deduplicateKnownArchiveRows_();
   return oldRows.length;
 }
 
