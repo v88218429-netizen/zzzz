@@ -3,18 +3,30 @@
   "request": "HOME_20261122_1948_SCHEDULED.json",
   "query": "современные дома для семьи обзор планировок 150 200 м2",
   "knowledge_tag": "HOME",
-  "generated_at": "2026-12-01T06:48:00.714557+00:00",
+  "generated_at": "2026-12-02T13:50:50.850149+00:00",
   "videos": [
     {
-      "video_id": "zNNYkKwUhMA",
-      "url": "https://www.youtube.com/watch?v=zNNYkKwUhMA",
-      "title": "🎄Новогоднее предложение!🎄 Обзор дома 123 м2 проект - Олимп.🏡",
-      "channel": "Домострой",
-      "duration": 631,
+      "video_id": "twjWYytIMkc",
+      "url": "https://www.youtube.com/watch?v=twjWYytIMkc",
+      "title": "A modern attic house project of 200 m2",
+      "channel": "RikHouse - проекты домов",
+      "duration": 611,
       "timestamp": null,
       "query": "современные дома для семьи обзор планировок 150 200 м2 shorts",
       "kind": "video",
-      "transcript": "transcripts/2026-12-01_HOME_video_zNNYkKwUhMA.md",
+      "transcript": "transcripts/2026-12-02_HOME_video_twjWYytIMkc.md",
+      "method": "FreeTranscriptAPI"
+    },
+    {
+      "video_id": "jB579SJpaeU",
+      "url": "https://www.youtube.com/watch?v=jB579SJpaeU",
+      "title": "Современный двухэтажный дом 120 кв.м в мкр Новые Пазелы",
+      "channel": "Магазин Домов Ижевск",
+      "duration": 62,
+      "timestamp": null,
+      "query": "современные дома для семьи обзор планировок 150 200 м2 shorts",
+      "kind": "short",
+      "transcript": "transcripts/2026-12-02_HOME_short_jB579SJpaeU.md",
       "method": "FreeTranscriptAPI"
     }
   ],
@@ -29,13 +41,7 @@
       "video_id": "i4n0r-SC4rs",
       "url": "https://www.youtube.com/watch?v=i4n0r-SC4rs",
       "title": "Современный двухэтажный дом с 6 спальнями 200 м.кв. #строительстводомов #загородныйдом #коттедж",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=i4n0r-SC4rs! This is most likely caused by:\n\nRequest to YouTube failed: 403 Client Error: Forbidden for url: https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8\n\nIf you are sure that the described cause is not responsible for this error and that a transcript should be retrievable, please create an issue at https://github.com/jdepoix/youtube-transcript-api/issues. Please add which version of youtube_transcript_api you are using and provide the information needed to replicate the error. Also make sure that there are no open issues which already describe your problem! | transcript_ai: HTTP Error 401: Unauthorized | free_api: HTTP Error 404: Not Found"
-    },
-    {
-      "video_id": "6W53qbR7fsI",
-      "url": "https://www.youtube.com/watch?v=6W53qbR7fsI",
-      "title": "Проект одноэтажного дома",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=6W53qbR7fsI! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=i4n0r-SC4rs! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     },
     {
       "video_id": "yURy4hUbh9M",
@@ -47,7 +53,7 @@
       "video_id": "DXGS6ejRiSI",
       "url": "https://www.youtube.com/watch?v=DXGS6ejRiSI",
       "title": "Уютный дом 150 кв м во 2-м Иркутске",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=DXGS6ejRiSI! This is most likely caused by:\n\nRequest to YouTube failed: 403 Client Error: Forbidden for url: https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8\n\nIf you are sure that the described cause is not responsible for this error and that a transcript should be retrievable, please create an issue at https://github.com/jdepoix/youtube-transcript-api/issues. Please add which version of youtube_transcript_api you are using and provide the information needed to replicate the error. Also make sure that there are no open issues which already describe your problem! | transcript_ai: HTTP Error 401: Unauthorized | free_api: HTTP Error 404: Not Found"
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=DXGS6ejRiSI! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     }
   ]
 }

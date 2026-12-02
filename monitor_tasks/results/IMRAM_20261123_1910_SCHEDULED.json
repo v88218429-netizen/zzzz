@@ -3,30 +3,30 @@
   "request": "IMRAM_20261123_1910_SCHEDULED.json",
   "query": "Имрам как правильно формулировать желание конечный результат",
   "knowledge_tag": "IMRAM",
-  "generated_at": "2026-12-01T06:48:32.884064+00:00",
+  "generated_at": "2026-12-02T13:51:05.700308+00:00",
   "videos": [
     {
-      "video_id": "nDo7JlPbAMY",
-      "url": "https://www.youtube.com/watch?v=nDo7JlPbAMY",
-      "title": "Если к 40 годам у вас НЕТ ТОГО, ЧЕГО ХОТЕЛИ — ПОСМОТРИТЕ ЭТО ВИДЕО!",
+      "video_id": "JQZekC8rq_c",
+      "url": "https://www.youtube.com/watch?v=JQZekC8rq_c",
+      "title": "Женская ЭНЕРГИЯ и женский магнетизм. Отношения мужчины и женщины",
       "channel": "Имрам Крийя - Йога",
-      "duration": 892,
+      "duration": 1526,
       "timestamp": null,
-      "query": "Имрам как правильно формулировать желание конечный результат shorts",
+      "query": "Имрам как правильно формулировать желание конечный результат",
       "kind": "video",
-      "transcript": "transcripts/2026-12-01_IMRAM_video_nDo7JlPbAMY.md",
+      "transcript": "transcripts/2026-12-02_IMRAM_video_JQZekC8rq_c.md",
       "method": "FreeTranscriptAPI"
     },
     {
-      "video_id": "MlZx6QCw9tA",
-      "url": "https://www.youtube.com/watch?v=MlZx6QCw9tA",
-      "title": "За 16 минут я изменю ваше восприятие жизненных проблем! Как встретить «того самого» и найти работу?",
+      "video_id": "1JcbqbM59ZQ",
+      "url": "https://www.youtube.com/watch?v=1JcbqbM59ZQ",
+      "title": "Попробуйте хотя бы 7 дней и увидите невероятные результаты! Практика которая меняет жизнь",
       "channel": "Имрам Крийя - Йога",
-      "duration": 966,
+      "duration": 2169,
       "timestamp": null,
       "query": "Имрам состояние исполненного желания",
       "kind": "video",
-      "transcript": "transcripts/2026-12-01_IMRAM_video_MlZx6QCw9tA.md",
+      "transcript": "transcripts/2026-12-02_IMRAM_video_1JcbqbM59ZQ.md",
       "method": "FreeTranscriptAPI"
     }
   ],
@@ -41,7 +41,7 @@
       "video_id": "cSniq0k6tSE",
       "url": "https://www.youtube.com/watch?v=cSniq0k6tSE",
       "title": "🕉️ Музыка, открывающая сердца… #музыка",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=cSniq0k6tSE! This is most likely caused by:\n\nRequest to YouTube failed: 403 Client Error: Forbidden for url: https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8\n\nIf you are sure that the described cause is not responsible for this error and that a transcript should be retrievable, please create an issue at https://github.com/jdepoix/youtube-transcript-api/issues. Please add which version of youtube_transcript_api you are using and provide the information needed to replicate the error. Also make sure that there are no open issues which already describe your problem! | transcript_ai: HTTP Error 401: Unauthorized | free_api: HTTP Error 404: Not Found"
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=cSniq0k6tSE! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     }
   ]
 }
