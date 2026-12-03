@@ -3,18 +3,18 @@
   "request": "WB_MONETIZATION_20261102_2000_RECOVERY.json",
   "query": "как монетизировать экспертизу Wildberries кроме ведения кабинетов",
   "knowledge_tag": "WB_MONETIZATION",
-  "generated_at": "2026-12-02T13:52:05.268036+00:00",
+  "generated_at": "2026-12-03T18:07:49.733229+00:00",
   "videos": [
     {
-      "video_id": "l1FAwRQQH7E",
-      "url": "https://www.youtube.com/watch?v=l1FAwRQQH7E",
-      "title": "Customer Loyalty Discount on WILDBERRIES: 10 Influencing Factors, 2026!",
-      "channel": "Максим Емельянов I WB на прокачку",
-      "duration": 901,
+      "video_id": "41LfVY9XISc",
+      "url": "https://www.youtube.com/watch?v=41LfVY9XISc",
+      "title": "4 ШАГА ПО выводу товара в топ НА WILDBERRIES ПОЛНЫЙ ВЫПУСК ВБ",
+      "channel": "Нина Нино",
+      "duration": 2012,
       "timestamp": null,
-      "query": "SaaS для селлеров Wildberries",
+      "query": "сервис для селлеров Wildberries бизнес shorts",
       "kind": "video",
-      "transcript": "transcripts/2026-12-02_WB_MONETIZATION_video_l1FAwRQQH7E.md",
+      "transcript": "transcripts/2026-12-03_WB_MONETIZATION_video_41LfVY9XISc.md",
       "method": "FreeTranscriptAPI"
     }
   ],
