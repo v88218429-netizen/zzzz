@@ -6649,16 +6649,21 @@ function sellmonitorGithubOzonChangedRows_(oldRows,newRows,keyColumns,idColumnsA
   var oldValues=sellmonitorGithubOzonNormalizeRows_(oldRows,idColumnsAsText);
   var newValues=sellmonitorGithubOzonNormalizeRows_(newRows,idColumnsAsText);
   var nextByKey=Object.create(null),rows=[],offsets=[];
+  function emptyRow_(row){
+    return !(row||[]).some(function(value){return value!==''&&value!=null;});
+  }
   function key_(row){
     return keyColumns.map(function(column){return String(row[column]==null?'':row[column]);}).join('\u001f');
   }
   newValues.forEach(function(row,index){
+    if(emptyRow_(row))return;
     var key=key_(row);
     if(!key.replace(/\u001f/g,''))throw new Error('OZON_ARCHIVE_DIFF_EMPTY_NEW_KEY:'+index);
     if(Object.prototype.hasOwnProperty.call(nextByKey,key))throw new Error('OZON_ARCHIVE_DIFF_DUPLICATE_NEW_KEY:'+key);
     nextByKey[key]=JSON.stringify(row);
   });
   oldValues.forEach(function(row,index){
+    if(emptyRow_(row))return;
     var key=key_(row);
     if(!key.replace(/\u001f/g,''))throw new Error('OZON_ARCHIVE_DIFF_EMPTY_OLD_KEY:'+(index+1));
     if(Object.prototype.hasOwnProperty.call(nextByKey,key)&&nextByKey[key]===JSON.stringify(row))return;
@@ -6667,7 +6672,6 @@ function sellmonitorGithubOzonChangedRows_(oldRows,newRows,keyColumns,idColumnsA
   });
   return {rows:rows,source_row_offsets:offsets};
 }
-
 function sellmonitorGithubPublishOzonSummaryOrders_(payload) { 
   var apiMode=!!(payload&&payload.source==='ozon_seller_api');
   var sourceFallback=false,sourceActivityVerified=false,apiPagesComplete=false,records=[],ignored=0;
