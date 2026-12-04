@@ -2226,6 +2226,10 @@ function sellmonitorGithubLoadSource_(codeSheet, file) {
       .replace(targetNeedle, "['get_product_list','analytics_get_product_list'].indexOf(String(r[1]))<0")
       .replace(sameNeedle, "['get_product_list','analytics_get_product_list'].indexOf(String(z[1]))>=0");
   }
+  if (file === 'mcp_inner_call_v183' && loadedSource.indexOf('SMC_DNS_FETCH_RETRY_V1') < 0) {
+    if (loadedSource.indexOf('UrlFetchApp.fetch(') < 0) throw new Error('MCP inner source fetch wrapper anchor missing');
+    loadedSource = '/* SMC_DNS_FETCH_RETRY_V1 */\n' + loadedSource.replace(/UrlFetchApp\.fetch\(/g,'sellmonitorGithubFetchWithDnsRetry_(');
+  }
   return loadedSource;
 }
 
@@ -2330,6 +2334,21 @@ function sellmonitorClientProperties_(spreadsheetId) {
   };
 }
 
+function sellmonitorGithubFetchWithDnsRetry_(url, options) {
+  var waits=[250,750,1750],lastError=null;
+  for(var attempt=0;attempt<=waits.length;attempt++){
+    try{return UrlFetchApp.fetch(url,options);}
+    catch(e){
+      lastError=e;
+      var message=String(e&&(e.message||e.stack)||e);
+      var dnsUnavailable=/Address unavailable|Could not resolve|Temporary failure in name resolution|UnknownHost/i.test(message);
+      if(!dnsUnavailable||attempt===waits.length)throw new Error('SELLMONITOR_DNS_RETRY_EXHAUSTED attempts='+(attempt+1)+'; '+message.slice(0,240));
+      Utilities.sleep(waits[attempt]);
+    }
+  }
+  throw lastError||new Error('SELLMONITOR_DNS_RETRY_EXHAUSTED');
+}
+
 function sellmonitorGithubEnsureClientAuth_(spreadsheetId) {
   var props = sellmonitorClientProperties_(spreadsheetId);
   var access = String(props.getProperty('SM_INNER_MCP_ACCESS_TOKEN') || '');
@@ -2342,7 +2361,7 @@ function sellmonitorGithubEnsureClientAuth_(spreadsheetId) {
     var endpoint = String(props.getProperty('SM_INNER_MCP_TOKEN_ENDPOINT') || '');
     if (!endpoint) {
       try {
-        var meta = UrlFetchApp.fetch('https://sellmonitor.com/mcp/inner-analytics/.well-known/oauth-authorization-server', {
+        var meta = sellmonitorGithubFetchWithDnsRetry_('https://sellmonitor.com/mcp/inner-analytics/.well-known/oauth-authorization-server', {
           method:'get', headers:{Accept:'application/json'}, muteHttpExceptions:true, followRedirects:true
         });
         if (meta.getResponseCode() >= 200 && meta.getResponseCode() < 300) {
@@ -2354,7 +2373,7 @@ function sellmonitorGithubEnsureClientAuth_(spreadsheetId) {
     if (cid && endpoint) {
       var payload = 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refresh) +
         '&client_id=' + encodeURIComponent(cid);
-      var rr = UrlFetchApp.fetch(endpoint, {
+      var rr = sellmonitorGithubFetchWithDnsRetry_(endpoint, {
         method:'post',
         contentType:'application/x-www-form-urlencoded',
         payload:payload,
@@ -6626,6 +6645,29 @@ function sellmonitorGithubOzonAgg_(records, storeId, today) {
   return {summary:summary,products:products,fullDays:fullDays,minDay:minDay,maxDay:maxDay,sourceRows:records.filter(function(r){return r.cabinet===storeId;}).length};
 }
 
+function sellmonitorGithubOzonChangedRows_(oldRows,newRows,keyColumns,idColumnsAsText,sourceStartRow){
+  var oldValues=sellmonitorGithubOzonNormalizeRows_(oldRows,idColumnsAsText);
+  var newValues=sellmonitorGithubOzonNormalizeRows_(newRows,idColumnsAsText);
+  var nextByKey=Object.create(null),rows=[],offsets=[];
+  function key_(row){
+    return keyColumns.map(function(column){return String(row[column]==null?'':row[column]);}).join('\u001f');
+  }
+  newValues.forEach(function(row,index){
+    var key=key_(row);
+    if(!key.replace(/\u001f/g,''))throw new Error('OZON_ARCHIVE_DIFF_EMPTY_NEW_KEY:'+index);
+    if(Object.prototype.hasOwnProperty.call(nextByKey,key))throw new Error('OZON_ARCHIVE_DIFF_DUPLICATE_NEW_KEY:'+key);
+    nextByKey[key]=JSON.stringify(row);
+  });
+  oldValues.forEach(function(row,index){
+    var key=key_(row);
+    if(!key.replace(/\u001f/g,''))throw new Error('OZON_ARCHIVE_DIFF_EMPTY_OLD_KEY:'+(index+1));
+    if(Object.prototype.hasOwnProperty.call(nextByKey,key)&&nextByKey[key]===JSON.stringify(row))return;
+    rows.push(oldRows[index]);
+    offsets.push(Number(sourceStartRow)+index);
+  });
+  return {rows:rows,source_row_offsets:offsets};
+}
+
 function sellmonitorGithubPublishOzonSummaryOrders_(payload) { 
   var apiMode=!!(payload&&payload.source==='ozon_seller_api');
   var sourceFallback=false,sourceActivityVerified=false,apiPagesComplete=false,records=[],ignored=0;
@@ -6810,8 +6852,14 @@ function sellmonitorGithubPublishOzonSummaryOrders_(payload) {
     if(!sameGraphNote)archived+=sellmonitorGithubOzonArchive_(archive,'10_Графики_магазина','A2',[[oldGraphNote]],sourceUpdated,archiveId,ozonGridAudit);
     if(!sameStamp) archived+=sellmonitorGithubOzonArchive_(archive,'11_API_Заказы','A2',[[oldStamp]],sourceUpdated,archiveId,ozonGridAudit);
     if(!sameSummaryNote) archived+=sellmonitorGithubOzonArchive_(archive,'00_РНП_магазин','A2:A2',[[oldSummaryNote]],sourceUpdated,archiveId,ozonGridAudit);
-    if(!sameDaily) archived+=sellmonitorGithubOzonArchive_(archive,'11_API_Заказы','A5:J'+(4+oldDaily.length),oldDaily,sourceUpdated,archiveId,ozonGridAudit);
-    if(!sameSku) archived+=sellmonitorGithubOzonArchive_(archive,'12_API_Заказы_SKU','A5:L'+(4+oldSku.length),oldSku,sourceUpdated,archiveId,ozonGridAudit);
+    if(!sameDaily){
+      var dailyArchiveDiff=sellmonitorGithubOzonChangedRows_(oldDaily,dailyRows,[0,1,2,6],false,dailyStart);
+      if(dailyArchiveDiff.rows.length)archived+=sellmonitorGithubOzonArchive_(archive,'11_API_Заказы','A5:J'+(4+oldDaily.length),dailyArchiveDiff.rows,sourceUpdated,archiveId,ozonGridAudit,dailyArchiveDiff.source_row_offsets);
+    }
+    if(!sameSku){
+      var skuArchiveDiff=sellmonitorGithubOzonChangedRows_(oldSku,agg.products,[0,1,2,3,4],true,5);
+      if(skuArchiveDiff.rows.length)archived+=sellmonitorGithubOzonArchive_(archive,'12_API_Заказы_SKU','A5:L'+(4+oldSku.length),skuArchiveDiff.rows,sourceUpdated,archiveId,ozonGridAudit,skuArchiveDiff.source_row_offsets);
+    }
     if(!sameHelper) archived+=sellmonitorGithubOzonArchive_(archive,'11_API_Заказы','L1:O'+(1+oldHelper.length),oldHelper,sourceUpdated,archiveId,ozonGridAudit);
     var written=0;
     if(sourceActivityVerified){
@@ -7137,7 +7185,8 @@ function sellmonitorGithubWbInnerRowKey_(grain,period,storeId,nmId){
   return grain+'|'+period+'|'+storeId+'|'+String(nmId||'');
 }
 
-function sellmonitorGithubWbInnerBuildRows_(sourceRows,headers,storeId,tz,dailyOnly){
+function sellmonitorGithubWbInnerBuildRows_(sourceRows,headers,storeId,tz,onlyGrain){
+  var grainFilter=onlyGrain===true?'day':(['day','week','month'].indexOf(String(onlyGrain||''))>=0?String(onlyGrain):'');
   var metricHeaders=headers.slice(8,38), items={};
   var sourceMin='',sourceMax='',factualDays={},partialDays={},sourceRowsCount=0;
   var idIx=headers.indexOf('nmId'), articleIx=headers.indexOf('seller_article'), dayIx=headers.indexOf('period_from');
@@ -7163,13 +7212,17 @@ function sellmonitorGithubWbInnerBuildRows_(sourceRows,headers,storeId,tz,dailyO
   var dayRows=[],weekGroups={},monthGroups={};
   Object.keys(items).forEach(function(k){
     var x=items[k],periodEnd=sellmonitorGithubWbInnerAddDays_(x.day,0);
-    dayRows.push(['ДЕНЬ',x.day,periodEnd,1,1,storeId,x.nm,x.article,x.productGroup,x.productSubgroup].concat(x.metrics,[x.trust,x.source,x.loaded,sellmonitorGithubWbInnerRowKey_('D',x.day,storeId,x.nm)]));
-    if(dailyOnly)return;
+    if(grainFilter!=='week'&&grainFilter!=='month')dayRows.push(['ДЕНЬ',x.day,periodEnd,1,1,storeId,x.nm,x.article,x.productGroup,x.productSubgroup].concat(x.metrics,[x.trust,x.source,x.loaded,sellmonitorGithubWbInnerRowKey_('D',x.day,storeId,x.nm)]));
+    if(grainFilter==='day')return;
     var ws=sellmonitorGithubWbInnerWeekStart_(x.day),ms=sellmonitorGithubWbInnerMonthStart_(x.day),wk=ws+'|'+x.nm,mk=ms+'|'+x.nm;
-    if(!weekGroups[wk])weekGroups[wk]={grain:'НЕДЕЛЯ',start:ws,end:sellmonitorGithubWbInnerAddDays_(ws,6),store:storeId,nm:x.nm,article:x.article,group:x.productGroup,subgroup:x.productSubgroup,items:[],dates:{}};
-    if(!monthGroups[mk])monthGroups[mk]={grain:'МЕСЯЦ',start:ms,end:Utilities.formatDate(new Date(Date.UTC(Number(ms.slice(0,4)),Number(ms.slice(5,7)),0)),'UTC','yyyy-MM-dd'),store:storeId,nm:x.nm,article:x.article,group:x.productGroup,subgroup:x.productSubgroup,items:[],dates:{}};
-    weekGroups[wk].items.push(x);weekGroups[wk].dates[x.day]=1;
-    monthGroups[mk].items.push(x);monthGroups[mk].dates[x.day]=1;
+    if(grainFilter!=='month'){
+      if(!weekGroups[wk])weekGroups[wk]={grain:'НЕДЕЛЯ',start:ws,end:sellmonitorGithubWbInnerAddDays_(ws,6),store:storeId,nm:x.nm,article:x.article,group:x.productGroup,subgroup:x.productSubgroup,items:[],dates:{}};
+      weekGroups[wk].items.push(x);weekGroups[wk].dates[x.day]=1;
+    }
+    if(grainFilter!=='week'){
+      if(!monthGroups[mk])monthGroups[mk]={grain:'МЕСЯЦ',start:ms,end:Utilities.formatDate(new Date(Date.UTC(Number(ms.slice(0,4)),Number(ms.slice(5,7)),0)),'UTC','yyyy-MM-dd'),store:storeId,nm:x.nm,article:x.article,group:x.productGroup,subgroup:x.productSubgroup,items:[],dates:{}};
+      monthGroups[mk].items.push(x);monthGroups[mk].dates[x.day]=1;
+    }
   });
   function rollup_(g,grain){
     var days=Object.keys(g.dates).length, expected=(new Date(Date.UTC(Number(g.start.slice(0,4)),Number(g.start.slice(5,7))-1,Number(g.start.slice(8,10)))).getTime());
@@ -7212,8 +7265,8 @@ function sellmonitorGithubWbInnerBuildRows_(sourceRows,headers,storeId,tz,dailyO
     var status=anyPartial?'PRELIMINARY':(allExact&&days===expectedDays&&!metricCoverageIncomplete?'FACTUAL_COMPLETE':'PARTIAL_COVERAGE');
     return [grain,g.start,g.end,days,expectedDays,g.store,g.nm,g.article,g.group,g.subgroup].concat(vals,[status,source,loaded,sellmonitorGithubWbInnerRowKey_(grain==='НЕДЕЛЯ'?'W':'M',g.start,g.store,g.nm)]);
   }
-  var weekRows=dailyOnly?[]:Object.keys(weekGroups).map(function(k){return rollup_(weekGroups[k],'НЕДЕЛЯ');});
-  var monthRows=dailyOnly?[]:Object.keys(monthGroups).map(function(k){return rollup_(monthGroups[k],'МЕСЯЦ');});
+  var weekRows=(grainFilter==='day'||grainFilter==='month')?[]:Object.keys(weekGroups).map(function(k){return rollup_(weekGroups[k],'НЕДЕЛЯ');});
+  var monthRows=(grainFilter==='day'||grainFilter==='week')?[]:Object.keys(monthGroups).map(function(k){return rollup_(monthGroups[k],'МЕСЯЦ');});
   dayRows.sort(function(a,b){return String(a[1])===String(b[1])?String(a[6]).localeCompare(String(b[6])):String(a[1]).localeCompare(String(b[1]));});
   weekRows.sort(function(a,b){return String(a[1])===String(b[1])?String(a[6]).localeCompare(String(b[6])):String(a[1]).localeCompare(String(b[1]));});
   monthRows.sort(function(a,b){return String(a[1])===String(b[1])?String(a[6]).localeCompare(String(b[6])):String(a[1]).localeCompare(String(b[1]));});

@@ -2258,7 +2258,7 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
     daily_only_marker = "WB_INNER_DAILY_ONLY_SUMMARY_V1"
     if daily_only_marker not in worker_text:
         build_anchor = "var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),!!(dayMonthMatch||dayRangeMatch));"
-        build_replacement = "/* WB_INNER_DAILY_ONLY_SUMMARY_V1 */\n      var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),!!(dayMonthMatch||dayRangeMatch||(summaryGrainMatch&&summaryGrainMatch[1]==='day')));"
+        build_replacement = "/* WB_INNER_DAILY_ONLY_SUMMARY_V1 */\n      var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),summaryGrainMatch?summaryGrainMatch[1]:!!(dayMonthMatch||dayRangeMatch));"
         if worker_text.count(build_anchor) != 1:
             raise SystemExit("WB daily-only summary build anchor mismatch")
         worker_text = worker_text.replace(build_anchor, build_replacement, 1)
@@ -2274,6 +2274,25 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
         worker_text = worker_text.replace(daily_version_anchor, "VERSION: 'github-worker-" + daily_next + "'", 1)
         print("WB_INNER_DAILY_ONLY_SUMMARY=patched")
 
+
+    # Build only the requested day/week/month rollup in its bounded summary phase.
+    grain_only_marker = "WB_INNER_GRAIN_ONLY_SUMMARY_V1"
+    if grain_only_marker not in worker_text:
+        grain_builder_anchor = "function sellmonitorGithubWbInnerBuildRows_(sourceRows,headers,storeId,tz,onlyGrain){"
+        if worker_text.count(grain_builder_anchor) != 1:
+            raise SystemExit("WB grain-only builder anchor mismatch")
+        worker_text = worker_text.replace(grain_builder_anchor, "/* WB_INNER_GRAIN_ONLY_SUMMARY_V1 */\n" + grain_builder_anchor, 1)
+        grain_versions = re.findall(r"VERSION:\s*'github-worker-(\d+)\.(\d+)\.(\d+)'", worker_text)
+        if len(grain_versions) != 1:
+            raise SystemExit("WB grain-only summary version pattern mismatch")
+        grain_major, grain_minor, grain_patch = [int(value) for value in grain_versions[0]]
+        grain_current = ".".join(str(value) for value in (grain_major, grain_minor, grain_patch))
+        grain_next = ".".join(str(value) for value in (grain_major, grain_minor, grain_patch + 1))
+        grain_version_anchor = "VERSION: 'github-worker-" + grain_current + "'"
+        if worker_text.count(grain_version_anchor) != 1:
+            raise SystemExit("WB grain-only summary version anchor mismatch")
+        worker_text = worker_text.replace(grain_version_anchor, "VERSION: 'github-worker-" + grain_next + "'", 1)
+        print("WB_INNER_GRAIN_ONLY_SUMMARY=patched")
 
     # Remove only duplicate RNP date columns with no metric data below the header.
     # Archive the two header cells in the existing in-book RNP archive before clearing them.
