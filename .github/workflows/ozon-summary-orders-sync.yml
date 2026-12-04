@@ -666,7 +666,9 @@ jobs:
                       with urllib.request.urlopen(req, timeout=420) as response:
                           response_text = response.read().decode("utf-8").strip()
                       if not response_text:
-                          raise json.JSONDecodeError("empty Apps Script response", "", 0)
+                          publish_error = "AMBIGUOUS_WRITE:empty Apps Script response; destination may be partially updated"
+                          print(f"OZON_API_STORE_AMBIGUOUS=store={store_name};reason=empty_response;write_may_have_completed=true;next=bounded_checkpoint_retry", flush=True)
+                          break
                       result = json.loads(response_text)
                       break
                   except urllib.error.HTTPError as exc:
@@ -676,6 +678,15 @@ jobs:
                       publish_error = "HTTPError:" + str(exc.code)
                   except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, json.JSONDecodeError) as exc:
                       publish_error = type(exc).__name__ + ":" + str(exc)[:240]
+                      error_lower = str(exc).lower()
+                      ambiguous_write = (
+                          isinstance(exc, (TimeoutError, ConnectionError, json.JSONDecodeError))
+                          or any(marker in error_lower for marker in ("timed out", "remote end closed", "connection reset", "empty apps script response"))
+                      )
+                      if ambiguous_write:
+                          publish_error = "AMBIGUOUS_WRITE:" + publish_error
+                          print(f"OZON_API_STORE_AMBIGUOUS=store={store_name};reason={type(exc).__name__};write_may_have_completed=true;next=bounded_checkpoint_retry", flush=True)
+                          break
                   if attempt < 5:
                       delay = min(10 * (2 ** (attempt - 1)), 120)
                       print(f"OZON_API_STORE_RETRY=store={store_name};attempt:{attempt+1}/5;after:{publish_error};wait:{delay}s", flush=True)
