@@ -57,7 +57,7 @@ jobs:
       resume_phase: ${{ steps.publish.outputs.resume_phase }}
       resume_store: ${{ steps.publish.outputs.resume_store }}
       resume_failure_class: ${{ steps.publish.outputs.resume_failure_class }}
-    if: ${{ (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[publish-sellmonitor]'))) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-finance-publish]')) }}
+    if: ${{ (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[publish-sellmonitor]'))) && !(github.event_name == 'workflow_dispatch' && (inputs.resume_attempt == '2' || inputs.resume_attempt == '3')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-finance-publish]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
