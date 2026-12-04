@@ -1845,7 +1845,7 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
 
     retry_marker = "INNER_MCP_BOUNDED_RETRY_V1"
     if retry_marker not in worker_text:
-        retry_anchor = """    var response = UrlFetchApp.fetch(endpoint, {
+        retry_anchor = """    var response = sellmonitorGithubFetchWithDnsRetry_(endpoint, {
       method:'post',contentType:'application/json',payload:JSON.stringify(body),
       headers:headers,muteHttpExceptions:true
     });"""
@@ -1853,7 +1853,7 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
     var response = null;
     for (var attempt=0; attempt<4; attempt++) {
       try {
-        response = UrlFetchApp.fetch(endpoint, {
+        response = sellmonitorGithubFetchWithDnsRetry_(endpoint, {
           method:'post',contentType:'application/json',payload:JSON.stringify(body),
           headers:headers,muteHttpExceptions:true
         });
