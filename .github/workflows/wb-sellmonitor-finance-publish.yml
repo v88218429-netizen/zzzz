@@ -47,7 +47,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sellmonitor-summary-writers
+  group: wb-summary-writers
   queue: max
   cancel-in-progress: false
 
