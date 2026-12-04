@@ -2226,8 +2226,8 @@ function sellmonitorGithubLoadSource_(codeSheet, file) {
       .replace(targetNeedle, "['get_product_list','analytics_get_product_list'].indexOf(String(r[1]))<0")
       .replace(sameNeedle, "['get_product_list','analytics_get_product_list'].indexOf(String(z[1]))>=0");
   }
-  if (file === 'mcp_inner_call_v183' && loadedSource.indexOf('SMC_DNS_FETCH_RETRY_V1') < 0) {
-    if (loadedSource.indexOf('UrlFetchApp.fetch(') < 0) throw new Error('MCP inner source fetch wrapper anchor missing');
+  if (['mcp_inner_call_v183','inner_live_today_sync_v260','inner_live_today_probe_v259'].indexOf(file) >= 0 && loadedSource.indexOf('SMC_DNS_FETCH_RETRY_V1') < 0) {
+    if (loadedSource.indexOf('UrlFetchApp.fetch(') < 0) throw new Error('Sellmonitor source fetch wrapper anchor missing: ' + file);
     loadedSource = '/* SMC_DNS_FETCH_RETRY_V1 */\n' + loadedSource.replace(/UrlFetchApp\.fetch\(/g,'sellmonitorGithubFetchWithDnsRetry_(');
   }
   return loadedSource;
@@ -2335,7 +2335,7 @@ function sellmonitorClientProperties_(spreadsheetId) {
 }
 
 function sellmonitorGithubFetchWithDnsRetry_(url, options) {
-  var waits=[250,750,1750],lastError=null;
+  var waits=[1000,2000,4000,8000,12000],lastError=null;
   for(var attempt=0;attempt<=waits.length;attempt++){
     try{return UrlFetchApp.fetch(url,options);}
     catch(e){
@@ -2348,7 +2348,6 @@ function sellmonitorGithubFetchWithDnsRetry_(url, options) {
   }
   throw lastError||new Error('SELLMONITOR_DNS_RETRY_EXHAUSTED');
 }
-
 function sellmonitorGithubEnsureClientAuth_(spreadsheetId) {
   var props = sellmonitorClientProperties_(spreadsheetId);
   var access = String(props.getProperty('SM_INNER_MCP_ACCESS_TOKEN') || '');
@@ -2635,7 +2634,7 @@ function sellmonitorGithubStartInnerFinanceOAuth_(cfg) {
   }
 
   var base = SMC_INNER_FINANCE.endpoint, metadata = {};
-  var metadataResponse = UrlFetchApp.fetch(base + '/.well-known/oauth-authorization-server', {
+  var metadataResponse = sellmonitorGithubFetchWithDnsRetry_(base + '/.well-known/oauth-authorization-server', {
     method:'get',headers:{Accept:'application/json'},muteHttpExceptions:true,followRedirects:true
   });
   if (metadataResponse.getResponseCode() < 200 || metadataResponse.getResponseCode() >= 300) {
@@ -2652,7 +2651,7 @@ function sellmonitorGithubStartInnerFinanceOAuth_(cfg) {
   var tokenEndpoint = String(props.getProperty('SM_INNER_MCP_TOKEN_ENDPOINT') || metadata.token_endpoint || '').trim();
   if (!cid) {
     var registerEndpoint = String(metadata.registration_endpoint || (base + '/oauth/register'));
-    var registration = UrlFetchApp.fetch(registerEndpoint, {
+    var registration = sellmonitorGithubFetchWithDnsRetry_(registerEndpoint, {
       method:'post',contentType:'application/json',
       payload:JSON.stringify({
         client_name:'Sellmonitor Control Center · ' + cfg.storeName,
@@ -2701,7 +2700,7 @@ function sellmonitorGithubInnerMcpCallWithToken_(token, tool, args) {
   function post(body, sessionId) {
     var headers = {Authorization:'Bearer ' + token,Accept:'application/json, text/event-stream'};
     if (sessionId) headers['Mcp-Session-Id'] = sessionId;
-    var response = UrlFetchApp.fetch(endpoint, {
+    var response = sellmonitorGithubFetchWithDnsRetry_(endpoint, {
       method:'post',contentType:'application/json',payload:JSON.stringify(body),
       headers:headers,muteHttpExceptions:true
     });
@@ -2810,7 +2809,7 @@ function sellmonitorGithubOAuthCallback_(e) {
     var base = 'https://sellmonitor.com/mcp/inner-analytics';
     var tokenEndpoint = String(props.getProperty('SM_INNER_MCP_TOKEN_ENDPOINT') || '');
     if (!tokenEndpoint) {
-      var metaResp = UrlFetchApp.fetch(base + '/.well-known/oauth-authorization-server', {
+      var metaResp = sellmonitorGithubFetchWithDnsRetry_(base + '/.well-known/oauth-authorization-server', {
         method:'get', headers:{Accept:'application/json'}, muteHttpExceptions:true, followRedirects:true
       });
       var metaJson = {};
