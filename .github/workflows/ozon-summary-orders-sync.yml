@@ -35,7 +35,7 @@ on:
     branches: [mainggg]
     paths:
       - ".github/workflows/ozon-summary-orders-sync.yml"
-  # Обновление Seller API каждые четыре часа с запасом на полную выгрузку и общий слот записи.
+  # Обновление Seller API каждые четыре часа; WB и Ozon используют общую очередь записи.
   # Повторная выгрузка после исправления подсчёта SKU в неделях и месяцах.
   schedule:
     - cron: "37 */4 * * *"
@@ -45,7 +45,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ozon-summary-writers
+  group: marketplace-summary-writers
   queue: max
   cancel-in-progress: false
 
@@ -78,7 +78,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "run=true" >> "$GITHUB_OUTPUT"
-          echo "OZON_SCHEDULE_SYNC=run;reason=scheduled;overlap protection=Ozon-only workflow concurrency"
+          echo "OZON_SCHEDULE_SYNC=run;reason=scheduled;защита от пересечений=общая очередь WB/Ozon"
 
       - name: Check Ozon Seller API secret configuration
         shell: bash
