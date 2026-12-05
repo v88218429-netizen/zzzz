@@ -3,30 +3,18 @@
   "request": "WB_MONETIZATION_20261102_2000_RECOVERY.json",
   "query": "как монетизировать экспертизу Wildberries кроме ведения кабинетов",
   "knowledge_tag": "WB_MONETIZATION",
-  "generated_at": "2026-12-04T23:13:18.606494+00:00",
+  "generated_at": "2026-12-05T22:42:57.705111+00:00",
   "videos": [
     {
-      "video_id": "Jt1QMoyeLKM",
-      "url": "https://www.youtube.com/watch?v=Jt1QMoyeLKM",
-      "title": "Как продавать на ВБ: аналитика Wildberries и подбор товаров. Азат Аширов",
-      "channel": "Work & Life",
-      "duration": 2604,
+      "video_id": "MNcwkMEb3pI",
+      "url": "https://www.youtube.com/watch?v=MNcwkMEb3pI",
+      "title": "ПРАВДА ПРО WILDBERRIES | Как селлерам ВЫЖИТЬ В 2026 году и не потерять бизнес?",
+      "channel": "Михаил Шебзухов. Продажи на Wildberries",
+      "duration": 735,
       "timestamp": null,
       "query": "сервис для селлеров Wildberries бизнес",
       "kind": "video",
-      "transcript": "transcripts/2026-12-04_WB_MONETIZATION_video_Jt1QMoyeLKM.md",
-      "method": "FreeTranscriptAPI"
-    },
-    {
-      "video_id": "wFrS7MGrDrU",
-      "url": "https://www.youtube.com/watch?v=wFrS7MGrDrU",
-      "title": "❗️Как продавать на Вайлдберриз: ПОДРОБНАЯ инструкция! Товарный бизнес",
-      "channel": "На Маркетплейсах с Лео Шевченко",
-      "duration": 6863,
-      "timestamp": null,
-      "query": "сервис для селлеров Wildberries бизнес",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-04_WB_MONETIZATION_video_wFrS7MGrDrU.md",
+      "transcript": "transcripts/2026-12-05_WB_MONETIZATION_video_MNcwkMEb3pI.md",
       "method": "FreeTranscriptAPI"
     }
   ],
@@ -42,6 +30,12 @@
       "url": "",
       "title": "как монетизировать экспертизу Wildberries кроме ведения кабинетов shorts",
       "error": "no results"
+    },
+    {
+      "video_id": "vORUWxysNUk",
+      "url": "https://www.youtube.com/watch?v=vORUWxysNUk",
+      "title": "Сервис аналитики для селлеров торгующих на wildberries",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=vORUWxysNUk! This is most likely caused by:\n\nThis video is age-restricted. Therefore, you are unable to retrieve transcripts for it without authenticating yourself.\n\nUnfortunately, Cookie Authentication is temporarily unsupported in youtube-transcript-api, as recent changes in YouTube's API broke the previous implementation. I will do my best to re-implement it as soon as possible.\n\nIf you are sure that the described cause is not responsible for this error and that a transcript should be retrievable, please create an issue at https://github.com/jdepoix/youtube-transcript-api/issues. Please add which version of youtube_transcript_api you are using and provide the information needed to replicate "
     },
     {
       "video_id": "jKbp98ScKEI",

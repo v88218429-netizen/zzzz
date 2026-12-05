@@ -3,18 +3,30 @@
   "request": "HOME_20261122_1948_SCHEDULED.json",
   "query": "современные дома для семьи обзор планировок 150 200 м2",
   "knowledge_tag": "HOME",
-  "generated_at": "2026-12-04T23:12:01.266393+00:00",
+  "generated_at": "2026-12-05T22:41:44.590530+00:00",
   "videos": [
     {
-      "video_id": "2zetPC858Dg",
-      "url": "https://www.youtube.com/watch?v=2zetPC858Dg",
-      "title": "Обзор Дома 250 м2 вместе с Заказчиком | Сколько Стоит этот Дом?",
-      "channel": "DOMGAZOBETON",
-      "duration": 1996,
+      "video_id": "ML5MsToLYik",
+      "url": "https://www.youtube.com/watch?v=ML5MsToLYik",
+      "title": "Современная квартира 150 м. Сложные решения и планировка, оникс и крупноформат | дизайн интерьера",
+      "channel": "ДИЗАЙН ИНТЕРЬЕРА",
+      "duration": 2018,
       "timestamp": null,
-      "query": "современные дома для семьи обзор планировок 150 200 м2",
+      "query": "современные дома для семьи обзор планировок 150 200 м2 shorts",
       "kind": "video",
-      "transcript": "transcripts/2026-12-04_HOME_video_2zetPC858Dg.md",
+      "transcript": "transcripts/2026-12-05_HOME_video_ML5MsToLYik.md",
+      "method": "FreeTranscriptAPI"
+    },
+    {
+      "video_id": "b1tXyOmmM3Y",
+      "url": "https://www.youtube.com/watch?v=b1tXyOmmM3Y",
+      "title": "Небольшой одноэтажный дом с удобной планировкой и открытой террасой / Проект дома К-163-1",
+      "channel": "Анастасия Шашаева",
+      "duration": 104,
+      "timestamp": null,
+      "query": "современные дома для семьи обзор планировок 150 200 м2 shorts",
+      "kind": "short",
+      "transcript": "transcripts/2026-12-05_HOME_short_b1tXyOmmM3Y.md",
       "method": "FreeTranscriptAPI"
     }
   ],
@@ -26,28 +38,22 @@
       "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=cPqNOWC63mI! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     },
     {
-      "video_id": "yURy4hUbh9M",
-      "url": "https://www.youtube.com/watch?v=yURy4hUbh9M",
-      "title": "Готовый жилой дом 150кв.м со всеми коммуникациями.",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=yURy4hUbh9M! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
-    },
-    {
       "video_id": "DXGS6ejRiSI",
       "url": "https://www.youtube.com/watch?v=DXGS6ejRiSI",
       "title": "Уютный дом 150 кв м во 2-м Иркутске",
       "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=DXGS6ejRiSI! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     },
     {
-      "video_id": "KJGUhg6XfOY",
-      "url": "https://www.youtube.com/watch?v=KJGUhg6XfOY",
-      "title": "Лучший проект 2022 года «‎Тана» от строительной компании Михайловский дворик.",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=KJGUhg6XfOY! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+      "video_id": "yURy4hUbh9M",
+      "url": "https://www.youtube.com/watch?v=yURy4hUbh9M",
+      "title": "Готовый жилой дом 150кв.м со всеми коммуникациями.",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=yURy4hUbh9M! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     },
     {
-      "video_id": "zCco4VNRVMo",
-      "url": "https://www.youtube.com/watch?v=zCco4VNRVMo",
-      "title": "ВИЛЛА ДЛЯ СЕМЕЙ С ДЕТЬМИ! ШКОЛА ИЗ ОКОН - это CLOVER VILLA",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=zCco4VNRVMo! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+      "video_id": "mKwykwh4Amw",
+      "url": "https://www.youtube.com/watch?v=mKwykwh4Amw",
+      "title": "Проект мансардного 150 м2 дома \"МИССУРИ\" со вторым светом и 6 спальнями",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=mKwykwh4Amw! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     }
   ]
 }
