@@ -1,0 +1,130 @@
+{
+  "generated_at": "2026-12-05T13:10:44.296221+00:00",
+  "health": "degraded",
+  "acceptance_ready": false,
+  "acceptance_status": "not_ready",
+  "acceptance_blockers": [
+    "Хозяюшка: обход рекламы не подтверждён в пределах последних 120 мин. (текущий проход 23/37 кампаний, 61/70 товаров; подтверждённого недавнего полного обхода нет).",
+    "Хозяюшка: юнит-экономика подтверждена для 60/70 рекламируемых товаров по точному nmID и кабинету."
+  ],
+  "optional_data_warnings": [
+    "Поисковые факты неполные: свежих 1988/2430, заблокировано 442; рекламные решения не используют их как обязательное условие."
+  ],
+  "acceptance_economics": {
+    "snapshot_date": "2026-12-05",
+    "age_days": 0,
+    "coverage_by_shop": {
+      "ap": {
+        "advertised_products": 90,
+        "matched_products": 90,
+        "decision_ready_products": 90
+      },
+      "aa": {
+        "advertised_products": 63,
+        "matched_products": 63,
+        "decision_ready_products": 63
+      },
+      "yv": {
+        "advertised_products": 70,
+        "matched_products": 60,
+        "decision_ready_products": 60
+      }
+    }
+  },
+  "acceptance_query_facts": {
+    "status": "partial_refresh",
+    "rows": 2430,
+    "fresh_rows": 1988,
+    "blocked_rows": 442,
+    "ready_query_actions": 0
+  },
+  "connected_cabinets": 3,
+  "clean_cabinets": 3,
+  "expected_cabinets": 3,
+  "sheets_live": true,
+  "dashboard_published": true,
+  "optimizer_state_shops": 3,
+  "optimizer_sweeps_complete": 0,
+  "optimizer_sweep_progress": {
+    "ap": {
+      "sweep_id": 325,
+      "campaigns_seen": 3,
+      "campaigns_total": 40,
+      "products_seen": 20,
+      "products_total": 90,
+      "campaign_product_pairs_seen": 22,
+      "campaign_product_pairs_total": 263,
+      "campaign_product_pairs_scanned": 0,
+      "cursor_before": 38,
+      "cursor_after": 10,
+      "eligible_campaigns": 40,
+      "campaigns_scanned": 12,
+      "scan_error_count": 0,
+      "last_completed_at": "2026-12-05T12:56:25.721342+00:00",
+      "complete": false
+    },
+    "aa": {
+      "sweep_id": 423,
+      "campaigns_seen": 4,
+      "campaigns_total": 9,
+      "products_seen": 58,
+      "products_total": 63,
+      "campaign_product_pairs_seen": 107,
+      "campaign_product_pairs_total": 173,
+      "campaign_product_pairs_scanned": 0,
+      "cursor_before": 0,
+      "cursor_after": 0,
+      "eligible_campaigns": 9,
+      "campaigns_scanned": 9,
+      "scan_error_count": 0,
+      "last_completed_at": "2026-12-05T11:15:58.533849+00:00",
+      "complete": false
+    },
+    "yv": {
+      "sweep_id": 322,
+      "campaigns_seen": 23,
+      "campaigns_total": 37,
+      "products_seen": 61,
+      "products_total": 70,
+      "campaign_product_pairs_seen": 180,
+      "campaign_product_pairs_total": 232,
+      "campaign_product_pairs_scanned": 0,
+      "cursor_before": 33,
+      "cursor_after": 8,
+      "eligible_campaigns": 37,
+      "campaigns_scanned": 12,
+      "scan_error_count": 0,
+      "last_completed_at": null,
+      "complete": false
+    }
+  },
+  "optimizer_sweep_error_counts": {
+    "ap": 0,
+    "aa": 0,
+    "yv": 0
+  },
+  "query_status": "ready_guarded",
+  "query_facts_status": "partial_refresh",
+  "query_operational_ready": true,
+  "query_rows": 2430,
+  "fresh_query_rows": 1988,
+  "blocked_query_rows": 442,
+  "ready_query_actions": 0,
+  "search_publish": {
+    "air": {
+      "ok": true,
+      "skipped": true,
+      "reason": "wb_search_no_query_rows",
+      "cabinet": "air",
+      "observed_at": "2026-12-05T12:55:48.592218+00:00"
+    },
+    "hozyushka": {
+      "ok": true,
+      "skipped": true,
+      "reason": "wb_search_no_query_rows",
+      "cabinet": "hozyushka",
+      "observed_at": "2026-12-05T12:56:26.260143+00:00"
+    }
+  },
+  "source_error_stages": []
+}
