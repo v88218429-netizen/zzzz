@@ -3,30 +3,18 @@
   "request": "IMRAM_20261123_1910_SCHEDULED.json",
   "query": "Имрам как правильно формулировать желание конечный результат",
   "knowledge_tag": "IMRAM",
-  "generated_at": "2026-12-05T22:41:55.973967+00:00",
+  "generated_at": "2026-12-06T22:46:09.474284+00:00",
   "videos": [
     {
-      "video_id": "aJ9AU2WRzqQ",
-      "url": "https://www.youtube.com/watch?v=aJ9AU2WRzqQ",
-      "title": "Имрам Крийя: как подключиться к НОВОЙ ЭНЕРГИИ денег и изобилия?",
-      "channel": "ИЗВИНИТЕ, ОБЪЯСНИТЕ",
-      "duration": 4332,
-      "timestamp": null,
-      "query": "Имрам как правильно формулировать желание конечный результат",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-05_IMRAM_video_aJ9AU2WRzqQ.md",
-      "method": "FreeTranscriptAPI"
-    },
-    {
-      "video_id": "oW9aEQ8lAwg",
-      "url": "https://www.youtube.com/watch?v=oW9aEQ8lAwg",
-      "title": "Как только вы уберете ЭТО из мыслей, Вселенная даст вам неограниченный ресурс!",
+      "video_id": "-fV4fCslGCk",
+      "url": "https://www.youtube.com/watch?v=-fV4fCslGCk",
+      "title": "Всемирная медитация онлайн – Мастер Имрам / 18 октября 2020 | Крийя йога",
       "channel": "Имрам Крийя - Йога",
-      "duration": 737,
+      "duration": 4601,
       "timestamp": null,
-      "query": "Имрам как правильно формулировать желание конечный результат shorts",
+      "query": "Имрам состояние исполненного желания",
       "kind": "video",
-      "transcript": "transcripts/2026-12-05_IMRAM_video_oW9aEQ8lAwg.md",
+      "transcript": "transcripts/2026-12-06_IMRAM_video_-fV4fCslGCk.md",
       "method": "FreeTranscriptAPI"
     }
   ],
