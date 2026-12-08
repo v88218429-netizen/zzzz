@@ -5,6 +5,8 @@ on:
   push:
     branches: [mainggg]
     paths:
+      - ".github/workflows/wb-os-deploy-k2.yml"
+      - "wb_os/run_k2_deploy_now.command"
       - "wb_os/apps_script/K2_EVOLUTION_ENGINE.gs"
       - "wb_os/apps_script/WB_PUBLIC_PRICE_V4.gs"
       - "wb_os/apps_script/WB_SELLER_PRICE_SAFE.gs"
@@ -29,7 +31,7 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: [self-hosted, macOS, ozon-live]
+    runs-on: wb-os-k2-live
     timeout-minutes: 12
 
     steps:
@@ -103,16 +105,22 @@ jobs:
           SOURCE_ROOT: ${{ steps.source.outputs.source_root }}
         run: |
           set -euo pipefail
-          cp wb_os/apps_script/K2_EVOLUTION_ENGINE.gs "$SOURCE_ROOT/K2_EVOLUTION_ENGINE.gs"
-          cp wb_os/apps_script/WB_PUBLIC_PRICE_V4.gs "$SOURCE_ROOT/WB_PUBLIC_PRICE_V4.gs"
-          cp wb_os/apps_script/WB_SELLER_PRICE_SAFE.gs "$SOURCE_ROOT/WB_SELLER_PRICE_SAFE.gs"
-          cp wb_os/apps_script/OZON_RADAR_TELEGRAM_RELAY.gs "$SOURCE_ROOT/OZON_RADAR_TELEGRAM_RELAY.gs"
-          cp wb_os/apps_script/OZON_RADAR_SERVER_BRIDGE.gs "$SOURCE_ROOT/OZON_RADAR_SERVER_BRIDGE.gs"
-          cp wb_os/apps_script/WB_TRIGGER_MAINTENANCE.gs "$SOURCE_ROOT/WB_TRIGGER_MAINTENANCE.gs"
-          cp wb_os/apps_script/STOCK_HISTORY_MATRIX.gs "$SOURCE_ROOT/STOCK_HISTORY_MATRIX.gs"
-          cp wb_os/apps_script/WB_FF_PENALTIES_SYNC.gs "$SOURCE_ROOT/WB_FF_PENALTIES_SYNC.gs"
-          cp wb_os/apps_script/WB_FRESHNESS_GUARD.gs "$SOURCE_ROOT/WB_FRESHNESS_GUARD.gs"
-          cp wb_os/apps_script/WB_FBS_SUPPLY_DIRECT.gs "$SOURCE_ROOT/WB_FBS_SUPPLY_DIRECT.gs"
+          copy_apps_script() {
+            local source="$1"
+            local filename
+            filename="$(basename "$source" .gs).js"
+            cp "$source" "$SOURCE_ROOT/$filename"
+          }
+          copy_apps_script wb_os/apps_script/K2_EVOLUTION_ENGINE.gs
+          copy_apps_script wb_os/apps_script/WB_PUBLIC_PRICE_V4.gs
+          copy_apps_script wb_os/apps_script/WB_SELLER_PRICE_SAFE.gs
+          copy_apps_script wb_os/apps_script/OZON_RADAR_TELEGRAM_RELAY.gs
+          copy_apps_script wb_os/apps_script/OZON_RADAR_SERVER_BRIDGE.gs
+          copy_apps_script wb_os/apps_script/WB_TRIGGER_MAINTENANCE.gs
+          copy_apps_script wb_os/apps_script/STOCK_HISTORY_MATRIX.gs
+          copy_apps_script wb_os/apps_script/WB_FF_PENALTIES_SYNC.gs
+          copy_apps_script wb_os/apps_script/WB_FRESHNESS_GUARD.gs
+          copy_apps_script wb_os/apps_script/WB_FBS_SUPPLY_DIRECT.gs
           python3 wb_os/tools/patch_live_master.py "$SOURCE_ROOT"
           python3 wb_os/tools/patch_stock_history_matrix.py "$SOURCE_ROOT"
           python3 wb_os/tools/patch_supplier_debt_cutoff.py "$SOURCE_ROOT"
@@ -166,7 +174,7 @@ jobs:
             npx --yes @google/clasp pull
           fi
 
-          grep -Rqs "K2 Evolution Engine v0.1.19" "$VERIFY_DIR"
+          grep -Rqs "K2 Evolution Engine v0.1.20" "$VERIFY_DIR"
           grep -Rqs "function getK2CredentialsWithFallback_()" "$VERIFY_DIR"
           grep -Rqs "getK2CredentialsWithFallback_();" "$VERIFY_DIR"
           grep -Rqs "function runFinalAutomationCycle_" "$VERIFY_DIR"
@@ -193,66 +201,16 @@ jobs:
           done < <(find "$VERIFY_DIR" -type f \( -name '*.gs' -o -name '*.js' \) -print0)
 
           test "$COUNT" -gt 0
-          echo "LIVE pull-back verified: K2 v0.1.19 + credential fallback + master."
+          echo "LIVE pull-back verified: K2 v0.1.20 + credential fallback + master."
 
-      - name: Remove legacy K2 clocks and run one real sync
+      - name: Confirm K2 integration in the live master schedule
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.discover.outputs.project_dir }}
         run: |
           set -euo pipefail
-          cd "$PROJECT_DIR"
-          if command -v clasp >/dev/null 2>&1; then
-            clasp run setupK2EvolutionIntegrated
-            clasp run k2EvolutionReconcileCatalogNow
-          else
-            npx --yes @google/clasp run setupK2EvolutionIntegrated
-            npx --yes @google/clasp run k2EvolutionReconcileCatalogNow
-          fi
-          echo "Legacy K2 trigger cleanup and one immediate K2 + catalog sync completed."
-
-      - name: Ensure master trigger if Execution API is available
-        shell: bash
-        env:
-          PROJECT_DIR: ${{ steps.discover.outputs.project_dir }}
-        run: |
-          set -euo pipefail
-          cd "$PROJECT_DIR"
-          if command -v clasp >/dev/null 2>&1; then
-            clasp run wbOsEnsureMasterTrigger || true
-          else
-            npx --yes @google/clasp run wbOsEnsureMasterTrigger || true
-          fi
-          echo "Master-trigger ensure attempted; legacy bootstrap remains fallback."
-
-      - name: Ensure freshness guard trigger and run once
-        shell: bash
-        env:
-          PROJECT_DIR: ${{ steps.discover.outputs.project_dir }}
-        run: |
-          set -euo pipefail
-          cd "$PROJECT_DIR"
-          if command -v clasp >/dev/null 2>&1; then
-            clasp run wbOsEnsureFreshnessGuardTrigger || true
-            clasp run wbOsFreshnessGuardTick || true
-          else
-            npx --yes @google/clasp run wbOsEnsureFreshnessGuardTrigger || true
-            npx --yes @google/clasp run wbOsFreshnessGuardTick || true
-          fi
-          echo "Freshness guard trigger ensure + immediate recovery attempted."
-
-      - name: Ensure FBS supply scan sync and run once
-        shell: bash
-        env:
-          PROJECT_DIR: ${{ steps.discover.outputs.project_dir }}
-        run: |
-          set -euo pipefail
-          cd "$PROJECT_DIR"
-          if command -v clasp >/dev/null 2>&1; then
-            clasp run wbFbsSupplyEnsureTrigger || true
-            clasp run wbFbsSupplySyncNow || true
-          else
-            npx --yes @google/clasp run wbFbsSupplyEnsureTrigger || true
-            npx --yes @google/clasp run wbFbsSupplySyncNow || true
-          fi
-          echo "FBS supply trigger ensure + immediate sync attempted."
+          grep -Rqs "function runFinalAutomationCycle_" "$PROJECT_DIR"
+          grep -Rqs "function finalAutomationTick()" "$PROJECT_DIR"
+          grep -Rqs "k2EvolutionFetchAndApply_()" "$PROJECT_DIR"
+          echo "K2 reconciliation is integrated in the live master schedule."
+          echo "The existing Apps Script time trigger continues the scheduled refresh."
