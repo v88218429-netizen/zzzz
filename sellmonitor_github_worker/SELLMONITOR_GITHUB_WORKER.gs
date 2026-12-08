@@ -5489,7 +5489,12 @@ function sellmonitorGithubSeedWbTokens_(payload) {
   specs.forEach(function(x) {
     if (!x.token) return;
     if (x.token.length < 20) throw new Error('WB token payload invalid for ' + x.clientId);
-    sellmonitorClientProperties_(x.sheetId).setProperty(x.key, x.token);
+    var clientProperties = sellmonitorClientProperties_(x.sheetId);
+    clientProperties.setProperty(x.key, x.token);
+    PropertiesService.getScriptProperties().setProperty(
+      'SMC__' + x.sheetId + '__' + x.key,
+      x.token
+    );
     seeded.push(x.clientId);
   });
   return {ok:true, action:'seed_wb_tokens', seeded:seeded, count:seeded.length, secretsReturned:false};
