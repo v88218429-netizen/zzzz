@@ -166,7 +166,10 @@ SHA="${GITHUB_SHA:-0000000000000000000000000000000000000000}"
 
 OUTPUT="$WORK/deploy.log"
 
-bash "$ROOT/wb_os/run_core_repair.command"   "https://script.google.com/home/projects/FAKE_SCRIPT_ID/edit"   "$SHA"   >"$OUTPUT" 2>&1
+if ! bash "$ROOT/wb_os/run_core_repair.command"   "https://script.google.com/home/projects/FAKE_SCRIPT_ID/edit"   "$SHA"   >"$OUTPUT" 2>&1; then
+  cat "$OUTPUT"
+  exit 1
+fi
 
 cat "$OUTPUT"
 
