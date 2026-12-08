@@ -40,6 +40,29 @@ function radarBridgeCompiledValue_(value, placeholder) {
 
 function ensureOzonRadarServerTrigger_() {
   var props = PropertiesService.getScriptProperties();
+  var serverUrl = String(
+    props.getProperty(OZON_RADAR_SERVER.PROP_URL) ||
+    radarBridgeCompiledValue_(
+      OZON_RADAR_SERVER_COMPILED.URL,
+      '__OZON_RADAR_SERVER_URL__'
+    ) ||
+    ''
+  ).trim().replace(/\/+$/, '');
+  var secret = String(
+    props.getProperty(OZON_RADAR_SERVER.PROP_SECRET) ||
+    radarBridgeCompiledValue_(
+      OZON_RADAR_SERVER_COMPILED.SECRET,
+      '__OZON_RADAR_SERVER_SECRET__'
+    ) ||
+    ''
+  ).trim();
+
+  /* Do not create a one-minute trigger until the bridge is configured. */
+  if (!/^https:\/\//i.test(serverUrl) || secret.length < 16) {
+    props.deleteProperty(OZON_RADAR_SERVER.PROP_TRIGGER_READY);
+    return false;
+  }
+
   var triggers = ScriptApp.getProjectTriggers();
   var found = false;
 
@@ -58,6 +81,7 @@ function ensureOzonRadarServerTrigger_() {
   }
 
   props.setProperty(OZON_RADAR_SERVER.PROP_TRIGGER_READY, '1');
+  return true;
 }
 
 function configureOzonRadarServerConnection(serverUrl, secret) {
