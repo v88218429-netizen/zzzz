@@ -287,16 +287,23 @@ if safe_history_guard not in func:
             "PATCH_FAIL: daily history block marker not found"
         )
 
-    guard_pos = func.find("if (historyDue) {", pos)
-    if guard_pos < 0:
+    history_guards = [
+        "if (historyDue) {",
+        "if (historyDue && (historyK2Fresh || historyIvanovoFresh)) {",
+    ]
+    found_guards = [guard for guard in history_guards if func.find(guard, pos) >= 0]
+    if len(found_guards) != 1:
         raise SystemExit(
-            "PATCH_FAIL: daily history guard not found"
+            "PATCH_FAIL: daily history guard is ambiguous or missing; "
+            f"matched={found_guards}"
         )
 
+    old_guard = found_guards[0]
+    guard_pos = func.find(old_guard, pos)
     func = (
         func[:guard_pos]
         + safe_history_guard
-        + func[guard_pos + len("if (historyDue) {"):]
+        + func[guard_pos + len(old_guard):]
     )
 
 
@@ -872,6 +879,27 @@ if "function buildMasterAutomationStatusRow_(" not in new_text:
     new_text = new_text.replace(
         generic_status_marker,
         master_status_helper + generic_status_marker,
+        1,
+    )
+
+elif "MASTER_STATUS_RUN_AWARE_V1" not in new_text:
+    helper_decl = "function buildMasterAutomationStatusRow_(props, staleAfterMinutes) {"
+    if new_text.count(helper_decl) != 1:
+        raise SystemExit("PATCH_FAIL: existing master status helper is ambiguous")
+    helper_start = new_text.find(helper_decl)
+    helper_end = new_text.find("\\n}", helper_start)
+    helper_block = new_text[helper_start:helper_end + 2] if helper_end >= 0 else ""
+    required_helper_markers = [
+        "MASTER_LAST_RUN_AT",
+        "MASTER_LAST_ERROR",
+        "⚠️ просрочено",
+        "✅ работает",
+    ]
+    if not helper_block or not all(marker in helper_block for marker in required_helper_markers):
+        raise SystemExit("PATCH_FAIL: existing master status helper does not meet run-aware contract")
+    new_text = new_text.replace(
+        helper_decl,
+        helper_decl + "\\n  /* MASTER_STATUS_RUN_AWARE_V1 */",
         1,
     )
 
