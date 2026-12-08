@@ -3,8 +3,45 @@
   "request": "WB_MONETIZATION_20261106_1924_SCHEDULED.json",
   "query": "как монетизировать экспертизу Wildberries кроме ведения кабинетов",
   "knowledge_tag": "WB_MONETIZATION",
-  "generated_at": "2026-12-06T22:47:49.621397+00:00",
-  "videos": [],
+  "generated_at": "2026-12-08T05:01:11.274944+00:00",
+  "videos": [
+    {
+      "video_id": "LZPgIFQY3mg",
+      "url": "https://www.youtube.com/watch?v=LZPgIFQY3mg",
+      "title": "WB Service: зарабатывайте на ремонте без поиска клиентов",
+      "channel": "WB Партнёры",
+      "duration": 2208,
+      "timestamp": null,
+      "query": "сервис для селлеров Wildberries бизнес",
+      "kind": "video",
+      "transcript": "transcripts/2026-12-08_WB_MONETIZATION_video_LZPgIFQY3mg.md",
+      "method": "FreeTranscriptAPI"
+    },
+    {
+      "video_id": "DGV7kii-arc",
+      "url": "https://www.youtube.com/watch?v=DGV7kii-arc",
+      "title": "How to HACK Wildberries ADS with Claude (Claude for Wildberries)",
+      "channel": "Андрей Пекинский • Реклама на Вайлдберриз и Озон",
+      "duration": 435,
+      "timestamp": null,
+      "query": "сервис для селлеров Wildberries бизнес shorts",
+      "kind": "video",
+      "transcript": "transcripts/2026-12-08_WB_MONETIZATION_video_DGV7kii-arc.md",
+      "method": "FreeTranscriptAPI"
+    },
+    {
+      "video_id": "HneB2ossY3I",
+      "url": "https://www.youtube.com/watch?v=HneB2ossY3I",
+      "title": "Свой бизнес с Wildberries: как открыть партнёрский хаб?",
+      "channel": "Sergio Mioni. Недвижимость и Бизнес",
+      "duration": 87,
+      "timestamp": null,
+      "query": "агентство Wildberries масштабирование shorts",
+      "kind": "short",
+      "transcript": "transcripts/2026-12-08_WB_MONETIZATION_short_HneB2ossY3I.md",
+      "method": "FreeTranscriptAPI"
+    }
+  ],
   "errors": [
     {
       "video_id": "",
@@ -23,24 +60,6 @@
       "url": "https://www.youtube.com/watch?v=vORUWxysNUk",
       "title": "Сервис аналитики для селлеров торгующих на wildberries",
       "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=vORUWxysNUk! This is most likely caused by:\n\nThis video is age-restricted. Therefore, you are unable to retrieve transcripts for it without authenticating yourself.\n\nUnfortunately, Cookie Authentication is temporarily unsupported in youtube-transcript-api, as recent changes in YouTube's API broke the previous implementation. I will do my best to re-implement it as soon as possible.\n\nIf you are sure that the described cause is not responsible for this error and that a transcript should be retrievable, please create an issue at https://github.com/jdepoix/youtube-transcript-api/issues. Please add which version of youtube_transcript_api you are using and provide the information needed to replicate "
-    },
-    {
-      "video_id": "DIwbHd_00Kc",
-      "url": "https://www.youtube.com/watch?v=DIwbHd_00Kc",
-      "title": "Wildberries Analytics Step-by-Step! How to Find Winning Products to Sell on Wildberries",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=DIwbHd_00Kc! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
-    },
-    {
-      "video_id": "21BNDVxY2TQ",
-      "url": "https://www.youtube.com/watch?v=21BNDVxY2TQ",
-      "title": "Часть 1: КАК ВЫЙТИ НА 10 МЛН ₽/МЕС С НУЛЯ НА WB?",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=21BNDVxY2TQ! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
-    },
-    {
-      "video_id": "HneB2ossY3I",
-      "url": "https://www.youtube.com/watch?v=HneB2ossY3I",
-      "title": "Свой бизнес с Wildberries: как открыть партнёрский хаб?",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=HneB2ossY3I! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     },
     {
       "video_id": "XqLpruJ7Ggk",
