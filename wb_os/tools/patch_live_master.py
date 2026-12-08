@@ -893,7 +893,7 @@ elif "MASTER_STATUS_RUN_AWARE_V1" not in helper_matches[0].group(0):
     new_text = (
         new_text[:helper_match.start()]
         + master_status_helper.rstrip()
-        + "\\n\\n"
+        + "\n\n"
         + new_text[helper_match.end():]
     )
 
