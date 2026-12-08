@@ -487,7 +487,7 @@ load('apps_script/K2_EVOLUTION_ENGINE.gs');
 
   assert.ok(k2Source.includes('LockService.getDocumentLock()'));
   assert.ok(k2Source.includes('K2_EV_LOCK_UNAVAILABLE'));
-  assert.ok(k2Source.includes("VERSION: '0.1.18'"));
+  assert.ok(k2Source.includes("VERSION: '0.1.19'"));
   assert.ok(k2Source.includes('K2_EV_LOCK_BUSY'));
   assert.ok(k2Source.includes('K2_EV_CUTOVER_DONE'));
   assert.ok(k2Source.includes('ensureFinalAutomationTrigger_'));
@@ -501,6 +501,66 @@ load('apps_script/K2_EVOLUTION_ENGINE.gs');
   assert.ok(priceSource.includes('wbSellerPriceIsFreshForRepair_'));
   assert.ok(priceSource.includes("'Цены'!$C:$C"));
   assert.ok(priceSource.includes('currentSeller > 0'));
+}
+
+// K2 formulas must recover one exact SKU from direct, row-based, and wildcard
+// criteria, while refusing ambiguous wildcard matches.
+{
+  const items = [
+    { sku: '06337', name: 'Бидон 8л', stock: 1, reserved: 0, minStock: 0 },
+    { sku: '07015', name: 'Бидон 15л с крышкой', stock: 1, reserved: 0, minStock: 0 },
+    { sku: '07016', name: 'Бидон 15л без крышки', stock: 1, reserved: 0, minStock: 0 }
+  ];
+  const index = ctx.k2EvolutionIndexK2Items_(items);
+
+  assert.strictEqual(
+    ctx.k2EvolutionFindSkuFromFormula_(
+      '=SUMIFS(\'Остатки к2\'!$C:$C;\'Остатки к2\'!$B:$B;"Бидон 8л")',
+      13,
+      '',
+      index
+    ),
+    '06337'
+  );
+
+  assert.strictEqual(
+    ctx.k2EvolutionFindSkuFromFormula_(
+      '=SUMIFS(\'Остатки к2\'!$C:$C;\'Остатки к2\'!$A:$A;"06337")',
+      13,
+      '',
+      index
+    ),
+    '06337'
+  );
+
+  assert.strictEqual(
+    ctx.k2EvolutionFindSkuFromFormula_(
+      '=SUMIFS(\'Остатки к2\'!$C:$C;\'Остатки к2\'!$B:$B;$A13)',
+      13,
+      'Бидон 8л',
+      index
+    ),
+    '06337'
+  );
+
+  assert.strictEqual(
+    ctx.k2EvolutionFindSkuFromFormula_(
+      '=SUMIFS(\'Остатки к2\'!$C:$C;\'Остатки к2\'!$B:$B;"Бидон 15л*")',
+      13,
+      '',
+      index
+    ),
+    ''
+  );
+}
+
+// WB pack count parser must recognize Cyrillic units without merging packs
+// into the single-unit product.
+{
+  assert.strictEqual(ctx.k2EvolutionPackUnits_({ title: 'Комплект 5 шт.' }), 5);
+  assert.strictEqual(ctx.k2EvolutionPackUnits_({ title: 'Набор 3 штуки' }), 3);
+  assert.strictEqual(ctx.k2EvolutionPackUnits_({ title: '5шт.' }), 5);
+  assert.strictEqual(ctx.k2EvolutionPackUnits_({ title: '5-местный' }), 1);
 }
 
 console.log('WB OS Apps Script logic tests: OK');
