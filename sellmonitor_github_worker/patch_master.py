@@ -344,7 +344,7 @@ function sellmonitorGithubFbsAcceptanceAuditV1_(body) {
     else:
         raise SystemExit("FBS chart audit patch anchor missing")
     audit_route_marker = "FBS_ACCEPTANCE_AUDIT_ROUTE_V1"
-    post_anchor = "    sellmonitorGithubWebAuth_(body.token || body.key);"
+    post_anchor = "    sellmonitorGithubWebAuth_(body.token || body.key, action);"
     if audit_route_marker not in worker_text:
         route = """    /* FBS_ACCEPTANCE_AUDIT_ROUTE_V1 */
     if (action === 'fbs_acceptance_audit') {
@@ -358,7 +358,7 @@ function sellmonitorGithubFbsAcceptanceAuditV1_(body) {
         print("FBS_ACCEPTANCE_AUDIT_ROUTE=patched")
 
     # One-shot secret seeding endpoint. No JWT is stored in GitHub or Sheets.
-    post_anchor = "    sellmonitorGithubWebAuth_(body.token || body.key);"
+    post_anchor = "    sellmonitorGithubWebAuth_(body.token || body.key, action);"
     if post_anchor in worker_text and "seed_wb_tokens_once_v1" not in worker_text:
         seed_block = """    if (String(body.action || '') === 'seed_wb_tokens_once_v1') {
       var seedProps = PropertiesService.getScriptProperties();
