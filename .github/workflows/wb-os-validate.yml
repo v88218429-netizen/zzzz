@@ -121,7 +121,12 @@ jobs:
           grep -q "audit_and_repair_live.py" .github/workflows/wb-os-deploy-k2.yml
           grep -q "Pull back and verify actual LIVE" .github/workflows/wb-os-deploy-k2.yml
           grep -q "getK2CredentialsWithFallback_" .github/workflows/wb-os-deploy-k2.yml
-          grep -q "wbOsEnsureMasterTrigger" .github/workflows/wb-os-deploy-k2.yml
+          grep -q "Confirm K2 integration in the live master schedule" .github/workflows/wb-os-deploy-k2.yml
+          grep -q "runs-on: wb-os-k2-live" .github/workflows/wb-os-deploy-k2.yml
+          ! grep -q "clasp run" .github/workflows/wb-os-deploy-k2.yml
+          test -s wb_os/run_k2_deploy_now.command
+          bash -n wb_os/run_k2_deploy_now.command
+          grep -q "WB_PUBLIC_PRICE_V4.gs" wb_os/run_k2_deploy_now.command
           ! grep -q "bundle.part" wb_os/run_core_repair.command
           echo "Core repair direct-file contract: OK"
 
