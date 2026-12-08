@@ -133,14 +133,17 @@ jobs:
         run: |
           set -euo pipefail
           COUNT=0
+          TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/wb-os-js.XXXXXX")"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          TMP="$TMP_DIR/check.js"
           while IFS= read -r -d '' f; do
-            TMP="$(mktemp -t wb-os-js.XXXXXX)"
             cp "$f" "$TMP"
             node --check "$TMP"
-            rm -f "$TMP"
             COUNT=$((COUNT+1))
           done < <(find "$SOURCE_ROOT" -type f \( -name '*.gs' -o -name '*.js' \) -print0)
           test "$COUNT" -gt 0
+          rm -rf "$TMP_DIR"
+          trap - EXIT
           echo "Syntax OK for $COUNT Apps Script files."
 
       - name: Push to live Apps Script
@@ -192,15 +195,17 @@ jobs:
           grep -Rqs "WB API Каталог" "$VERIFY_DIR"
 
           COUNT=0
+          TMP_CHECK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/wb-os-live-check.XXXXXX")"
+          trap 'rm -rf "$TMP_CHECK_DIR"' EXIT
+          TMP_CHECK="$TMP_CHECK_DIR/check.js"
           while IFS= read -r -d '' f; do
-            TMP_CHECK="$(mktemp -t wb-os-live-check.XXXXXX)"
             cp "$f" "$TMP_CHECK"
             node --check "$TMP_CHECK"
-            rm -f "$TMP_CHECK"
             COUNT=$((COUNT+1))
           done < <(find "$VERIFY_DIR" -type f \( -name '*.gs' -o -name '*.js' \) -print0)
-
           test "$COUNT" -gt 0
+          rm -rf "$TMP_CHECK_DIR"
+          trap - EXIT
           echo "LIVE pull-back verified: K2 v0.1.20 + credential fallback + master."
 
       - name: Confirm K2 integration in the live master schedule
