@@ -166,7 +166,7 @@ jobs:
             npx --yes @google/clasp pull
           fi
 
-          grep -Rqs "K2 Evolution Engine v0.1.17" "$VERIFY_DIR"
+          grep -Rqs "K2 Evolution Engine v0.1.19" "$VERIFY_DIR"
           grep -Rqs "function getK2CredentialsWithFallback_()" "$VERIFY_DIR"
           grep -Rqs "getK2CredentialsWithFallback_();" "$VERIFY_DIR"
           grep -Rqs "function runFinalAutomationCycle_" "$VERIFY_DIR"
@@ -180,6 +180,8 @@ jobs:
           grep -Rqs "function wbOsEnsureFreshnessGuardTrigger()" "$VERIFY_DIR"
           grep -Rqs "function wbFbsSupplySyncNow()" "$VERIFY_DIR"
           grep -Rqs "function wbFbsSupplyEnsureTrigger()" "$VERIFY_DIR"
+          grep -Rqs "function k2EvolutionReconcileCatalogNow()" "$VERIFY_DIR"
+          grep -Rqs "WB API Каталог" "$VERIFY_DIR"
 
           COUNT=0
           while IFS= read -r -d '' f; do
@@ -191,7 +193,7 @@ jobs:
           done < <(find "$VERIFY_DIR" -type f \( -name '*.gs' -o -name '*.js' \) -print0)
 
           test "$COUNT" -gt 0
-          echo "LIVE pull-back verified: K2 v0.1.17 + credential fallback + master."
+          echo "LIVE pull-back verified: K2 v0.1.19 + credential fallback + master."
 
       - name: Remove legacy K2 clocks and run one real sync
         shell: bash
@@ -202,12 +204,12 @@ jobs:
           cd "$PROJECT_DIR"
           if command -v clasp >/dev/null 2>&1; then
             clasp run setupK2EvolutionIntegrated
-            clasp run syncK2StocksOnly
+            clasp run k2EvolutionReconcileCatalogNow
           else
             npx --yes @google/clasp run setupK2EvolutionIntegrated
-            npx --yes @google/clasp run syncK2StocksOnly
+            npx --yes @google/clasp run k2EvolutionReconcileCatalogNow
           fi
-          echo "Legacy K2 trigger cleanup and one immediate K2 sync completed."
+          echo "Legacy K2 trigger cleanup and one immediate K2 + catalog sync completed."
 
       - name: Ensure master trigger if Execution API is available
         shell: bash
