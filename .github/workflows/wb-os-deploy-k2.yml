@@ -27,7 +27,7 @@ permissions:
 
 concurrency:
   group: wb-os-k2-live-deploy
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
