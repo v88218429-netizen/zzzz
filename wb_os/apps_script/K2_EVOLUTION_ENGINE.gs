@@ -969,6 +969,22 @@ function k2EvolutionReconcileCatalog_(normalized) {
   var rowCount = lastRow - firstRow + 1;
   var values = summary.getRange(firstRow, 1, rowCount, 15).getValues();
   var formulas = summary.getRange(firstRow, 13, rowCount, 3).getFormulas();
+  var auxiliaryFormulas = summary.getRange(firstRow, 6, rowCount, 3).getFormulas();
+  var invalidBlankFormulaCells = [];
+  for (var af = 0; af < rowCount; af++) {
+    var auxRow = firstRow + af;
+    if (values[af][5] === '#ERROR!' && !auxiliaryFormulas[af][0]) {
+      invalidBlankFormulaCells.push('F' + auxRow);
+    }
+    if (values[af][7] === '#ERROR!' && !auxiliaryFormulas[af][2]) {
+      invalidBlankFormulaCells.push('H' + auxRow);
+    }
+  }
+  if (invalidBlankFormulaCells.length) {
+    summary.getRangeList(invalidBlankFormulaCells).clearContent();
+    SpreadsheetApp.flush();
+  }
+
   var helperValues = summary.getRange(
     firstRow,
     K2_EV_CATALOG.K2_SKU_COLUMN,
@@ -989,8 +1005,12 @@ function k2EvolutionReconcileCatalog_(normalized) {
       subject: k2EvolutionText_(values[i][1]),
       nmId: k2EvolutionNmId_(values[i][2]),
       barcode: k2EvolutionText_(values[i][4]),
-      ozonArticle: k2EvolutionText_(values[i][5]),
-      ozonId: k2EvolutionText_(values[i][6]),
+      ozonArticle: values[i][5] === '#ERROR!'
+        ? ''
+        : k2EvolutionText_(values[i][5]),
+      ozonId: values[i][6] === '#ERROR!'
+        ? ''
+        : k2EvolutionText_(values[i][6]),
       k2Sku: skipMatch
         ? ''
         : k2EvolutionResolveK2SkuFromHelper_(helperValues[i][0], itemIndex),
@@ -999,8 +1019,13 @@ function k2EvolutionReconcileCatalog_(normalized) {
         values[i][14] === '' || !isFinite(Number(values[i][14]))
           ? null
           : Number(values[i][14]),
+      currentPhysicalStock:
+        values[i][13] === '' || !isFinite(Number(values[i][13]))
+          ? null
+          : Number(values[i][13]),
       cabinet: k2EvolutionText_(helperValues[i][1]),
       mFormula: formulas[i][0] || '',
+      nFormula: formulas[i][1] || '',
       oFormula: formulas[i][2] || '',
       manualStatus: ''
     };
@@ -1274,8 +1299,16 @@ function k2EvolutionReconcileCatalog_(normalized) {
   // Duplicate stock rows are retained for their card/order metadata, but
   // only the selected primary row carries the K2 stock and reservation.
   for (var dr = 0; dr < duplicateRows.length; dr++) {
-    summary.getRange(duplicateRows[dr].row, 13).setFormula('=0');
-    summary.getRange(duplicateRows[dr].row, 15).setFormula('=0');
+    var duplicate = duplicateRows[dr];
+    summary.getRange(duplicate.row, 13).setFormula('=0');
+    summary.getRange(duplicate.row, 15).setFormula('=0');
+    if (duplicate.repairPhysicalFormula) {
+      summary.getRange(duplicate.primaryRow, 14).copyTo(
+        summary.getRange(duplicate.row, 14),
+        SpreadsheetApp.CopyPasteType.PASTE_FORMULA,
+        false
+      );
+    }
   }
 
   // Store stable K2 SKU and WB cabinet in hidden helper columns BZ:CA.
@@ -1480,6 +1513,7 @@ function k2EvolutionReconcileCatalog_(normalized) {
     cardsAttached: cardsAttached,
     addedK2Rows: addedK2,
     deduplicatedRowCount: duplicateRows.length,
+    repairedBlankFormulaCells: invalidBlankFormulaCells.length,
     apiStatus: wbSnapshot.apiStatus,
     status: status
   };
@@ -1606,7 +1640,11 @@ function k2EvolutionDeduplicateSummaryLinks_(records, excludedRows, itemIndex) {
       duplicateRows.push({
         row: duplicate.row,
         sku: sku,
-        primaryRow: primary.row
+        primaryRow: primary.row,
+        repairPhysicalFormula:
+          duplicate.currentPhysicalStock === null &&
+          !!duplicate.nFormula &&
+          !!primary.nFormula
       });
     }
   });
@@ -1644,19 +1682,27 @@ function k2EvolutionRepairSummaryTotalFormula_(summary) {
     return a - b;
   });
   var lastRow = summary.getMaxRows();
-  var formula = '=SUM(O' + K2_EV_CATALOG.FIRST_DATA_ROW +
-    ':O' + lastRow + ')';
+  var columns = ['N', 'O'];
+  var formulas = Object.create(null);
 
-  for (var i = 0; i < rows.length; i++) {
-    formula += '-SUM(O' + rows[i] + ')';
+  for (var c = 0; c < columns.length; c++) {
+    var column = columns[c];
+    var formula = '=SUM(' + column +
+      K2_EV_CATALOG.FIRST_DATA_ROW + ':' + column + lastRow + ')';
+
+    for (var i = 0; i < rows.length; i++) {
+      formula += '-SUM(' + column + rows[i] + ')';
+    }
+
+    var totalCell = summary.getRange(column + '10');
+    if (totalCell.getFormula() !== formula) {
+      totalCell.setFormula(formula);
+    }
+    formulas[column] = formula;
   }
 
-  var totalCell = summary.getRange('O10');
-  if (totalCell.getFormula() !== formula) {
-    totalCell.setFormula(formula);
-  }
   SpreadsheetApp.flush();
-  return formula;
+  return formulas;
 }
 
 
@@ -1811,6 +1857,24 @@ function k2EvolutionFindOpenSummaryRows_(summary, minimumCount) {
 }
 
 
+function k2EvolutionWriteFormulaRowR1C1_(target, formulas) {
+  var start = 0;
+
+  while (start < formulas.length) {
+    while (start < formulas.length && !formulas[start]) start++;
+    if (start >= formulas.length) break;
+
+    var end = start + 1;
+    while (end < formulas.length && formulas[end]) end++;
+
+    target.offset(0, start, 1, end - start).setFormulasR1C1([
+      formulas.slice(start, end)
+    ]);
+    start = end;
+  }
+}
+
+
 function k2EvolutionCreateSummaryRow_(summary, row, article, card, sku) {
   var width = 76; // A:BX
   var target = summary.getRange(row, 1, 1, width);
@@ -1821,6 +1885,7 @@ function k2EvolutionCreateSummaryRow_(summary, row, article, card, sku) {
     width
   );
 
+  target.clearContent();
   template.copyTo(
     target,
     SpreadsheetApp.CopyPasteType.PASTE_FORMAT,
@@ -1837,7 +1902,7 @@ function k2EvolutionCreateSummaryRow_(summary, row, article, card, sku) {
 
   var genericQ = summary.getRange(14, 17).getFormulaR1C1();
   if (genericQ) formulas[16] = genericQ;
-  target.setFormulasR1C1([formulas]);
+  k2EvolutionWriteFormulaRowR1C1_(target, formulas);
 
   var subject = card ? k2EvolutionText_(card.subject) : '';
   var nmId = card ? k2EvolutionNmId_(card.nmId) : '';
