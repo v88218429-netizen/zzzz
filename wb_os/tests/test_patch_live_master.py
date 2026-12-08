@@ -245,7 +245,7 @@ function unrelatedHelper_() {
             1,
         )
         helper_pattern = re.compile(
-            r"function\\s+buildMasterAutomationStatusRow_\\s*\\([^)]*\\)\\s*\\{.*?^\\}",
+            r"function\s+buildMasterAutomationStatusRow_\s*\([^)]*\)\s*\{.*?^\}",
             re.S | re.M,
         )
         old_helper = """function buildMasterAutomationStatusRow_(props, staleAfterMinutes) {
