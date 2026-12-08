@@ -13,7 +13,8 @@ const SMC_GH = Object.freeze({
   MAX_COMMANDS_PER_CLIENT: 1,
   MAX_RESULT_CHARS: 45000,
   WEBHOOK_SECRET: '__SELLMONITOR_GITHUB_WEBHOOK_SECRET__',
-  WEBHOOK_SECRET_SHA256: '__SELLMONITOR_GITHUB_WEBHOOK_SECRET_SHA256__'
+  WEBHOOK_SECRET_SHA256: '__SELLMONITOR_GITHUB_WEBHOOK_SECRET_SHA256__',
+  AI_MANAGER_READONLY_SECRET_SHA256: 'eea9a013e18533a76e7ab673facadc1b40adc9272fd6ac0a58d378116156b336'
 });
 
 const SMC_INNER_FINANCE = Object.freeze({
@@ -3016,8 +3017,11 @@ function sellmonitorGithubSha256Hex_(value) {
   }).join('');
 }
 
-function sellmonitorGithubWebAuth_(token) {
+function sellmonitorGithubWebAuth_(token, action) {
   token = String(token || '');
+  var tokenHash = sellmonitorGithubSha256Hex_(token);
+  var readonlyHash = String(SMC_GH.AI_MANAGER_READONLY_SECRET_SHA256 || '').trim().toLowerCase();
+  if (String(action || '') === 'all' && readonlyHash && tokenHash === readonlyHash) return;
   var expectedHash = String(SMC_GH.WEBHOOK_SECRET_SHA256 || '').trim().toLowerCase();
   if (!expectedHash || expectedHash === '__sellmonitor_github_webhook_secret_sha256__') {
     throw new Error('SELLMONITOR_WEBHOOK_HASH_NOT_COMPILED');
@@ -8203,7 +8207,7 @@ function doPost(e) {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var action = String(body.action || 'tick');
 
-    sellmonitorGithubWebAuth_(body.token || body.key);
+    sellmonitorGithubWebAuth_(body.token || body.key, action);
 
     if (action === 'seed_wb_tokens') {
       var seeded = sellmonitorGithubSeedWbTokens_(body);
