@@ -2,135 +2,59 @@
 set -euo pipefail
 
 REPO_RAW="https://raw.githubusercontent.com/v88218429-netizen/zzzz/mainggg"
-WORK="$HOME/.wb-os-k2-deploy"
+SCRIPT_ID="15tH3jwOa5hKJFahIyPX5AIXO7KRf1O4jusfDfPIdX6KeH_GqMUC71hNT"
+WORK_ROOT="$HOME/.wb-os-k2-deploy"
 BACKUPS="$HOME/.wb-os-backups"
-TARGET_HINT="Остатки"
-
-mkdir -p "$WORK" "$BACKUPS"
-
-echo "WB OS · K2 live deploy"
-echo "======================"
+mkdir -p "$WORK_ROOT" "$BACKUPS"
+WORK="$(mktemp -d "$WORK_ROOT/manual.XXXXXX")"
+PROJECT_DIR="$WORK/project"
+mkdir -p "$PROJECT_DIR"
+printf '{"scriptId":"%s","rootDir":"."}\n' "$SCRIPT_ID" > "$PROJECT_DIR/.clasp.json"
 
 if command -v clasp >/dev/null 2>&1; then
   run_clasp() { clasp "$@"; }
 elif command -v npx >/dev/null 2>&1; then
   run_clasp() { npx --yes @google/clasp "$@"; }
 else
-  echo "Node/npm не найден. Установи Node.js и запусти файл ещё раз."
+  echo "Node/npm не найден."
   exit 2
 fi
 
-curl -fsSL "$REPO_RAW/wb_os/apps_script/K2_EVOLUTION_ENGINE.gs" -o "$WORK/K2_EVOLUTION_ENGINE.gs"
-curl -fsSL "$REPO_RAW/wb_os/tools/patch_live_master.py" -o "$WORK/patch_live_master.py"
-
-PROJECT_DIR=""
-while IFS= read -r -d '' f; do
-  d="$(dirname "$f")"
-  if grep -Rqs "function runFinalAutomationCycle_" "$d" 2>/dev/null \
-     && grep -Rqs "function getK2WarehouseItems_" "$d" 2>/dev/null; then
-    if [ -n "$PROJECT_DIR" ] && [ "$PROJECT_DIR" != "$d" ]; then
-      echo "Найдено несколько подходящих clasp-проектов."
-      exit 3
-    fi
-    PROJECT_DIR="$d"
-  fi
-done < <(find "$HOME/Desktop" "$HOME/Documents" "$HOME/Projects" "$HOME/Code" "$HOME/Developer" "$HOME" \
-  -maxdepth 7 -name .clasp.json -print0 2>/dev/null || true)
-
-if [ -z "$PROJECT_DIR" ]; then
-  SCRIPT_ID=""
-
-  if command -v osascript >/dev/null 2>&1; then
-    URLS="$(
-      osascript <<'APPLESCRIPT' 2>/dev/null || true
-set outText to ""
-tell application "Google Chrome"
-  repeat with w in windows
-    repeat with t in tabs of w
-      set u to URL of t
-      set ttl to title of t
-      if u contains "script.google.com" and u contains "/projects/" then
-        set outText to outText & u & tab & ttl & linefeed
-      end if
-    end repeat
-  end repeat
-end tell
-return outText
-APPLESCRIPT
-    )"
-
-    CANDIDATE="$(printf '%s\n' "$URLS" | grep -i "$TARGET_HINT" | head -n 1 || true)"
-    if [ -z "$CANDIDATE" ]; then
-      COUNT="$(printf '%s\n' "$URLS" | grep -c 'script.google.com' || true)"
-      if [ "$COUNT" = "1" ]; then
-        CANDIDATE="$(printf '%s\n' "$URLS" | grep 'script.google.com' | head -n 1)"
-      fi
-    fi
-
-    if [ -n "$CANDIDATE" ]; then
-      SCRIPT_URL="$(printf '%s' "$CANDIDATE" | cut -f1)"
-      SCRIPT_ID="$(printf '%s' "$SCRIPT_URL" | sed -E 's#.*?/projects/([^/]+).*#\1#')"
-    fi
-  fi
-
-  if [ -z "$SCRIPT_ID" ]; then
-    echo ""
-    echo "Не удалось автоматически определить Script ID."
-    echo "Открой в Chrome нужную таблицу → Расширения → Apps Script."
-    echo "Оставь вкладку Apps Script открытой и запусти этот файл ещё раз."
-    exit 4
-  fi
-
-  PROJECT_DIR="$WORK/live-project"
-  rm -rf "$PROJECT_DIR"
-  mkdir -p "$PROJECT_DIR"
-
-  cat > "$PROJECT_DIR/.clasp.json" <<EOF
-{"scriptId":"$SCRIPT_ID","rootDir":"."}
-EOF
-fi
-
 if [ ! -f "$HOME/.clasprc.json" ]; then
-  echo ""
-  echo "Нужна одноразовая авторизация Google для clasp."
-  echo "Сейчас откроется браузер. Выбери тот же Google-аккаунт и нажми Разрешить."
   run_clasp login
 fi
+
+curl -fsSL "$REPO_RAW/wb_os/apps_script/K2_EVOLUTION_ENGINE.gs" -o "$WORK/K2_EVOLUTION_ENGINE.gs"
+curl -fsSL "$REPO_RAW/wb_os/apps_script/WB_PUBLIC_PRICE_V4.gs" -o "$WORK/WB_PUBLIC_PRICE_V4.gs"
+curl -fsSL "$REPO_RAW/wb_os/tools/patch_live_master.py" -o "$WORK/patch_live_master.py"
 
 cd "$PROJECT_DIR"
 run_clasp pull
 
-SOURCE_ROOT="$(
-python3 - <<'PY'
-import json, pathlib
-p=pathlib.Path(".").resolve()
+SOURCE_ROOT="$(PROJECT_DIR="$PROJECT_DIR" python3 - <<'PY'
+import json, os, pathlib
+p=pathlib.Path(os.environ["PROJECT_DIR"])
 cfg=json.loads((p/".clasp.json").read_text(encoding="utf-8"))
 root=str(cfg.get("rootDir") or "").strip()
-print(str((p/root).resolve() if root else p))
+print(str((p/root).resolve() if root else p.resolve()))
 PY
 )"
-
-MATCHES="$(
-  grep -RIl "function runFinalAutomationCycle_" "$SOURCE_ROOT" --include='*.gs' --include='*.js' 2>/dev/null | wc -l | tr -d ' '
-)"
-if [ "$MATCHES" != "1" ]; then
-  echo "Проверка остановлена: master-файлов найдено $MATCHES, ожидался ровно 1."
-  exit 5
-fi
-
-grep -Rq "function getK2WarehouseItems_" "$SOURCE_ROOT" --include='*.gs' --include='*.js' || {
-  echo "Проверка остановлена: это не тот K2 Apps Script проект."
-  exit 6
-}
+test -d "$SOURCE_ROOT"
 
 TS="$(date +%Y%m%d-%H%M%S)"
 BACKUP="$BACKUPS/k2-live-$TS"
 mkdir -p "$BACKUP"
 rsync -a "$PROJECT_DIR/" "$BACKUP/"
-echo "Rollback backup: $BACKUP"
+echo "Backup created: $BACKUP"
 
-cp "$WORK/K2_EVOLUTION_ENGINE.gs" "$SOURCE_ROOT/K2_EVOLUTION_ENGINE.gs"
-cp "$WORK/WB_PUBLIC_PRICE_V4.gs" "$SOURCE_ROOT/WB_PUBLIC_PRICE_V4.gs"
+copy_apps_script() {
+  local source="$1"
+  local filename
+  filename="$(basename "$source" .gs).js"
+  cp "$source" "$SOURCE_ROOT/$filename"
+}
+copy_apps_script "$WORK/K2_EVOLUTION_ENGINE.gs"
+copy_apps_script "$WORK/WB_PUBLIC_PRICE_V4.gs"
 python3 "$WORK/patch_live_master.py" "$SOURCE_ROOT"
 
 COUNT=0
@@ -141,14 +65,19 @@ while IFS= read -r -d '' f; do
   rm -f "$TMP"
   COUNT=$((COUNT+1))
 done < <(find "$SOURCE_ROOT" -type f \( -name '*.gs' -o -name '*.js' \) -print0)
+test "$COUNT" -gt 0
+echo "Syntax OK: $COUNT Apps Script files"
 
-echo "Syntax OK: $COUNT files"
-
-cd "$PROJECT_DIR"
 run_clasp push -f
 
-echo ""
-echo "✅ K2 Evolution code pushed to live Apps Script."
-echo "Следующий master-цикл сам покажет LIVE / MASTER на листе «Автоматизация»."
-echo ""
-read -r -p "Нажми Enter, чтобы закрыть окно..."
+VERIFY_DIR="$(mktemp -d "${TMPDIR:-/tmp}/wb-os-live-verify.XXXXXX")"
+trap 'rm -rf "$VERIFY_DIR"' EXIT
+cp "$PROJECT_DIR/.clasp.json" "$VERIFY_DIR/.clasp.json"
+cd "$VERIFY_DIR"
+run_clasp pull
+grep -Rqs "K2 Evolution Engine v0.1.20" "$VERIFY_DIR"
+grep -Rqs "function getK2CredentialsWithFallback_()" "$VERIFY_DIR"
+grep -Rqs "function runFinalAutomationCycle_" "$VERIFY_DIR"
+grep -Rqs "MASTER_STATUS_RUN_AWARE_V1" "$VERIFY_DIR"
+echo "✅ Live Apps Script verified: K2 v0.1.20 and patched master."
+echo "K2 refresh remains scheduled through the existing finalAutomationTick master cycle."
