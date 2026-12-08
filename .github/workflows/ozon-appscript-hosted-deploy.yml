@@ -2,14 +2,6 @@ name: Ozon Apps Script hosted deploy
 
 on:
   workflow_dispatch:
-  push:
-    branches: [mainggg]
-    paths:
-      - "wb_os/apps_script/OZON_RADAR_SERVER_BRIDGE.gs"
-      - "wb_os/apps_script/OZON_RADAR_TELEGRAM_RELAY.gs"
-      - "wb_os/apps_script/WB_FF_PENALTIES_SYNC.gs"
-      - "wb_os/tools/patch_live_master.py"
-
 permissions:
   contents: read
 
@@ -108,7 +100,7 @@ jobs:
 
           python - <<'PY'
           import os, pathlib
-          path=pathlib.Path('/tmp/ozon-appscript-live/OZON_RADAR_SERVER_BRIDGE.gs')
+          path=pathlib.Path('/tmp/ozon-appscript-live/OZON_RADAR_SERVER_BRIDGE.js')
           text=path.read_text(encoding='utf-8')
           url=os.environ.get('OZON_RADAR_SERVER_URL','').strip().rstrip('/')
           secret=os.environ.get('OZON_RADAR_SERVER_SECRET','').strip()
