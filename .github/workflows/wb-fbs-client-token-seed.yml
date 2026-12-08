@@ -1,4 +1,4 @@
-# Повторная проверка ключей AIR и Хозяюшка по разрешению владельца
+# Seed current client-scoped WB API tokens through the authorized central Apps Script adapter.
 name: WB FBS client token seed
 
 on:
@@ -21,104 +21,65 @@ jobs:
   seed:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
+      WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+      WB_API_TOKEN_AP: ${{ secrets.WB_API_TOKEN_AP }}
+      WB_API_TOKEN_AA: ${{ secrets.WB_API_TOKEN_AA }}
+      WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
     steps:
-      - name: Send GitHub-held WB keys to the verified client ingresses
-        env:
-          WB_API_TOKEN_AA: ${{ secrets.WB_API_TOKEN_AA }}
-          WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
-          GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+      - name: Seed and verify all three client keys
         shell: bash
         run: |
           set -euo pipefail
-          node <<'NODE'
-          const inputs = [
-            {
-              store: "AIR",
-              url: "https://script.google.com/macros/s/AKfycbw92e1aJ7yUPkJR50gKqhlctnQC2rUYUH58-l6JgRAAfKSqY9v5sRpFbTo3otcjqP8/exec",
-              wbToken: process.env.WB_API_TOKEN_AA
-            },
-            {
-              store: "HOZYAYUSHKA",
-              url: "https://script.google.com/macros/s/AKfycbye-H-ZcFT76FQy--RaHQ5tUboiVS5RzUaY3K1FLkb1IGtvwMZIlWuwl2IwiENr1t08oQ/exec",
-              wbToken: process.env.WB_API_TOKEN_YV
-            }
-          ];
-          const githubToken = process.env.GITHUB_TOKEN;
-          const runId = process.env.GITHUB_RUN_ID;
-          const runAttempt = process.env.GITHUB_RUN_ATTEMPT;
-          const invalidFields = [];
-          if (!(githubToken || "").startsWith("ghs_") || (githubToken || "").length < 20 || (githubToken || "").length > 512) invalidFields.push("github_token");
-          if (!/^[0-9]{1,20}$/.test(runId || "")) invalidFields.push("run_id");
-          if (!Number.isInteger(Number(runAttempt)) || Number(runAttempt) < 1) invalidFields.push("run_attempt");
-          for (const input of inputs) {
-            if (!input.wbToken || input.wbToken.trim().length < 30 || input.wbToken.trim().length > 4096) {
-              invalidFields.push(input.store + "_wb_token");
-            }
-          }
-          const githubTokenFamily = /^gh[a-z]_/.exec(githubToken || "");
-          console.log(JSON.stringify({
-            preflightInvalidFields: invalidFields,
-            githubTokenFamily: githubTokenFamily ? githubTokenFamily[0] : "unknown"
-          }));
+          python - <<'PY'
+          import json, os, urllib.request
 
-          if (!githubToken || !runId || !runAttempt) {
-            throw new Error("GitHub run credentials are not available.");
+          tokens = {
+              "SANYCH": os.environ.get("WB_API_TOKEN_AP", ""),
+              "AIR": os.environ.get("WB_API_TOKEN_AA", ""),
+              "FBS_14I5XGBA9NIG": os.environ.get("WB_API_TOKEN_YV", ""),
           }
-          for (const input of inputs) {
-            if (!input.wbToken) {
-              console.error(input.store + ": WB key secret is not configured.");
-              process.exitCode = 1;
-            }
-          }
-          if (process.exitCode) process.exit(1);
+          invalid = [
+              name for name, value in tokens.items()
+              if not value or len(value.strip()) < 30 or len(value.strip()) > 4096
+          ]
+          if invalid:
+              raise SystemExit("WB_TOKEN_SECRET_MISSING_OR_INVALID:" + ",".join(sorted(invalid)))
 
-          async function send(input) {
-            try {
-              const response = await fetch(input.url, {
-                method: "POST",
-                headers: { "content-type": "application/json", "cache-control": "no-store" },
-                body: JSON.stringify({
-                  store: input.store,
-                  wb_token: input.wbToken,
-                  github_token: githubToken,
-                  run_id: runId,
-                  run_attempt: runAttempt
-                }),
-                signal: AbortSignal.timeout(30000)
-              });
-              let result = null;
-              try { result = await response.json(); } catch {}
-              const verified = Boolean(
-                result &&
-                result.ok === true &&
-                result.tokenStored === true &&
-                result.apiVerified === true
-              );
-              console.log(JSON.stringify({
-                store: input.store,
-                httpStatus: response.status,
-                verified,
-                duplicate: Boolean(result && result.duplicate === true),
-                jsonParsed: result !== null,
-                errorCode: result && ["LOCK_BUSY","BAD_BODY","BAD_STORE","BAD_CREDENTIALS","GITHUB_INSTALLATION_HTTP","GITHUB_REPOSITORY_DENIED","GITHUB_RUN_HTTP","GITHUB_RUN_MISMATCH","WB_TOKEN_REJECTED","INGRESS_FAILED"].includes(result.error) ? result.error : null,
-                contentType: response.headers.get("content-type") || "unknown"
-              }));
-              return verified;
-            } catch (error) {
-              console.error(input.store + ": ingress request failed (" + error.name + ").");
-              return false;
-            }
+          url = "https://script.google.com/macros/s/" + os.environ["WEBAPP_DEPLOYMENT_ID"] + "/exec"
+          body = {
+              "token": os.environ["WEBHOOK_SECRET"],
+              "action": "seed_wb_tokens",
+              "tokens": {name: value.strip() for name, value in tokens.items()},
           }
+          request = urllib.request.Request(
+              url,
+              data=json.dumps(body).encode("utf-8"),
+              headers={"Content-Type": "application/json", "Cache-Control": "no-store"},
+              method="POST",
+          )
+          with urllib.request.urlopen(request, timeout=60) as response:
+              result = json.loads(response.read().decode("utf-8"))
 
-          (async () => {
-            const results = [];
-            for (const input of inputs) results.push(await send(input));
-            if (results.some(value => !value)) process.exitCode = 1;
-          })().catch(() => {
-            console.error("Ingress step failed.");
-            process.exitCode = 1;
-          });
-          NODE
-# Re-run after K2 token resolver audit (2026-12-08).
+          seeded = (result.get("result") or {}).get("seeded") or []
+          expected = set(tokens)
+          summary = {
+              "http_ok": True,
+              "action": result.get("action"),
+              "adapter_ok": result.get("ok") is True,
+              "seed_ok": (result.get("result") or {}).get("ok") is True,
+              "clients": sorted(set(str(name) for name in seeded)),
+              "all_three_seeded": expected == set(seeded),
+              "secrets_returned": (result.get("result") or {}).get("secretsReturned"),
+          }
+          print("WB_CLIENT_TOKEN_SEED_SUMMARY=" + json.dumps(summary, sort_keys=True))
+          if not (
+              summary["action"] == "seed_wb_tokens"
+              and summary["adapter_ok"]
+              and summary["seed_ok"]
+              and summary["all_three_seeded"]
+              and summary["secrets_returned"] is False
+          ):
+              raise SystemExit("WB_CLIENT_TOKEN_SEED_ACCEPTANCE_FAILED")
+          PY
