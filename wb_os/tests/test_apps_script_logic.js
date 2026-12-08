@@ -554,6 +554,91 @@ load('apps_script/K2_EVOLUTION_ENGINE.gs');
   );
 }
 
+// Numeric helper cells must recover unique leading-zero SKUs, while
+// ambiguous numeric collisions stay unlinked. Duplicate links keep the healthy
+// stock row or the row with the live marketplace card.
+{
+  const zeroSkuItems = [
+    { sku: '01160', name: 'Доска разделочная', stock: 20, reserved: 0, minStock: 0 }
+  ];
+  const zeroSkuIndex = ctx.k2EvolutionIndexK2Items_(zeroSkuItems);
+  assert.strictEqual(
+    ctx.k2EvolutionResolveK2SkuFromHelper_(1160, zeroSkuIndex),
+    '01160'
+  );
+
+  const ambiguousIndex = ctx.k2EvolutionIndexK2Items_([
+    { sku: '1160', name: 'Обычный SKU', stock: 1, reserved: 0, minStock: 0 },
+    { sku: '01160', name: 'SKU с нулём', stock: 1, reserved: 0, minStock: 0 }
+  ]);
+  assert.strictEqual(
+    ctx.k2EvolutionResolveK2SkuFromHelper_(1160, ambiguousIndex),
+    ''
+  );
+
+  const duplicateRecords = [
+    {
+      row: 436,
+      article: 'Доска разделочная',
+      k2Sku: '01160',
+      currentStock: null,
+      nmId: '',
+      ozonArticle: '',
+      ozonId: ''
+    },
+    {
+      row: 470,
+      article: 'Доска разделочная',
+      k2Sku: '01160',
+      currentStock: 20,
+      nmId: '',
+      ozonArticle: '',
+      ozonId: ''
+    }
+  ];
+  const removed = ctx.k2EvolutionDeduplicateSummaryLinks_(
+    duplicateRecords,
+    {},
+    zeroSkuIndex
+  );
+  assert.strictEqual(removed.length, 1);
+  assert.strictEqual(removed[0].row, 436);
+  assert.strictEqual(removed[0].primaryRow, 470);
+  assert.strictEqual(duplicateRecords[0].k2Skip, '01160');
+  assert.strictEqual(duplicateRecords[1].k2Sku, '01160');
+
+  const marketplaceDuplicates = [
+    {
+      row: 27,
+      article: 'Лоток точное имя',
+      k2Sku: '5095ч',
+      currentStock: 2348,
+      nmId: '',
+      ozonArticle: '',
+      ozonId: ''
+    },
+    {
+      row: 33,
+      article: 'Лоток карточка',
+      k2Sku: '5095ч',
+      currentStock: 2348,
+      nmId: '123456',
+      ozonArticle: 'lotok',
+      ozonId: '987654'
+    }
+  ];
+  const marketplaceIndex = ctx.k2EvolutionIndexK2Items_([
+    { sku: '5095ч', name: 'Лоток точное имя', stock: 2348, reserved: 0, minStock: 0 }
+  ]);
+  const marketplaceRemoved = ctx.k2EvolutionDeduplicateSummaryLinks_(
+    marketplaceDuplicates,
+    {},
+    marketplaceIndex
+  );
+  assert.strictEqual(marketplaceRemoved[0].row, 27);
+  assert.strictEqual(marketplaceRemoved[0].primaryRow, 33);
+}
+
 // WB pack count parser must recognize Cyrillic units without merging packs
 // into the single-unit product.
 {
