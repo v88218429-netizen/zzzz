@@ -834,12 +834,7 @@ new_master_status = "buildMasterAutomationStatusRow_(props, 45)"
 if old_master_status in new_text:
     new_text = new_text.replace(old_master_status, new_master_status, 1)
 
-if "function buildMasterAutomationStatusRow_(" not in new_text:
-    generic_status_marker = "function buildAutomationStatusRow_(name, isoText, staleAfterMinutes) {"
-    if generic_status_marker not in new_text:
-        raise SystemExit("PATCH_FAIL: generic automation status function not found")
-
-    master_status_helper = """function buildMasterAutomationStatusRow_(props, staleAfterMinutes) {
+master_status_helper = """function buildMasterAutomationStatusRow_(props, staleAfterMinutes) {
   /* MASTER_STATUS_RUN_AWARE_V1 */
   var runAt = props.getProperty('MASTER_LAST_RUN_AT');
 
@@ -876,31 +871,30 @@ if "function buildMasterAutomationStatusRow_(" not in new_text:
 }
 
 """
+helper_pattern = re.compile(
+    r"function\s+buildMasterAutomationStatusRow_\s*\([^)]*\)\s*\{.*?^\}",
+    re.S | re.M,
+)
+helper_matches = list(helper_pattern.finditer(new_text))
+if len(helper_matches) > 1:
+    raise SystemExit("PATCH_FAIL: master status helper is ambiguous")
+
+if not helper_matches:
+    generic_status_marker = "function buildAutomationStatusRow_(name, isoText, staleAfterMinutes) {"
+    if generic_status_marker not in new_text:
+        raise SystemExit("PATCH_FAIL: generic automation status function not found")
     new_text = new_text.replace(
         generic_status_marker,
         master_status_helper + generic_status_marker,
         1,
     )
-
-elif "MASTER_STATUS_RUN_AWARE_V1" not in new_text:
-    helper_decl = "function buildMasterAutomationStatusRow_(props, staleAfterMinutes) {"
-    if new_text.count(helper_decl) != 1:
-        raise SystemExit("PATCH_FAIL: existing master status helper is ambiguous")
-    helper_start = new_text.find(helper_decl)
-    helper_end = new_text.find("\\n}", helper_start)
-    helper_block = new_text[helper_start:helper_end + 2] if helper_end >= 0 else ""
-    required_helper_markers = [
-        "MASTER_LAST_RUN_AT",
-        "MASTER_LAST_ERROR",
-        "⚠️ просрочено",
-        "✅ работает",
-    ]
-    if not helper_block or not all(marker in helper_block for marker in required_helper_markers):
-        raise SystemExit("PATCH_FAIL: existing master status helper does not meet run-aware contract")
-    new_text = new_text.replace(
-        helper_decl,
-        helper_decl + "\\n  /* MASTER_STATUS_RUN_AWARE_V1 */",
-        1,
+elif "MASTER_STATUS_RUN_AWARE_V1" not in helper_matches[0].group(0):
+    helper_match = helper_matches[0]
+    new_text = (
+        new_text[:helper_match.start()]
+        + master_status_helper.rstrip()
+        + "\\n\\n"
+        + new_text[helper_match.end():]
     )
 
 # Manual price menu entrypoint must never bypass the transactional guard.
