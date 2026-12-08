@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -229,6 +230,41 @@ function unrelatedHelper_() {
         assert "session-aware readiness missing inside" in (
             p.stderr + p.stdout
         )
+
+    # Current live projects may already contain an unmarked status helper and
+    # a history guard that accepts only one fresh source. Repair both in place.
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        master = root / "Master.gs"
+        master.write_text(LEGACY, encoding="utf-8")
+        run_patch(root)
+        current = master.read_text(encoding="utf-8")
+        current = current.replace(
+            "if (historyDue && historyK2Fresh && historyIvanovoFresh) {",
+            "if (historyDue && (historyK2Fresh || historyIvanovoFresh)) {",
+            1,
+        )
+        helper_pattern = re.compile(
+            r"function\\s+buildMasterAutomationStatusRow_\\s*\\([^)]*\\)\\s*\\{.*?^\\}",
+            re.S | re.M,
+        )
+        old_helper = """function buildMasterAutomationStatusRow_(props, staleAfterMinutes) {
+  return ['Master', '', '', 'OK'];
+}"""
+        current, count = helper_pattern.subn(old_helper, current, count=1)
+        assert count == 1
+        master.write_text(current, encoding="utf-8")
+        run_patch(root)
+        repaired = master.read_text(encoding="utf-8")
+        assert "if (historyDue && historyK2Fresh && historyIvanovoFresh) {" in repaired
+        helper_match = helper_pattern.search(repaired)
+        assert helper_match is not None
+        helper = helper_match.group(0)
+        assert "MASTER_STATUS_RUN_AWARE_V1" in helper
+        assert "MASTER_LAST_RUN_AT" in helper
+        once = repaired
+        run_patch(root)
+        assert master.read_text(encoding="utf-8") == once
 
     print("WB OS patcher tests: OK")
 
