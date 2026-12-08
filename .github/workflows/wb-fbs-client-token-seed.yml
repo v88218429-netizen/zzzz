@@ -121,3 +121,4 @@ jobs:
             process.exitCode = 1;
           });
           NODE
+# Re-run after K2 token resolver audit (2026-12-08).
