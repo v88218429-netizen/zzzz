@@ -9,10 +9,13 @@ on:
       - "wb_os/apps_script/OZON_RADAR_TELEGRAM_RELAY.gs"
       - "wb_os/apps_script/WB_FF_PENALTIES_SYNC.gs"
       - "wb_os/tools/patch_live_master.py"
-      - ".github/workflows/ozon-appscript-hosted-deploy.yml"
 
 permissions:
   contents: read
+
+concurrency:
+  group: wb-os-k2-live-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -93,9 +96,15 @@ jobs:
         if: steps.auth.outputs.ready == '1'
         shell: bash
         run: |
-          cp wb_os/apps_script/OZON_RADAR_SERVER_BRIDGE.gs /tmp/ozon-appscript-live/OZON_RADAR_SERVER_BRIDGE.gs
-          cp wb_os/apps_script/OZON_RADAR_TELEGRAM_RELAY.gs /tmp/ozon-appscript-live/OZON_RADAR_TELEGRAM_RELAY.gs
-          cp wb_os/apps_script/WB_FF_PENALTIES_SYNC.gs /tmp/ozon-appscript-live/WB_FF_PENALTIES_SYNC.gs
+          copy_apps_script() {
+            local source="$1"
+            local filename
+            filename="$(basename "$source" .gs).js"
+            cp "$source" "/tmp/ozon-appscript-live/$filename"
+          }
+          copy_apps_script wb_os/apps_script/OZON_RADAR_SERVER_BRIDGE.gs
+          copy_apps_script wb_os/apps_script/OZON_RADAR_TELEGRAM_RELAY.gs
+          copy_apps_script wb_os/apps_script/WB_FF_PENALTIES_SYNC.gs
 
           python - <<'PY'
           import os, pathlib
