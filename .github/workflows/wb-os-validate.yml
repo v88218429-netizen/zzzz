@@ -122,7 +122,10 @@ jobs:
           grep -q "Pull back and verify actual LIVE" .github/workflows/wb-os-deploy-k2.yml
           grep -q "getK2CredentialsWithFallback_" .github/workflows/wb-os-deploy-k2.yml
           grep -q "Confirm K2 integration in the live master schedule" .github/workflows/wb-os-deploy-k2.yml
-          grep -q "runs-on: wb-os-k2-live" .github/workflows/wb-os-deploy-k2.yml
+          grep -q "runs-on: ubuntu-latest" .github/workflows/wb-os-deploy-k2.yml
+          grep -Fq 'CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}' .github/workflows/wb-os-deploy-k2.yml
+          grep -q "Materialize clasp credentials" .github/workflows/wb-os-deploy-k2.yml
+          ! grep -q "runs-on: wb-os-k2-live" .github/workflows/wb-os-deploy-k2.yml
           ! grep -q "clasp run" .github/workflows/wb-os-deploy-k2.yml
           test -s wb_os/run_k2_deploy_now.command
           bash -n wb_os/run_k2_deploy_now.command

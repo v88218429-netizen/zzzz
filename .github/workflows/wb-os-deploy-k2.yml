@@ -31,11 +31,17 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: wb-os-k2-live
+    runs-on: ubuntu-latest
     timeout-minutes: 12
+    env:
+      SCRIPT_ID: "15tH3jwOa5hKJFahIyPX5AIXO7KRf1O4jusfDfPIdX6KeH_GqMUC71hNT"
+      CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
 
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
       - name: Preflight
         shell: bash
@@ -52,6 +58,24 @@ jobs:
             exit 2
           fi
 
+      - name: Materialize clasp credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$CLASPRC_JSON" ]; then
+            echo "::error::CLASPRC_JSON is unavailable."
+            exit 2
+          fi
+          umask 077
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          python3 - <<'PY'
+          import json, pathlib
+          p = pathlib.Path.home() / ".clasprc.json"
+          obj = json.loads(p.read_text(encoding="utf-8"))
+          if not isinstance(obj, dict) or not obj:
+              raise SystemExit("invalid CLASPRC_JSON")
+          print("CLASPRC_JSON_VALID=yes")
+          PY
       - name: Discover exact live Apps Script project
         id: discover
         shell: bash
