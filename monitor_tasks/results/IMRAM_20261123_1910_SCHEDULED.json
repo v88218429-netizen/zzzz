@@ -3,33 +3,8 @@
   "request": "IMRAM_20261123_1910_SCHEDULED.json",
   "query": "Имрам как правильно формулировать желание конечный результат",
   "knowledge_tag": "IMRAM",
-  "generated_at": "2026-12-08T04:59:38.098963+00:00",
-  "videos": [
-    {
-      "video_id": "U4MekuLXjis",
-      "url": "https://www.youtube.com/watch?v=U4MekuLXjis",
-      "title": "Техника для развития концентрации | Крийя-йога",
-      "channel": "Имрам Крийя - Йога",
-      "duration": 333,
-      "timestamp": null,
-      "query": "Имрам состояние исполненного желания shorts",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-08_IMRAM_video_U4MekuLXjis.md",
-      "method": "FreeTranscriptAPI"
-    },
-    {
-      "video_id": "LJkyT-TN4bY",
-      "url": "https://www.youtube.com/watch?v=LJkyT-TN4bY",
-      "title": "Наталья: Когда идёшь по пути чувствования, всё складывается наилучшим образом / Имрам Крийя Отзывы",
-      "channel": "Имрам Крийя Shorts",
-      "duration": 1577,
-      "timestamp": null,
-      "query": "Имрам состояние исполненного желания shorts",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-08_IMRAM_video_LJkyT-TN4bY.md",
-      "method": "FreeTranscriptAPI"
-    }
-  ],
+  "generated_at": "2026-12-09T01:50:54.257376+00:00",
+  "videos": [],
   "errors": [
     {
       "video_id": "",
