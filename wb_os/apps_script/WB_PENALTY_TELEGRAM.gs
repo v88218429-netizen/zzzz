@@ -178,7 +178,7 @@ function wbPenaltyTelegramIsPenalty_(reason) {
 
 function wbPenaltyTelegramIsLateHandover_(reason) {
   var text = String(reason || '').toLowerCase().replace(/ё/g, 'е');
-  return /нарушени[ея]\\s+срок[а-я]*.{0,80}передач[а-я]*.{0,30}товар[а-я]*/.test(text);
+  return /нарушени[ея]\s+срок[а-я]*.{0,80}передач[а-я]*.{0,30}товар[а-я]*/.test(text);
 }
 
 function wbPenaltyTelegramNumber_(value) {
