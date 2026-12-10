@@ -233,9 +233,3 @@ function wbPenaltyTelegramEscape_(value) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 }
-
-
-/** Одноразовая проверка фактической доставки Telegram. */
-function wbPenaltyTelegramTestSend() {
-  sendTelegramMessage_('✅ Тест Telegram: бот для уведомлений о штрафах работает.');
-}
