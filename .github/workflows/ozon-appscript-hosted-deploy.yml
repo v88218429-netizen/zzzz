@@ -144,13 +144,6 @@ jobs:
           clasp push -f
           echo "HOSTED_APPS_SCRIPT_DEPLOY=success"
 
-      - name: Initialize penalty Telegram alerts
-        if: steps.auth.outputs.ready == '1'
-        shell: bash
-        run: |
-          cd /tmp/ozon-appscript-live
-          clasp run wbPenaltyTelegramSetup
-
       - name: Fail blocked deploy
         if: steps.auth.outputs.ready != '1'
         run: |
