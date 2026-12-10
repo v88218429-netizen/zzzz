@@ -3,31 +3,19 @@
   "request": "WB_MONETIZATION_20261106_1924_SCHEDULED.json",
   "query": "как монетизировать экспертизу Wildberries кроме ведения кабинетов",
   "knowledge_tag": "WB_MONETIZATION",
-  "generated_at": "2026-12-09T01:52:42.918573+00:00",
+  "generated_at": "2026-12-10T06:19:21.176102+00:00",
   "videos": [
     {
-      "video_id": "21BNDVxY2TQ",
-      "url": "https://www.youtube.com/watch?v=21BNDVxY2TQ",
-      "title": "Часть 1: КАК ВЫЙТИ НА 10 МЛН ₽/МЕС С НУЛЯ НА WB?",
-      "channel": "Нина Нино",
-      "duration": 816,
+      "video_id": "YZu9UehfvFE",
+      "url": "https://www.youtube.com/watch?v=YZu9UehfvFE",
+      "title": "◤За что ВБ заберет у вас СПП | Селлеров уровняли | WB не умеет считать",
+      "channel": "Опыт с маркетплейсов",
+      "duration": 918,
       "timestamp": null,
-      "query": "агентство Wildberries масштабирование",
+      "query": "сервис для селлеров Wildberries бизнес",
       "kind": "video",
-      "transcript": "transcripts/2026-12-09_WB_MONETIZATION_video_21BNDVxY2TQ.md",
+      "transcript": "transcripts/2026-12-10_WB_MONETIZATION_video_YZu9UehfvFE.md",
       "method": "FreeTranscriptAPI"
-    },
-    {
-      "video_id": "4P-Y7lka1-4",
-      "url": "https://www.youtube.com/watch?v=4P-Y7lka1-4",
-      "title": "Как мы внедрили AI-агентов в бизнес-процессы Wildberries и Ozon | Опыт PROCVETAEV",
-      "channel": "PROCVETAEV",
-      "duration": 1685,
-      "timestamp": null,
-      "query": "агентство Wildberries масштабирование",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-09_WB_MONETIZATION_video_4P-Y7lka1-4.md",
-      "method": "verified GitHub transcript cache"
     }
   ],
   "errors": [
@@ -50,22 +38,28 @@
       "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=vORUWxysNUk! This is most likely caused by:\n\nThis video is age-restricted. Therefore, you are unable to retrieve transcripts for it without authenticating yourself.\n\nUnfortunately, Cookie Authentication is temporarily unsupported in youtube-transcript-api, as recent changes in YouTube's API broke the previous implementation. I will do my best to re-implement it as soon as possible.\n\nIf you are sure that the described cause is not responsible for this error and that a transcript should be retrievable, please create an issue at https://github.com/jdepoix/youtube-transcript-api/issues. Please add which version of youtube_transcript_api you are using and provide the information needed to replicate "
     },
     {
-      "video_id": "BOy0x-KJ--g",
-      "url": "https://www.youtube.com/watch?v=BOy0x-KJ--g",
-      "title": "Продажи банки с крышкой для сыпучих продуктов на Wildberries. Аналитика маркетплейса",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=BOy0x-KJ--g! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+      "video_id": "J5pEBYYI6J8",
+      "url": "https://www.youtube.com/watch?v=J5pEBYYI6J8",
+      "title": "Что НОВОГО ждет СЕЛЛЕРОВ на Wildberries? / Главные нововведения с MPForum 2023",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=J5pEBYYI6J8! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     },
     {
-      "video_id": "H6newt2knPI",
-      "url": "https://www.youtube.com/watch?v=H6newt2knPI",
-      "title": "Как сделать главный слайд карточки товара на Вайлдберриз с высоким CTR за 30 секунд и пару кликов?",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=H6newt2knPI! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+      "video_id": "XqLpruJ7Ggk",
+      "url": "https://www.youtube.com/watch?v=XqLpruJ7Ggk",
+      "title": "Как работает креатин 2 Часть 1 #Креатин #Здоровье #Shorts",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=XqLpruJ7Ggk! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     },
     {
-      "video_id": "oOJWcVCSEfw",
-      "url": "https://www.youtube.com/watch?v=oOJWcVCSEfw",
-      "title": "Бизнес на Wildberries – как продавать товары и зарабатывать деньги",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=oOJWcVCSEfw! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+      "video_id": "DTc-_0t67Co",
+      "url": "https://www.youtube.com/watch?v=DTc-_0t67Co",
+      "title": "Набор для спортсмена — распаковка 4 #Спортпит #Здоровье #Shorts",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=DTc-_0t67Co! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+    },
+    {
+      "video_id": "i2rZwTI_Sl4",
+      "url": "https://www.youtube.com/watch?v=i2rZwTI_Sl4",
+      "title": "Протеин — вкус шоколад, проверяем 5 #Протеин #Здоровье #Shorts",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=i2rZwTI_Sl4! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     }
   ]
 }

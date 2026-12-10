@@ -3,30 +3,30 @@
   "request": "WB_MONETIZATION_20261102_2000_RECOVERY.json",
   "query": "как монетизировать экспертизу Wildberries кроме ведения кабинетов",
   "knowledge_tag": "WB_MONETIZATION",
-  "generated_at": "2026-12-09T01:52:14.096300+00:00",
+  "generated_at": "2026-12-10T06:18:58.164099+00:00",
   "videos": [
     {
-      "video_id": "ftiUgmmvN5Q",
-      "url": "https://www.youtube.com/watch?v=ftiUgmmvN5Q",
-      "title": "Стратегия продаж на WB: ценообразование и подготовка карточки товара к сезону. Акции Вайлдберриз",
+      "video_id": "_fy3Va2GkeE",
+      "url": "https://www.youtube.com/watch?v=_fy3Va2GkeE",
+      "title": "Сервис аналитики Марпла для продавцов Wildberries. Ответы на вопросы селлеров.",
       "channel": "Дмитрий Толстокулаков на WB, бизнес на Wildberries",
-      "duration": 160,
+      "duration": 1730,
       "timestamp": null,
       "query": "сервис для селлеров Wildberries бизнес",
-      "kind": "short",
-      "transcript": "transcripts/2026-12-09_WB_MONETIZATION_short_ftiUgmmvN5Q.md",
+      "kind": "video",
+      "transcript": "transcripts/2026-12-10_WB_MONETIZATION_video__fy3Va2GkeE.md",
       "method": "FreeTranscriptAPI"
     },
     {
-      "video_id": "741aAMn4ZGg",
-      "url": "https://www.youtube.com/watch?v=741aAMn4ZGg",
-      "title": "Brain Service: управление магазином на маркетплейс",
-      "channel": "TrimSoft",
-      "duration": 255,
+      "video_id": "PAvBdm-0cnM",
+      "url": "https://www.youtube.com/watch?v=PAvBdm-0cnM",
+      "title": "Wildberries product page SEO optimization: creating an SEO page using the GPT chat neural network",
+      "channel": "Дмитрий Толстокулаков на WB, бизнес на Wildberries",
+      "duration": 590,
       "timestamp": null,
-      "query": "SaaS для селлеров Wildberries",
+      "query": "сервис для селлеров Wildberries бизнес",
       "kind": "video",
-      "transcript": "transcripts/2026-12-09_WB_MONETIZATION_video_741aAMn4ZGg.md",
+      "transcript": "transcripts/2026-12-10_WB_MONETIZATION_video_PAvBdm-0cnM.md",
       "method": "FreeTranscriptAPI"
     }
   ],
@@ -44,10 +44,10 @@
       "error": "no results"
     },
     {
-      "video_id": "vORUWxysNUk",
-      "url": "https://www.youtube.com/watch?v=vORUWxysNUk",
-      "title": "Сервис аналитики для селлеров торгующих на wildberries",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=vORUWxysNUk! This is most likely caused by:\n\nThis video is age-restricted. Therefore, you are unable to retrieve transcripts for it without authenticating yourself.\n\nUnfortunately, Cookie Authentication is temporarily unsupported in youtube-transcript-api, as recent changes in YouTube's API broke the previous implementation. I will do my best to re-implement it as soon as possible.\n\nIf you are sure that the described cause is not responsible for this error and that a transcript should be retrievable, please create an issue at https://github.com/jdepoix/youtube-transcript-api/issues. Please add which version of youtube_transcript_api you are using and provide the information needed to replicate "
+      "video_id": "jKbp98ScKEI",
+      "url": "https://www.youtube.com/watch?v=jKbp98ScKEI",
+      "title": "AGI Labs SmartReply: Как ИИ Автоматизирует Ответы и Повышает Продажи на Ozon, WB, YM (2025)",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=jKbp98ScKEI! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     }
   ]
 }
