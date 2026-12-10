@@ -407,7 +407,7 @@ def read_current_states(client: str, orders: list[dict]) -> tuple[dict[str, dict
         "NETWORK_RETRY_EXHAUSTED", "INVALID_JSON_RESPONSE_RETRY_EXHAUSTED",
         "HTTP_408", "HTTP_425", "HTTP_429", "HTTP_500", "HTTP_502",
         "HTTP_503", "HTTP_504", "Timeout:", "timed out", "backendError",
-        "Internal error", "Service unavailable",
+        "Internal error", "Service unavailable", "The service is currently unavailable",
     )
     for offset in range(0, len(ids), 1000):
         batch_ids = ids[offset:offset + 1000]
