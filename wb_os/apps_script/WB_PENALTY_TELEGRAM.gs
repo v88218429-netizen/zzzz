@@ -13,10 +13,8 @@ var WB_PENALTY_TG_CFG = {
  * и устанавливает периодический триггер. Повторный запуск безопасен.
  */
 function wbPenaltyTelegramSetup() {
-  var props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('TELEGRAM_BOT_TOKEN') ||
-      !props.getProperty('TELEGRAM_CHAT_ID')) {
-    throw new Error('В Script Properties не найдены настройки существующего Telegram-бота.');
+  if (typeof sendTelegramMessage_ !== 'function') {
+    throw new Error('В проекте недоступна существующая функция отправки Telegram.');
   }
 
   var book = SpreadsheetApp.openById(WB_PENALTY_TG_CFG.SPREADSHEET_ID);
