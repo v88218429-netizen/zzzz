@@ -60,6 +60,31 @@ function wbPenaltyTelegramSetup() {
 
 /** Проверяет снимок штрафов трёх магазинов и отправляет только новые записи. */
 function wbPenaltyTelegramCheckNew_() {
+  var scriptProps = PropertiesService.getScriptProperties();
+  var token = scriptProps.getProperty('TELEGRAM_BOT_TOKEN');
+  if (!token) {
+    console.log('Telegram штрафы: ожидаю свойство TELEGRAM_BOT_TOKEN.');
+    return { ok: true, waitingFor: 'TELEGRAM_BOT_TOKEN' };
+  }
+
+  var chatId = scriptProps.getProperty('TELEGRAM_CHAT_ID');
+  if (!chatId) {
+    chatId = wbPenaltyTelegramDiscoverChatId_(token);
+    if (!chatId) {
+      console.log('Telegram штрафы: напишите боту /start; chat ID будет определён автоматически.');
+      return { ok: true, waitingFor: 'private_start_message' };
+    }
+
+    scriptProps.setProperty('TELEGRAM_CHAT_ID', chatId);
+    try {
+      sendTelegramMessage_('✅ Telegram для уведомлений о штрафах подключён. Проверка новых штрафов запускается автоматически.');
+    } catch (error) {
+      scriptProps.deleteProperty('TELEGRAM_CHAT_ID');
+      throw error;
+    }
+    return { ok: true, chatIdDiscovered: true, firstPenaltyCheck: 'next_trigger_run' };
+  }
+
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) return { skipped: true, reason: 'lock_busy' };
 
@@ -232,4 +257,32 @@ function wbPenaltyTelegramEscape_(value) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
+}
+
+/** Находит последний личный /start, чтобы не требовать ручного поиска chat ID. */
+function wbPenaltyTelegramDiscoverChatId_(token) {
+  var response = UrlFetchApp.fetch(
+    'https://api.telegram.org/bot' + token + '/getUpdates',
+    { method: 'get', muteHttpExceptions: true }
+  );
+  var payload;
+  try {
+    payload = JSON.parse(response.getContentText());
+  } catch (error) {
+    console.log('Telegram getUpdates вернул неразбираемый ответ.');
+    return '';
+  }
+  if (!payload || payload.ok !== true || !Array.isArray(payload.result)) {
+    console.log('Telegram не вернул updates для определения chat ID.');
+    return '';
+  }
+
+  for (var i = payload.result.length - 1; i >= 0; i--) {
+    var update = payload.result[i] || {};
+    var message = update.message || update.edited_message;
+    if (!message || !message.chat || message.chat.type !== 'private') continue;
+    if (!/^\/start(?:@\w+)?(?:\s|$)/i.test(String(message.text || '').trim())) continue;
+    return String(message.chat.id);
+  }
+  return '';
 }
