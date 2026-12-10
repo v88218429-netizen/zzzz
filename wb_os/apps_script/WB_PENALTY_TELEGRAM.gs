@@ -4,7 +4,8 @@ var WB_PENALTY_TG_CFG = {
   LEDGER_SHEET: '_TG_штрафы_отправлено',
   SHOPS: ['Саныч', 'AIR', 'Хозяюшка'],
   TIMEZONE: 'Europe/Moscow',
-  CHECK_EVERY_MINUTES: 5
+  CHECK_EVERY_MINUTES: 5,
+  LATE_HANDOVER_MIN_AMOUNT: 50
 };
 
 /**
@@ -136,6 +137,8 @@ function wbPenaltyTelegramReadEligible_(source) {
     if (WB_PENALTY_TG_CFG.SHOPS.indexOf(shop) === -1 ||
         amount <= 0 ||
         !wbPenaltyTelegramIsPenalty_(reason)) return;
+    if (wbPenaltyTelegramIsLateHandover_(reason) &&
+        amount <= WB_PENALTY_TG_CFG.LATE_HANDOVER_MIN_AMOUNT) return;
 
     var date = row[1] instanceof Date ? row[1] : new Date(row[1]);
     var dateText = isNaN(date.getTime())
@@ -171,6 +174,11 @@ function wbPenaltyTelegramIsPenalty_(reason) {
   var text = String(reason || '').toLowerCase();
   if (/хранени|продвижени|подписк|утилизированн/.test(text)) return false;
   return /штраф|неустойк|подмен|расхожд|занижен|утрат|поврежден|порч/.test(text);
+}
+
+function wbPenaltyTelegramIsLateHandover_(reason) {
+  var text = String(reason || '').toLowerCase().replace(/ё/g, 'е');
+  return /нарушени[ея]\\s+срок[а-я]*.{0,80}передач[а-я]*.{0,30}товар[а-я]*/.test(text);
 }
 
 function wbPenaltyTelegramNumber_(value) {
