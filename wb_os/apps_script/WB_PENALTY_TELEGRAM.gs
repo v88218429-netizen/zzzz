@@ -286,3 +286,9 @@ function wbPenaltyTelegramDiscoverChatId_(token) {
   }
   return '';
 }
+
+
+/** Публичный запуск для ручного первичного подключения Telegram. */
+function wbPenaltyTelegramRunNow() {
+  return wbPenaltyTelegramCheckNew_();
+}
