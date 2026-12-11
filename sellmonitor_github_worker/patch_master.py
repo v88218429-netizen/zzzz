@@ -614,7 +614,11 @@ function sellmonitorGithubFbsAcceptanceAuditV1_(body) {
         route_anchor = "    if (action === 'publish_ozon_api_orders') {"
         route = """    /* SELLMONITOR_OZON_FINANCE_DAY_LAYER_V1 */
     if (action === 'publish_ozon_api_finance') {
-      return sellmonitorGithubWebJson_(sellmonitorGithubPublishOzonFinance_(body));
+      return sellmonitorGithubWebJson_(sellmonitorGithubWithOzonSummaryLock_(
+        String(body&&body.target_cabinet||''),
+        'publish_ozon_api_finance',
+        function(){return sellmonitorGithubPublishOzonFinance_(body);}
+      ));
     }
 
 """
