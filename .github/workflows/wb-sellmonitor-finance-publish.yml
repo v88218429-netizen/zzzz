@@ -46,28 +46,56 @@ permissions:
   actions: read
   contents: read
 
-concurrency:
-  group: marketplace-summary-writers
-  queue: max
-  cancel-in-progress: false
-
 jobs:
   publish:
-    outputs:
-      resume_phase: ${{ steps.publish.outputs.resume_phase }}
-      resume_store: ${{ steps.publish.outputs.resume_store }}
-      resume_failure_class: ${{ steps.publish.outputs.resume_failure_class }}
-    if: ${{ (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[publish-sellmonitor]'))) && !(github.event_name == 'workflow_dispatch' && (inputs.resume_attempt == '2' || inputs.resume_attempt == '3')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-finance-publish]')) && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[skip-finance-publish]')) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        store: [air_wb, hozyayushka_wb, sanych_wb]
+    concurrency:
+      group: wb-summary-${{ matrix.store }}
+      queue: max
+      cancel-in-progress: false
+    if: ${{ (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[publish-sellmonitor]'))) && !(github.event_name == 'workflow_dispatch' && (inputs.resume_attempt == '2' || inputs.resume_attempt == '3')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-finance-publish]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
       WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
       WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
       GH_TOKEN: ${{ github.token }}
-      PUBLISH_ONLY_STORE: ${{ github.event_name == 'workflow_dispatch' && inputs.store != 'all' && inputs.store || contains(github.event.head_commit.message || github.event.workflow_run.head_commit.message, '[air-only]') && 'air_wb' || contains(github.event.head_commit.message || github.event.workflow_run.head_commit.message, '[hozyayushka-only]') && 'hozyayushka_wb' || contains(github.event.head_commit.message || github.event.workflow_run.head_commit.message, '[sanych-only]') && 'sanych_wb' || '' }}
+      PUBLISH_ONLY_STORE: ${{ matrix.store }}
       RESUME_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_attempt || '0' }}
       RESUME_PHASE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_phase || github.event_name == 'push' && format('push:{0}', github.event.head_commit.message) || github.event_name == 'workflow_run' && format('push:{0}', github.event.workflow_run.head_commit.message) || 'summary_week' }}
     steps:
+      - name: Select this store for the event
+        id: scope
+        shell: bash
+        env:
+          MATRIX_STORE: ${{ matrix.store }}
+          INPUT_STORE: ${{ github.event_name == 'workflow_dispatch' && inputs.store || 'all' }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message || github.event.workflow_run.head_commit.message || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          event = os.environ.get("EVENT_NAME", "")
+          requested = "all"
+          if event == "workflow_dispatch":
+              requested = os.environ.get("INPUT_STORE", "all").strip() or "all"
+          else:
+              message = os.environ.get("COMMIT_MESSAGE", "")
+              for marker, store in (("[air-only]", "air_wb"), ("[hozyayushka-only]", "hozyayushka_wb"), ("[sanych-only]", "sanych_wb")):
+                  if marker in message:
+                      requested = store
+                      break
+          matrix_store = os.environ["MATRIX_STORE"].strip()
+          selected = requested == "all" or requested == matrix_store
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("run=" + ("true" if selected else "false") + "\n")
+          print("WB_MATRIX_SCOPE=store:" + matrix_store + ";requested:" + requested + ";run:" + str(selected).lower(), flush=True)
+          PY
+
       - name: Check configured authorization
         shell: bash
         run: |
@@ -76,8 +104,9 @@ jobs:
           test -n "$WEBHOOK_SECRET"
           echo "::add-mask::$WEBHOOK_SECRET"
 
-      - name: Publish and verify all WB finance summaries in bounded phases
+      - name: Publish and verify this WB store in bounded phases
         id: publish
+        if: steps.scope.outputs.run == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -88,47 +117,8 @@ jobs:
           url = "https://script.google.com/macros/s/" + os.environ["WEBAPP_DEPLOYMENT_ID"] + "/exec"
           selected_store = os.environ.get("PUBLISH_ONLY_STORE", "").strip()
           resume_phase_input = os.environ.get("RESUME_PHASE", "summary").strip() or "summary"
-          # A scheduled run resumes the last failed, readback-unverified phase.
           if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-              try:
-                  gh_headers = {"Accept":"application/vnd.github+json","Authorization":"Bearer "+os.environ["GH_TOKEN"],"X-GitHub-Api-Version":"2022-11-28"}
-                  def gh_get(url):
-                      with urllib.request.urlopen(urllib.request.Request(url,headers=gh_headers),timeout=30) as response:
-                          return response.read()
-                  schedule_url = "https://api.github.com/repos/"+os.environ["GITHUB_REPOSITORY"]+"/actions/workflows/wb-sellmonitor-finance-publish.yml/runs?branch=mainggg&per_page=20"
-                  schedule_runs = json.loads(gh_get(schedule_url)).get("workflow_runs", [])
-                  current_run_id = str(os.environ.get("GITHUB_RUN_ID", ""))
-                  previous = next((r for r in schedule_runs if str(r.get("id")) != current_run_id and r.get("status") == "completed"), None)
-                  if previous and previous.get("conclusion") in ("failure","cancelled","timed_out"):
-                      jobs = json.loads(gh_get("https://api.github.com/repos/"+os.environ["GITHUB_REPOSITORY"]+"/actions/runs/"+str(previous["id"])+"/jobs?per_page=100")).get("jobs", [])
-                      publish_job = next((j for j in jobs if j.get("name") == "publish"), None)
-                      if publish_job:
-                          archive = gh_get("https://api.github.com/repos/"+os.environ["GITHUB_REPOSITORY"]+"/actions/jobs/"+str(publish_job["id"])+"/logs")
-                          with zipfile.ZipFile(io.BytesIO(archive)) as zf:
-                              prior_log = "\n".join(zf.read(name).decode("utf-8","replace") for name in zf.namelist())
-                          failures = list(re.finditer(r"STORE=([a-z_]+) PHASE=([a-z0-9_]+) OK=no ERROR=", prior_log))
-                          if failures:
-                              selected_store, resume_phase_input = failures[-1].group(1), failures[-1].group(2)
-                              print("WB_SCHEDULE_RESUME=store:"+selected_store+";phase:"+resume_phase_input+";from_run:"+str(previous["id"]),flush=True)
-                          else:
-                              open_phase = None
-                              for line in prior_log.splitlines():
-                                  started = re.search(r"WB_PHASE_START=store:([a-z_]+);phase:([a-z0-9_]+)",line)
-                                  finished = re.search(r"STORE=([a-z_]+) PHASE=([a-z0-9_]+) OK=(yes|no)",line)
-                                  if started: open_phase=(started.group(1),started.group(2))
-                                  if finished and open_phase==(finished.group(1),finished.group(2)): open_phase=None
-                              if open_phase:
-                                  selected_store,resume_phase_input=open_phase
-                                  print("WB_SCHEDULE_RESUME=store:"+selected_store+";phase:"+resume_phase_input+";from_run:"+str(previous["id"]),flush=True)
-                              else:
-                                  selected_store,resume_phase_input="", "summary"
-                                  print("WB_SCHEDULE_RESUME=all_stores;phase:summary;reason:no_unverified_phase_in_previous_run",flush=True)
-                  else:
-                      print("WB_SCHEDULE_RESUME=all_stores;phase:summary;reason:no_prior_failed_run",flush=True)
-              except Exception as exc:
-                  # If the checkpoint API is temporarily unavailable, rerun the idempotent full publication.
-                  print("WB_SCHEDULE_CHECKPOINT_READ=unavailable;reason:"+type(exc).__name__+";fallback=full_summary",flush=True)
-                  selected_store,resume_phase_input="", "summary"
+              print("WB_SCHEDULE_SCOPE=store:" + selected_store + ";resume=full_idempotent_phase_chain", flush=True)
           if resume_phase_input.startswith("push:"):
               marker_prefix = "[resume-phase:"
               marker_start = resume_phase_input.find(marker_prefix)
@@ -498,12 +488,12 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RECOVERY_STORE: ${{ needs.publish.outputs.resume_store || (github.event_name == 'workflow_dispatch' && inputs.store != 'all' && inputs.store) || contains(github.event.head_commit.message || github.event.workflow_run.head_commit.message, '[air-only]') && 'air_wb' || contains(github.event.head_commit.message || github.event.workflow_run.head_commit.message, '[hozyayushka-only]') && 'hozyayushka_wb' || contains(github.event.head_commit.message || github.event.workflow_run.head_commit.message, '[sanych-only]') && 'sanych_wb' || 'all' }}
+          RECOVERY_STORE: all
           RECOVERY_REF: ${{ github.ref_name }}
-          RECOVERY_PHASE: ${{ needs.publish.outputs.resume_phase || 'summary' }}
+          RECOVERY_PHASE: summary
           RECOVERY_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_attempt || '0' }}
           RECOVERY_RUN_ID: ${{ github.run_id }}
-          RECOVERY_FAILURE_CLASS: ${{ needs.publish.outputs.resume_failure_class || 'unknown' }}
+          RECOVERY_FAILURE_CLASS: unknown
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -556,73 +546,58 @@ jobs:
                       y, m = y + 1, 1
               weekly = ["rnp_week"]
               return ["summary_day", "summary_week", "summary_month", *daily, *weekly, "rnp_month", "dashboard"]
-          # Always read the failed publisher log, even for a store-specific continuation.
+          # Matrix legs publish independently. Retry all shops idempotently and
+          # derive the longest wait from every failed leg before dispatching.
+          recovery_stores = ["all"]
+          failed_stores = set()
+          phase = "summary"
           try:
               jobs_payload = json.loads(api_get("https://api.github.com/repos/"+repo+"/actions/runs/"+os.environ["RECOVERY_RUN_ID"]+"/jobs?per_page=100"))
-              publish_job = next((j for j in jobs_payload.get("jobs", []) if j.get("name") == "publish"), None)
-              if publish_job:
-                  archive = api_get("https://api.github.com/repos/"+repo+"/actions/jobs/"+str(publish_job["id"])+"/logs")
-                  with zipfile.ZipFile(io.BytesIO(archive)) as zf:
-                      log_text = "\n".join(zf.read(name).decode("utf-8", "replace") for name in zf.namelist())
-                  events = []
-                  for line in log_text.splitlines():
-                      start = re.search(r"WB_PHASE_START=store:([a-z_]+);phase:([a-z0-9_]+)", line)
-                      result = re.search(r"STORE=([a-z_]+) PHASE=([a-z0-9_]+) OK=(yes|no)", line)
-                      resume = re.search(r"RESUME_FROM=store:([a-z_]+);phase:([a-z0-9_]+)", line)
-                      if start: events.append(("start", start.group(1), start.group(2)))
-                      if result: events.append(("result", result.group(1), result.group(2), result.group(3)))
-                      if resume: events.append(("resume", resume.group(1), resume.group(2)))
-                  failure_matches = list(re.finditer(r"STORE=([a-z_]+) PHASE=([a-z0-9_]+) OK=no ERROR=(.*)", log_text))
-                  if failure_matches:
-                      last_failure = failure_matches[-1].group(3).strip()
-                      try:
-                          failure_payload = json.loads(last_failure)
-                          retry_after = max(
-                              (int(item.get("retry_after_seconds") or 0)
-                               for item in (failure_payload.get("stores") or [])
-                               if isinstance(item, dict)),
-                              default=0,
-                          )
-                          if retry_after:
-                              recovery_wait = min(610, max(1, retry_after + 10))
-                              recovery_wait_reason = "apps_script_retry_after"
-                      except (TypeError, ValueError, json.JSONDecodeError):
-                          pass
-                      if not recovery_wait and any(token in last_failure for token in
-                              ("JSONDecodeError", "TimeoutError", "RemoteDisconnected", "ConnectionResetError", "empty response")):
-                          recovery_wait = 610
-                          recovery_wait_reason = "ambiguous_apps_script_execution"
-                  if events:
-                      scope_match = re.search(r"PUBLISH_SCOPE=([a-z_]+)", log_text)
-                      publish_scope = scope_match.group(1) if scope_match else "all_stores"
-                      last = events[-1]
-                      if last[0] == "start":
-                          store, phase = last[1], last[2]
-                      elif last[0] == "result":
-                          store = last[1]
-                          order = phase_order(store)
-                          idx = order.index(last[2]) if last[2] in order else 0
-                          if last[3] == "no":
-                              phase = last[2]
-                          elif idx + 1 < len(order):
-                              phase = order[idx + 1]
-                          elif publish_scope == "all_stores" and store in ("air_wb", "hozyayushka_wb"):
-                              store = "hozyayushka_wb" if store == "air_wb" else "sanych_wb"
-                              phase = "summary"
-                          else:
-                              phase = "dashboard"
-                      elif last[0] == "resume":
-                          store, phase = last[1], last[2]
+              publish_jobs = [
+                  j for j in jobs_payload.get("jobs", [])
+                  if (j.get("name") == "publish" or str(j.get("name", "")).startswith("publish ("))
+                  and j.get("conclusion") in ("failure", "cancelled", "timed_out")
+              ]
+              log_parts = []
+              for publish_job in publish_jobs:
+                  try:
+                      archive = api_get("https://api.github.com/repos/"+repo+"/actions/jobs/"+str(publish_job["id"])+"/logs")
+                      with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+                          log_parts.append("\\n".join(zf.read(name).decode("utf-8", "replace") for name in zf.namelist()))
+                  except Exception as log_error:
+                      print("WB_RECOVERY_MATRIX_LOG=unavailable;job:"+str(publish_job.get("name", ""))+";reason:"+type(log_error).__name__, flush=True)
+              log_text = "\\n".join(log_parts)
+              failures = list(re.finditer(r"STORE=([a-z_]+) PHASE=([a-z0-9_]+) OK=no ERROR=(.*)", log_text))
+              for match in failures:
+                  failed_store = match.group(1).strip()
+                  if failed_store in {"air_wb", "hozyayushka_wb", "sanych_wb"}:
+                      failed_stores.add(failed_store)
+                  last_failure = match.group(3).strip()
+                  try:
+                      failure_payload = json.loads(last_failure)
+                      retry_after = max(
+                          (int(item.get("retry_after_seconds") or 0)
+                           for item in (failure_payload.get("stores") or [])
+                           if isinstance(item, dict)),
+                          default=0,
+                      )
+                      if retry_after:
+                          recovery_wait = max(recovery_wait, min(610, max(1, retry_after + 10)))
+                          recovery_wait_reason = "apps_script_retry_after"
+                  except (TypeError, ValueError, json.JSONDecodeError):
+                      pass
+              if failed_stores:
+                  recovery_stores = ["all"] if len(failed_stores) == 3 else sorted(failed_stores)
+                  print("WB_RECOVERY_FAILED_STORES=" + ",".join(recovery_stores), flush=True)
+              else:
+                  print("WB_RECOVERY_FAILED_STORES=all;reason=store_marker_unavailable", flush=True)
+              if not recovery_wait and any(token in log_text for token in
+                      ("JSONDecodeError", "TimeoutError", "RemoteDisconnected", "ConnectionResetError", "empty response")):
+                  recovery_wait = 610
+                  recovery_wait_reason = "ambiguous_apps_script_execution"
           except Exception as exc:
               reason = "HTTP_" + str(exc.code) if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
-              print("WB_RECOVERY_LOG_READ=unavailable;reason="+reason, flush=True)
-              if os.environ.get("RECOVERY_FAILURE_CLASS", "unknown").strip().lower() == "transient" and not recovery_wait:
-                  recovery_wait = 610
-                  recovery_wait_reason = "transient_publish_error_log_unavailable"
-          if not recovery_wait and os.environ.get("RECOVERY_FAILURE_CLASS", "unknown").strip().lower() == "transient":
-              recovery_wait = 610
-              recovery_wait_reason = "transient_publish_error"
-          print("WB_RECOVERY_CHECKPOINT=store:"+store+";phase:"+phase, flush=True)
+              print("WB_RECOVERY_MATRIX_LOG=unavailable;reason="+reason, flush=True)
           attempt = int(os.environ.get("RECOVERY_ATTEMPT", "0") or "0")
           if attempt >= 3:
               print("WB_AUTOMATIC_RECOVERY=paused;attempt="+str(attempt)+";reason=bounded_retry_budget;scheduled_checkpoint_resume=enabled", flush=True)
@@ -632,43 +607,47 @@ jobs:
               recovery_wait_reason = "bounded_exponential_backoff"
           print("WB_RECOVERY_WAIT=seconds:"+str(recovery_wait)+";reason:"+recovery_wait_reason, flush=True)
           time.sleep(recovery_wait)
-          payload = {
-              "ref": os.environ["RECOVERY_REF"],
-              "inputs": {"store": store, "resume_phase": phase, "resume_attempt": str(min(3, int(os.environ.get("RECOVERY_ATTEMPT", "0")) + 1))},
-          }
           url = "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/workflows/wb-sellmonitor-finance-publish.yml/dispatches"
-          req = urllib.request.Request(
-              url,
-              data=json.dumps(payload).encode("utf-8"),
-              headers={
-                  "Accept": "application/vnd.github+json",
-                  "Authorization": "Bearer " + os.environ["GH_TOKEN"],
-                  "X-GitHub-Api-Version": "2022-11-28",
-                  "Content-Type": "application/json",
-              },
-              method="POST",
-          )
-          with urllib.request.urlopen(req, timeout=30) as response:
-              if response.status != 204:
-                  raise SystemExit("WB_RECOVERY_DISPATCH_HTTP_" + str(response.status))
-          print("WB_AUTOMATIC_RECOVERY=dispatch_accepted; attempt=" + str(min(10, int(os.environ.get("RECOVERY_ATTEMPT", "0")) + 1)) + "; store=" + store)
-          # A 204 response only accepts the dispatch; verify a child run exists before reporting recovery success.
-          dispatch_after = int(time.time()) - 5
           runs_url = "https://api.github.com/repos/" + repo + "/actions/workflows/wb-sellmonitor-finance-publish.yml/runs?branch=" + urllib.parse.quote(os.environ["RECOVERY_REF"], safe="") + "&event=workflow_dispatch&per_page=20"
-          child = None
-          for verify_attempt in range(15):
-              run_list = json.loads(api_get(runs_url)).get("workflow_runs", [])
-              for candidate in run_list:
-                  if (str(candidate.get("id")) != str(os.environ["RECOVERY_RUN_ID"])
-                      and candidate.get("event") == "workflow_dispatch"
-                      and candidate.get("head_branch") == os.environ["RECOVERY_REF"]
-                      and int(time.mktime(time.strptime(candidate.get("created_at", "")[:19], "%Y-%m-%dT%H:%M:%S"))) >= dispatch_after):
-                      child = candidate
+          recovery_attempt = min(3, int(os.environ.get("RECOVERY_ATTEMPT", "0")) + 1)
+          for recovery_store in recovery_stores:
+              before_runs = json.loads(api_get(runs_url)).get("workflow_runs", [])
+              before_ids = {str(item.get("id")) for item in before_runs}
+              dispatch_started = time.time()
+              payload = {
+                  "ref": os.environ["RECOVERY_REF"],
+                  "inputs": {"store": recovery_store, "resume_phase": phase, "resume_attempt": str(recovery_attempt)},
+              }
+              req = urllib.request.Request(
+                  url,
+                  data=json.dumps(payload).encode("utf-8"),
+                  headers={
+                      "Accept": "application/vnd.github+json",
+                      "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                      "X-GitHub-Api-Version": "2022-11-28",
+                      "Content-Type": "application/json",
+                  },
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  if response.status != 204:
+                      raise SystemExit("WB_RECOVERY_DISPATCH_HTTP_" + str(response.status))
+              print("WB_AUTOMATIC_RECOVERY=dispatch_accepted;attempt:" + str(recovery_attempt) + ";store:" + recovery_store, flush=True)
+              # A 204 response only accepts the dispatch; require a new child run before declaring dispatch verified.
+              child = None
+              for verify_attempt in range(15):
+                  run_list = json.loads(api_get(runs_url)).get("workflow_runs", [])
+                  for candidate in run_list:
+                      if (str(candidate.get("id")) not in before_ids
+                          and candidate.get("event") == "workflow_dispatch"
+                          and candidate.get("head_branch") == os.environ["RECOVERY_REF"]
+                          and int(time.mktime(time.strptime(candidate.get("created_at", "")[:19], "%Y-%m-%dT%H:%M:%S"))) >= int(dispatch_started) - 2):
+                          child = candidate
+                          break
+                  if child:
                       break
-              if child:
-                  break
-              time.sleep(2)
-          if not child:
-              raise SystemExit("WB_RECOVERY_CHILD_RUN_NOT_VISIBLE")
-          print("WB_RECOVERY_CHILD_RUN=id:" + str(child.get("id")) + ";status:" + str(child.get("status")) + ";conclusion:" + str(child.get("conclusion") or "pending") + ";store:" + store + ";phase:" + phase)
+                  time.sleep(2)
+              if not child:
+                  raise SystemExit("WB_RECOVERY_CHILD_RUN_NOT_VISIBLE:store:" + recovery_store)
+              print("WB_RECOVERY_CHILD_RUN=id:" + str(child.get("id")) + ";status:" + str(child.get("status")) + ";conclusion:" + str(child.get("conclusion") or "pending") + ";store:" + recovery_store + ";phase:" + phase, flush=True)
           PY

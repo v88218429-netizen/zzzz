@@ -6680,14 +6680,197 @@ function sellmonitorGithubOzonChangedRows_(oldRows,newRows,keyColumns,idColumnsA
   });
   return {rows:rows,source_row_offsets:offsets};
 }
-function sellmonitorGithubPublishOzonSummaryOrders_(payload) { 
+function sellmonitorGithubWithOzonSummaryLock_(targetCabinet,action,callback){
+  targetCabinet=String(targetCabinet||'').trim()||'all';
+  var all=targetCabinet==='all',cfg=all?null:SMC_OZON_SUMMARY.stores[targetCabinet];
+  var storeName=cfg?cfg.name:(all?'all':targetCabinet);
+  if(!all&&!cfg)return {ok:false,action:action,target_cabinet:targetCabinet,error:'OZON_SUMMARY_TARGET_CABINET_INVALID',stores:[{store:storeName,ok:false,error:'OZON_SUMMARY_TARGET_CABINET_INVALID'}]};
+  var leaseKey='SMC_OZON_SUMMARY_PUBLISH_LEASE_V2_'+(all?'ALL':targetCabinet);
+  var conflictKeys=['SMC_OZON_SUMMARY_PUBLISH_LEASE_V1','SMC_OZON_SUMMARY_PUBLISH_LEASE_V2_ALL'];
+  if(all){
+    Object.keys(SMC_OZON_SUMMARY.stores).forEach(function(key){conflictKeys.push('SMC_OZON_SUMMARY_PUBLISH_LEASE_V2_'+key);});
+  }else conflictKeys.push('SMC_OZON_SUMMARY_PUBLISH_LEASE_V2_'+targetCabinet);
+  var props=PropertiesService.getScriptProperties(),token=Utilities.getUuid(),claimLock=LockService.getUserLock();
+  function busy(error,retry){
+    return {ok:false,action:action,target_cabinet:targetCabinet,error:error,retry_after_seconds:retry,
+      stores:[{store:storeName,ok:false,error:error,retry_after_seconds:retry}]};
+  }
+  if(!claimLock.tryLock(5000))return busy('OZON_SUMMARY_WRITER_GATE_BUSY',10);
+  var claimed=false;
+  try{
+    var now=Date.now();
+    for(var i=0;i<conflictKeys.length;i++){
+      var current=null;
+      try{current=JSON.parse(props.getProperty(conflictKeys[i])||'null');}catch(ignored){}
+      if(current&&Number(current.expiresAt)>now){
+        var retry=Math.max(1,Math.ceil((Number(current.expiresAt)-now)/1000)+2);
+        return busy('OZON_SUMMARY_WRITER_LOCK_BUSY',Math.min(1800,retry));
+      }
+    }
+    props.setProperty(leaseKey,JSON.stringify({token:token,expiresAt:now+30*60*1000,target:targetCabinet}));
+    claimed=true;
+  }finally{claimLock.releaseLock();}
+  try{return callback();}
+  finally{
+    if(claimed){
+      var releaseLock=LockService.getUserLock();
+      if(releaseLock.tryLock(5000)){
+        try{
+          var active=null;
+          try{active=JSON.parse(props.getProperty(leaseKey)||'null');}catch(ignored){}
+          if(active&&active.token===token)props.deleteProperty(leaseKey);
+        }finally{releaseLock.releaseLock();}
+      }
+    }
+  }
+}
+
+function sellmonitorGithubPublishOzonApiFinance_(payload){
+  var target=String(payload&&payload.target_cabinet||'').trim();
+  return sellmonitorGithubWithOzonSummaryLock_(target,'publish_ozon_api_finance',function(){
+    try{return sellmonitorGithubPublishOzonApiFinanceUnlocked_(payload,target);}
+    catch(err){
+      var cfg=SMC_OZON_SUMMARY.stores[target];
+      return {ok:false,action:'publish_ozon_api_finance',target_cabinet:target,
+        error:String(err&&err.message||err),stores:[{store:cfg?cfg.name:target,ok:false,
+          error:String(err&&err.message||err),failure_stage:'validation_or_write'}]};
+    }
+  });
+}
+
+function sellmonitorGithubPublishOzonApiFinanceUnlocked_(payload,targetCabinet){
+  if(!payload||payload.source!=='ozon_seller_api_accrual'||payload.complete!==true)throw new Error('OZON_FINANCE_EXPORT_INCOMPLETE');
+  var cfg=SMC_OZON_SUMMARY.stores[targetCabinet];
+  if(!cfg)throw new Error('OZON_FINANCE_TARGET_CABINET_INVALID');
+  var completed=(payload.completed_accounts||[]).map(String).sort();
+  if(JSON.stringify(completed)!==JSON.stringify([targetCabinet]))throw new Error('OZON_FINANCE_ACCOUNT_SCOPE_MISMATCH');
+  var coverageFrom=String(payload.coverage_from||'').trim(),coverageTo=String(payload.coverage_to||'').trim();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(coverageFrom)||!/^\d{4}-\d{2}-\d{2}$/.test(coverageTo)||coverageFrom>'2026-09-01'||coverageTo<coverageFrom)throw new Error('OZON_FINANCE_COVERAGE_WINDOW_INVALID');
+  var exportedAt=String(payload.exported_at||'').trim();
+  if(!exportedAt||!isFinite(new Date(exportedAt).getTime()))throw new Error('OZON_FINANCE_EXPORT_TIMESTAMP_INVALID');
+  var sourceKey=String(payload.source_key||'').trim();
+  if(!sourceKey)throw new Error('OZON_FINANCE_SOURCE_KEY_MISSING');
+  var input=payload.daily;
+  if(!Array.isArray(input)||!input.length)throw new Error('OZON_FINANCE_DAILY_ROWS_MISSING');
+  function amount(value,field){
+    var n=Number(value);
+    if(!isFinite(n))throw new Error('OZON_FINANCE_AMOUNT_INVALID:'+field);
+    return Math.round((n+Number.EPSILON)*100)/100;
+  }
+  function integer(value,field){
+    var n=Number(value);
+    if(!isFinite(n)||Math.floor(n)!==n||n<0)throw new Error('OZON_FINANCE_COUNT_INVALID:'+field);
+    return n;
+  }
+  var byDay={},canonicalSource=[],accrualRows=0;
+  input.forEach(function(row,index){
+    if(!row||String(row.cabinet||'')!==targetCabinet)throw new Error('OZON_FINANCE_ROW_CABINET_MISMATCH:'+String(index+1));
+    var day=String(row.day||'').trim();
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||day<coverageFrom||day>coverageTo||byDay[day])throw new Error('OZON_FINANCE_DAY_INVALID_OR_DUPLICATE:'+String(index+1));
+    var count=integer(row.rows,'rows'),unknown=integer(row.unknown_categories,'unknown_categories');
+    var values={
+      total:amount(row.total,'total'),item:amount(row.item,'item'),posting:amount(row.posting,'posting'),
+      non_item:amount(row.non_item,'non_item'),other:amount(row.other,'other'),rows:count,unknown:unknown
+    };
+    var categoryTotal=amount(values.item+values.posting+values.non_item+values.other,'categories');
+    if(Math.abs(categoryTotal-values.total)>0.01)throw new Error('OZON_FINANCE_CATEGORY_TOTAL_MISMATCH:'+day);
+    byDay[day]=values;
+    accrualRows+=count;
+    canonicalSource.push([targetCabinet,day,String(count),values.total.toFixed(2),values.item.toFixed(2),values.posting.toFixed(2),values.non_item.toFixed(2),values.other.toFixed(2),String(unknown)]);
+  });
+  canonicalSource.sort(function(a,b){return a[1]<b[1]?-1:1;});
+  var expectedDigest=sellmonitorGithubOzonHash_(canonicalSource);
+  var expectedSourceKey='ozon-finance-v2|cabinet='+targetCabinet+'|period='+coverageFrom+'..'+coverageTo+'|sha256='+expectedDigest;
+  if(sourceKey!==expectedSourceKey)throw new Error('OZON_FINANCE_SOURCE_KEY_MISMATCH');
+  var expectedDays=[];
+  for(var cursor=coverageFrom;cursor<=coverageTo;cursor=sellmonitorGithubOzonShiftDay_(cursor,1))expectedDays.push(cursor);
+  if(expectedDays.length!==input.length||expectedDays.some(function(day){return !byDay[day];}))throw new Error('OZON_FINANCE_DAILY_COVERAGE_INCOMPLETE');
+  var sourceName='Ozon Seller API · accrual/by-day';
+  var dailyRows=expectedDays.map(function(day){
+    var x=byDay[day],status=day===coverageTo?'Предварительно · текущий день':(x.rows?'Факт API · начисления получены':'Факт API · начислений нет');
+    return [day,x.total,x.item,x.posting,x.non_item,x.other,x.rows,sourceName,status,exportedAt];
+  });
+  function periodBucket(kind,start,end){
+    return {kind:kind,start:start,end:end,total:0,item:0,posting:0,non_item:0,other:0,days:0};
+  }
+  var buckets={};
+  expectedDays.forEach(function(day){
+    var x=byDay[day],weekStart=sellmonitorGithubOzonWeekStart_(day),monthStart=day.slice(0,7)+'-01';
+    var weekEnd=sellmonitorGithubOzonShiftDay_(weekStart,6),monthEnd=sellmonitorGithubOzonMonthEnd_(day);
+    [['Неделя',weekStart,weekEnd],['Месяц',monthStart,monthEnd]].forEach(function(part){
+      var key=part[0]+'|'+part[1];
+      if(!buckets[key])buckets[key]=periodBucket(part[0],part[1],part[2]);
+      var b=buckets[key];b.days++;
+      ['total','item','posting','non_item','other'].forEach(function(field){b[field]+=x[field];});
+    });
+  });
+  var periodRows=Object.keys(buckets).map(function(key){
+    var b=buckets[key],calendarDays=Math.round((new Date(b.end+'T00:00:00Z').getTime()-new Date(b.start+'T00:00:00Z').getTime())/86400000)+1;
+    var status=b.start<coverageFrom?'Неполный диапазон источника':(b.end>coverageTo?'Предварительно · текущий период; данные по '+coverageTo:'Полный календарный период · снимок API');
+    return [b.kind,b.start,b.end,amount(b.total,'period_total'),amount(b.item,'period_item'),amount(b.posting,'period_posting'),
+      amount(b.non_item,'period_non_item'),amount(b.other,'period_other'),b.days,calendarDays,status];
+  }).sort(function(a,b){
+    if(a[0]!==b[0])return a[0]==='Неделя'?-1:1;
+    return a[1]<b[1]?-1:(a[1]>b[1]?1:0);
+  });
+  var dailyHeader=['Дата','Начислено всего, ₽','Товар (ITEM), ₽','Отправления (POSTING), ₽','Нетоварное (NON_ITEM), ₽','Прочие категории, ₽','Начислений, шт.','Источник','Состояние','Время выгрузки'];
+  var periodHeader=['Период','Начало','Конец','Начислено всего, ₽','Товар (ITEM), ₽','Отправления (POSTING), ₽','Нетоварное (NON_ITEM), ₽','Прочие категории, ₽','Дней покрыто','Дней в календарном периоде','Состояние'];
+  var journalHeader=['Время выгрузки','Магазин','Источник','Период с','Период по','Дней получено','Начислений получено','Дневных строк','Периодов','SHA-256','Итог чтения'];
+  var ss=SpreadsheetApp.openById(cfg.id),daily=ss.getSheetByName('18_API_Финансы_дни'),periods=ss.getSheetByName('19_API_Финансы_периоды'),journal=ss.getSheetByName('20_API_Финансы_журнал');
+  if(!daily||!periods||!journal)throw new Error('OZON_FINANCE_TARGET_TAB_MISSING:'+cfg.name);
+  function checkHeader(sheet,header,name){
+    if(JSON.stringify(sheet.getRange(1,1,1,header.length).getDisplayValues()[0])!==JSON.stringify(header))throw new Error('OZON_FINANCE_HEADER_MISMATCH:'+name);
+  }
+  checkHeader(daily,dailyHeader,'18_API_Финансы_дни');
+  checkHeader(periods,periodHeader,'19_API_Финансы_периоды');
+  checkHeader(journal,journalHeader,'20_API_Финансы_журнал');
+  var gridCellsBefore=sellmonitorGithubOzonWorkbookGridCells_(ss);
+  function hashRows(rows){return sellmonitorGithubOzonHash_(rows.map(function(row){return row.map(function(v){return v instanceof Date?Utilities.formatDate(v,SMC_OZON_SUMMARY.timezone,'yyyy-MM-dd'):v;});}));}
+  var dailyHash=sellmonitorGithubOzonHash_(dailyRows),periodHash=sellmonitorGithubOzonHash_(periodRows);
+  if(daily.getMaxRows()<dailyRows.length+1)daily.insertRowsAfter(daily.getMaxRows(),dailyRows.length+1-daily.getMaxRows());
+  if(periods.getMaxRows()<periodRows.length+1)periods.insertRowsAfter(periods.getMaxRows(),periodRows.length+1-periods.getMaxRows());
+  var oldDailyLast=daily.getLastRow(),oldPeriodLast=periods.getLastRow();
+  if(dailyRows.length)daily.getRange(2,1,dailyRows.length,dailyHeader.length).setValues(dailyRows);
+  if(oldDailyLast>dailyRows.length+1)daily.getRange(dailyRows.length+2,1,oldDailyLast-dailyRows.length-1,dailyHeader.length).clearContent();
+  if(periodRows.length)periods.getRange(2,1,periodRows.length,periodHeader.length).setValues(periodRows);
+  if(oldPeriodLast>periodRows.length+1)periods.getRange(periodRows.length+2,1,oldPeriodLast-periodRows.length-1,periodHeader.length).clearContent();
+  SpreadsheetApp.flush();
+  var dailyRead=daily.getRange(2,1,dailyRows.length,dailyHeader.length).getValues(),periodRead=periods.getRange(2,1,periodRows.length,periodHeader.length).getValues();
+  if(hashRows(dailyRead)!==dailyHash)throw new Error('OZON_FINANCE_DAILY_READBACK_HASH_MISMATCH');
+  if(hashRows(periodRead)!==periodHash)throw new Error('OZON_FINANCE_PERIOD_READBACK_HASH_MISMATCH');
+  if(dailyRead.length!==dailyRows.length||periodRead.length!==periodRows.length)throw new Error('OZON_FINANCE_READBACK_ROW_COUNT_MISMATCH');
+  var dailyDigest=dailyHash,periodDigest=periodHash,journalAt=null,journalRow=[new Date(exportedAt),cfg.name,sourceName,coverageFrom,coverageTo,expectedDays.length,accrualRows,dailyRows.length,periodRows.length,dailyDigest+' / '+periodDigest,'OK: запись перечитана; пустой день отделён от сбоя'];
+  var journalLast=journal.getLastRow(),journalValues=journalLast>1?journal.getRange(2,1,journalLast-1,journalHeader.length).getValues():[];
+  for(var ji=journalValues.length-1;ji>=0;ji--){var jr=journalValues[ji];if(String(jr[1])===cfg.name&&String(jr[2])===sourceName&&String(jr[3])===coverageFrom&&String(jr[4])===coverageTo&&String(jr[9])===journalRow[9]){journalAt=ji+2;break;}}
+  if(journalAt===null){journalAt=journalLast+1;if(journalAt>journal.getMaxRows())journal.insertRowsAfter(journal.getMaxRows(),Math.max(100,journalAt-journal.getMaxRows()));journal.getRange(journalAt,1,1,journalHeader.length).setValues([journalRow]);SpreadsheetApp.flush();}
+  var journalRead=journal.getRange(journalAt,1,1,journalHeader.length).getValues()[0];
+  if(String(journalRead[1])!==cfg.name||String(journalRead[3])!==coverageFrom||String(journalRead[4])!==coverageTo||
+     String(journalRead[9])!==journalRow[9]||String(journalRead[10])!==journalRow[10])throw new Error('OZON_FINANCE_JOURNAL_READBACK_FAILED');
+  return {ok:true,action:'publish_ozon_api_finance',target_cabinet:targetCabinet,
+    stores:[{store:cfg.name,ok:true,readback:true,source_key:sourceKey,days:dailyRows.length,periods:periodRows.length,
+      accrual_rows:accrualRows,archived_rows:0,daily_sha256:dailyDigest,period_sha256:periodDigest,
+      grid_cells_before:gridCellsBefore,grid_cells_after:sellmonitorGithubOzonWorkbookGridCells_(ss),source_min:coverageFrom,source_max:coverageTo,
+      journal_row:journalAt,grid_audit:[]}]};
+}
+
+function sellmonitorGithubPublishOzonSummaryOrders_(payload){
   var apiMode=!!(payload&&payload.source==='ozon_seller_api');
+  var target=apiMode?String(payload.target_cabinet||'').trim():String(payload&&payload.target_cabinet||'all').trim()||'all';
+  return sellmonitorGithubWithOzonSummaryLock_(target,'publish_ozon_summary_orders',function(){
+    return sellmonitorGithubPublishOzonSummaryOrdersUnlocked_(payload,target);
+  });
+}
+
+function sellmonitorGithubPublishOzonSummaryOrdersUnlocked_(payload,targetCabinet) {
+  var apiMode=!!(payload&&payload.source==='ozon_seller_api');
+  targetCabinet=String(targetCabinet||'all').trim();
+  if(apiMode&&!SMC_OZON_SUMMARY.stores[targetCabinet])throw new Error('OZON_API_TARGET_CABINET_INVALID');
   var sourceFallback=false,sourceActivityVerified=false,apiPagesComplete=false,records=[],ignored=0;
   var sourceStatus='',sourceLastSuccess='',sourceUpdated='',coverageFrom='',coverageTo='';
   if(apiMode){
     if(payload.complete!==true)throw new Error('OZON_API_EXPORT_INCOMPLETE_PRESERVE');
     var completed=(payload.completed_accounts||[]).map(String).sort();
-    if(JSON.stringify(completed)!==JSON.stringify(['1','2']))throw new Error('OZON_API_ACCOUNT_COVERAGE_INCOMPLETE_PRESERVE');
+    if(JSON.stringify(completed)!==JSON.stringify([targetCabinet]))throw new Error('OZON_API_ACCOUNT_SCOPE_MISMATCH_PRESERVE');
     apiPagesComplete=true;
     sourceUpdated=String(payload.exported_at||'').trim();
     if(!sourceUpdated||!isFinite(new Date(sourceUpdated).getTime()))throw new Error('OZON_API_EXPORT_TIMESTAMP_INVALID');
@@ -6699,7 +6882,7 @@ function sellmonitorGithubPublishOzonSummaryOrders_(payload) {
     (payload.records||[]).forEach(function(r,index){
       var cabinet=String(r.cabinet||'').trim(),day=String(r.day||'').trim(),posting=String(r.posting||'').trim(),order=String(r.order||'').trim();
       var offer=String(r.offer||'').trim(),sku=String(r.sku||'').trim(),title=String(r.title||'').trim(),qty=Number(r.qty);
-      if(!SMC_OZON_SUMMARY.stores[cabinet]||!/^\d{4}-\d{2}-\d{2}$/.test(day)||day<coverageFrom||day>coverageTo||!posting||!order||!offer||!sku||!isFinite(qty)||qty<=0)throw new Error('OZON_API_INVALID_RECORD:'+String(index+1));
+      if(!SMC_OZON_SUMMARY.stores[cabinet]||(apiMode&&cabinet!==targetCabinet)||!/^\d{4}-\d{2}-\d{2}$/.test(day)||day<coverageFrom||day>coverageTo||!posting||!order||!offer||!sku||!isFinite(qty)||qty<=0)throw new Error('OZON_API_INVALID_RECORD:'+String(index+1));
       records.push({cabinet:cabinet,day:day,posting:posting,order:order,offer:offer,sku:sku,title:title,qty:qty});
     });
     if(!records.length)throw new Error('OZON_API_EMPTY_EXPORT_PRESERVE');
@@ -6747,7 +6930,8 @@ function sellmonitorGithubPublishOzonSummaryOrders_(payload) {
 
   }
   var today=Utilities.formatDate(new Date(),String(SMC_OZON_SUMMARY.timezone),'yyyy-MM-dd'), results=[];
-  Object.keys(SMC_OZON_SUMMARY.stores).forEach(function(cabinet){
+  var targetCabinets=apiMode?[targetCabinet]:Object.keys(SMC_OZON_SUMMARY.stores);
+  targetCabinets.forEach(function(cabinet){
     var cfg=SMC_OZON_SUMMARY.stores[cabinet];
     var ss=null,sourceKey='',ozonGridAudit=[],ozonGridCellsBefore=null,ozonFailureStage='open_target',ozonFailureRange='unknown';
     try {
@@ -7155,7 +7339,8 @@ function sellmonitorGithubPublishOzonSummaryOrders_(payload) {
       results.push({store:cfg.name,ok:false,error:String(err && err.message || err),failure_stage:ozonFailureStage,target_range:ozonFailureRange,source_key:sourceKey||null,source_updated:sourceUpdated,grid_cells_before:ozonGridCellsBefore,grid_cells_after:failureGridCellsAfter,grid_audit:ozonGridAudit});
     }
   });
-  return {ok:results.every(function(x){return x.ok===true;}),action:'publish_ozon_summary_orders',source_id:SMC_OZON_SUMMARY.sourceId,source_rows:records.length,ignored_rows:ignored,source_updated:sourceUpdated,source_status:sourceStatus,source_fallback_used:sourceFallback,source_activity_verified:sourceActivityVerified,api_pages_complete:apiPagesComplete,stores:results};
+  var expectedStores=apiMode?1:Object.keys(SMC_OZON_SUMMARY.stores).length;
+  return {ok:results.length===expectedStores&&results.every(function(x){return x.ok===true;}),action:'publish_ozon_summary_orders',target_cabinet:targetCabinet,source_id:SMC_OZON_SUMMARY.sourceId,source_rows:records.length,ignored_rows:ignored,source_updated:sourceUpdated,source_status:sourceStatus,source_fallback_used:sourceFallback,source_activity_verified:sourceActivityVerified,api_pages_complete:apiPagesComplete,stores:results};
 }
 
 
@@ -7361,27 +7546,33 @@ function sellmonitorGithubWbInnerUpsert_(ss,sh,headers,rows,storeName){
 }
 
 function sellmonitorGithubPublishWbInnerPeriods_(onlyStore,requestedPhase){
-  // Keep publisher runs serialized with a private expiring lease. The shared
-  // UserLock is used only to claim/release that lease, never during workbook IO.
-  // FBS ingestion and unrelated store operations can then acquire UserLock
-  // while this long summary publication is reading or writing another workbook.
-  var leaseKey='SMC_WB_INNER_PUBLISH_LEASE_V1';
-  var leaseProps=PropertiesService.getScriptProperties();
-  var leaseToken=Utilities.getUuid();
-  var claimLock=LockService.getUserLock();
-  if(!claimLock.tryLock(5000))return {ok:false,action:'publish_wb_inner_periods',phase:String(requestedPhase||'all'),stores:[{store:String(onlyStore||'all'),ok:false,error:'WB_INNER_PUBLISH_GATE_BUSY',retry_after_seconds:10}]};
+  var targetStore=String(onlyStore||'all').trim()||'all';
+  var storeKeys=Object.keys(SMC_WB_INNER_SUMMARY_V1.stores);
+  if(targetStore!=='all'&&storeKeys.indexOf(targetStore)<0)throw new Error('WB_INNER_UNKNOWN_STORE:'+targetStore);
+  var all=targetStore==='all',leaseKey='SMC_WB_INNER_PUBLISH_LEASE_V2_'+(all?'ALL':targetStore);
+  var conflictKeys=['SMC_WB_INNER_PUBLISH_LEASE_V1','SMC_WB_INNER_PUBLISH_LEASE_V2_ALL'];
+  if(all)storeKeys.forEach(function(shop){conflictKeys.push('SMC_WB_INNER_PUBLISH_LEASE_V2_'+shop);});
+  else conflictKeys.push('SMC_WB_INNER_PUBLISH_LEASE_V2_'+targetStore);
+  var leaseProps=PropertiesService.getScriptProperties(),leaseToken=Utilities.getUuid(),claimLock=LockService.getUserLock();
+  function busy(error,retry){
+    return {ok:false,action:'publish_wb_inner_periods',phase:String(requestedPhase||'all'),stores:[{store:targetStore,ok:false,error:error,retry_after_seconds:retry}]};
+  }
+  if(!claimLock.tryLock(5000))return busy('WB_INNER_PUBLISH_GATE_BUSY',10);
   var claimed=false;
   try{
-    var active=null;
-    try{active=JSON.parse(leaseProps.getProperty(leaseKey)||'null');}catch(ignored){}
-    if(active&&Number(active.expiresAt)>Date.now()){
-      var retryAfter=Math.max(1,Math.ceil((Number(active.expiresAt)-Date.now())/1000)+2);
-      return {ok:false,action:'publish_wb_inner_periods',phase:String(requestedPhase||'all'),stores:[{store:String(onlyStore||'all'),ok:false,error:'WB_INNER_PUBLISH_LOCK_BUSY',retry_after_seconds:Math.min(600,retryAfter)}]};
+    var now=Date.now();
+    for(var i=0;i<conflictKeys.length;i++){
+      var active=null;
+      try{active=JSON.parse(leaseProps.getProperty(conflictKeys[i])||'null');}catch(ignored){}
+      if(active&&Number(active.expiresAt)>now){
+        var retry=Math.max(1,Math.ceil((Number(active.expiresAt)-now)/1000)+2);
+        return busy('WB_INNER_PUBLISH_LOCK_BUSY',Math.min(600,retry));
+      }
     }
-    leaseProps.setProperty(leaseKey,JSON.stringify({token:leaseToken,expiresAt:Date.now()+10*60*1000}));
+    leaseProps.setProperty(leaseKey,JSON.stringify({token:leaseToken,expiresAt:now+10*60*1000,target:targetStore}));
     claimed=true;
   }finally{claimLock.releaseLock();}
-  try{return sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhase);}
+  try{return sellmonitorGithubPublishWbInnerPeriodsUnlocked_(all?null:targetStore,requestedPhase);}
   finally{
     if(claimed){
       var releaseLock=LockService.getUserLock();
@@ -7392,11 +7583,9 @@ function sellmonitorGithubPublishWbInnerPeriods_(onlyStore,requestedPhase){
           if(current&&current.token===leaseToken)leaseProps.deleteProperty(leaseKey);
         }finally{releaseLock.releaseLock();}
       }
-      // If the shared gate cannot be acquired here, the finite lease expires.
     }
   }
 }
-
 function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhase){
   var phase=String(requestedPhase||'all').trim()||'all';
   var dayMonthMatch=phase.match(/^rnp_day_(\d{4}_\d{2})$/);
@@ -8345,6 +8534,10 @@ function doPost(e) {
 
     if (action === 'publish_ozon_api_orders') {
       return sellmonitorGithubWebJson_(sellmonitorGithubPublishOzonSummaryOrders_(body));
+    }
+
+    if (action === 'publish_ozon_api_finance') {
+      return sellmonitorGithubWebJson_(sellmonitorGithubPublishOzonApiFinance_(body));
     }
 
     if (action === 'publish_ozon_summary_orders') {

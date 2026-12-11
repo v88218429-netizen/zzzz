@@ -35,7 +35,7 @@ on:
     branches: [mainggg]
     paths:
       - ".github/workflows/ozon-summary-orders-sync.yml"
-  # Обновление Seller API каждые четыре часа; WB и Ozon используют общую очередь записи.
+  # Обновление кабинетов независимо; каждый кабинет имеет собственную очередь записи.
   # Повторная выгрузка после исправления подсчёта SKU в неделях и месяцах.
   schedule:
     - cron: "37 */4 * * *"
@@ -44,25 +44,48 @@ permissions:
   actions: read
   contents: read
 
-concurrency:
-  group: marketplace-summary-writers
-  queue: max
-  cancel-in-progress: false
-
 jobs:
   publish:
-    outputs:
-      resume_store: ${{ steps.publish.outputs.resume_store }}
-      resume_phase: ${{ steps.publish.outputs.resume_phase }}
-      resume_source_key: ${{ steps.publish.outputs.resume_source_key }}
-    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && !(github.event_name == 'push' && contains(fromJSON('["Serialize Ozon publication after worker deployment","Repair Ozon finance journal and resume checkpoint","Gate Ozon runs to relevant worker changes","Fix Ozon scope gate output newlines","Fix Ozon finance publication store labels"]'), github.event.head_commit.message)) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-ozon-summary]')) && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[skip-ozon-summary]')) }}
+    name: Publish Ozon ${{ matrix.store }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cabinet: '1'
+            store: ДОМ
+          - cabinet: '2'
+            store: Хозяюшка
+    concurrency:
+      group: ozon-summary-${{ matrix.cabinet }}
+      queue: max
+      cancel-in-progress: false
+    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-ozon-summary]')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
       WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
       RESUME_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_attempt || '0' }}
+      TARGET_CABINET: ${{ matrix.cabinet }}
+      TARGET_STORE: ${{ matrix.store }}
     steps:
+      - name: Select this cabinet for the event
+        id: scope
+        shell: bash
+        env:
+          INPUT_STORE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_store || 'all' }}
+          MATRIX_STORE: ${{ matrix.store }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          requested = os.environ.get('INPUT_STORE', 'all').strip()
+          matrix_store = os.environ['MATRIX_STORE'].strip()
+          selected = requested == 'all' or matrix_store in {x.strip() for x in requested.split(',') if x.strip()}
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('run=' + ('true' if selected else 'false') + chr(10))
+          print('OZON_SCOPE=store=' + matrix_store + ';run=' + str(selected).lower(), flush=True)
+          PY
       - name: Check configured authorization
         shell: bash
         run: |
@@ -78,7 +101,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "run=true" >> "$GITHUB_OUTPUT"
-          echo "OZON_SCHEDULE_SYNC=run;reason=scheduled;защита от пересечений=общая очередь WB/Ozon"
+          echo "OZON_SCHEDULE_SYNC=run;reason=scheduled;защита от пересечений=отдельные очереди по кабинетам"
 
       - name: Check Ozon Seller API secret configuration
         shell: bash
@@ -177,12 +200,12 @@ jobs:
               decide("false", "source", "SCOPE_CHECK_UNAVAILABLE: " + type(exc).__name__ + "; будет использовано штатное часовое расписание.")
           PY
 
-      - name: Fetch all Ozon Seller API pages, publish and verify both summaries
+      - name: Fetch Ozon Seller API pages, publish and verify this cabinet
         id: publish
-        if: ${{ (github.event_name != 'workflow_run' || steps.deploy_scope.outputs.run == 'true') && steps.schedule_freshness.outputs.run != 'false' }}
+        if: ${{ steps.scope.outputs.run == 'true' && (github.event_name != 'workflow_run' || steps.deploy_scope.outputs.run == 'true') && steps.schedule_freshness.outputs.run != 'false' }}
         shell: bash
         env:
-          RESUME_STORE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_store || 'all' }}
+          RESUME_STORE: ${{ matrix.store }}
           RESUME_PHASE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_phase || steps.deploy_scope.outputs.resume_phase || 'source' }}
           RESUME_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_attempt || '0' }}
           RESUME_SOURCE_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_source_key || '' }}
@@ -208,9 +231,13 @@ jobs:
               ("2", "HOZYAYUSHKA", "OZON_HOZYAYUSHKA_CLIENT_ID", "OZON_HOZYAYUSHKA_API_KEY"),
           )
 
-          resume_store = os.environ.get("RESUME_STORE", "all")
+          resume_store = os.environ.get("TARGET_STORE", "").strip()
           resume_phase = os.environ.get("RESUME_PHASE", "source")
           resume_source_key = os.environ.get("RESUME_SOURCE_KEY", "").strip()
+          target_cabinet = os.environ.get("TARGET_CABINET", "").strip()
+          target_store_name = os.environ.get("TARGET_STORE", "").strip()
+          if target_cabinet not in {"1", "2"} or target_store_name not in {"ДОМ", "Хозяюшка"}:
+              raise SystemExit("INVALID_MATRIX_CABINET")
           checkpoint_header_written = False
           def checkpoint(phase, store, state, source_version="pending", readback="pending", next_action=""):
               global checkpoint_header_written
@@ -228,10 +255,10 @@ jobs:
               print("OZON_CHECKPOINT=store=" + store + ";period=" + COVERAGE_FROM + ".." + coverage_to + ";phase=" + phase + ";source=" + source_version + ";state=" + state + ";readback=" + readback + ";next=" + next_action, flush=True)
           if resume_phase not in {"source", "orders", "finance"}:
               raise SystemExit("INVALID_RESUME_PHASE:" + resume_phase)
-          allowed_resume_stores = {"all", "ДОМ", "Хозяюшка", "ДОМ,Хозяюшка"}
-          if resume_store not in allowed_resume_stores:
+          allowed_resume_stores = {"ДОМ", "Хозяюшка"}
+          if resume_store not in allowed_resume_stores or resume_store != target_store_name:
               raise SystemExit("INVALID_RESUME_STORE:" + resume_store)
-          selected_store_names = {"ДОМ", "Хозяюшка"} if resume_store == "all" else set(resume_store.split(","))
+          selected_store_names = {target_store_name}
           if not selected_store_names <= {"ДОМ", "Хозяюшка"} or not selected_store_names:
               raise SystemExit("INVALID_RESUME_STORE_SET:" + resume_store)
           initial_checkpoint_key = resume_source_key or ("ozon-" + resume_phase + "-request-v2|cabinet=" + resume_store + "|period=" + COVERAGE_FROM + ".." + coverage_to)
@@ -285,12 +312,33 @@ jobs:
                   raise RuntimeError("OZON_API_POSTINGS_MISSING")
               return result, postings, bool(result.get("has_next", response.get("has_next", False)))
 
+          def writer_lock_retry(result, store, attempt, stage):
+              if not isinstance(result, dict):
+                  return False, None
+              entries = result.get("stores") if isinstance(result.get("stores"), list) else []
+              error_items = [result] + [item for item in entries if isinstance(item, dict)]
+              busy_item = next((item for item in error_items if item.get("error") in {"OZON_SUMMARY_WRITER_LOCK_BUSY", "OZON_SUMMARY_WRITER_GATE_BUSY"}), None)
+              if not busy_item:
+                  return False, None
+              reason = str(busy_item.get("error"))
+              if attempt >= 5:
+                  return False, reason
+              try:
+                  delay = min(1800, max(1, int(busy_item.get("retry_after_seconds") or result.get("retry_after_seconds") or 10) + 2))
+              except (TypeError, ValueError):
+                  delay = 12
+              print("OZON_WRITER_LOCK_RETRY=store=" + store + ";stage=" + stage + ";attempt=" + str(attempt+1) + "/5;wait=" + str(delay) + "s;reason=" + reason, flush=True)
+              time.sleep(delay)
+              return True, None
+
           if resume_phase != "finance":
               records_by_key = {}
               completed_accounts = []
               store_page_counts = {}
               store_posting_counts = {}
               for cabinet, label, client_var, key_var in stores:
+                  if cabinet != target_cabinet:
+                      continue
                   client, key = os.environ.get(client_var, ""), os.environ.get(key_var, "")
                   if not client or not key:
                       raise RuntimeError("OZON_API_CREDENTIALS_MISSING:" + label)
@@ -455,8 +503,8 @@ jobs:
                   store_posting_counts[label] = store_postings
                   print(f"OZON_API_{label}_COMPLETE=true;pages={store_pages};postings={store_postings};duplicate_postings_skipped={duplicate_postings}")
 
-              if sorted(completed_accounts) != ["1", "2"] or not records_by_key:
-                  raise RuntimeError("OZON_API_BOTH_CABINETS_AND_NONEMPTY_HISTORY_REQUIRED")
+              if completed_accounts != [target_cabinet] or not records_by_key:
+                  raise RuntimeError("OZON_API_TARGET_CABINET_AND_NONEMPTY_HISTORY_REQUIRED:" + target_cabinet)
               records = [
                   {"cabinet": key[0], "day": key[1], "posting": key[2], "order": key[3],
                    "offer": key[4], "sku": key[5], "title": key[6], "qty": qty}
@@ -464,7 +512,7 @@ jobs:
               ]
           else:
               records_by_key = {}
-              completed_accounts = ["1", "2"]
+              completed_accounts = [target_cabinet]
               store_page_counts = {}
               store_posting_counts = {}
               records = []
@@ -472,6 +520,8 @@ jobs:
           # Read-only check for the currently supported Ozon accrual endpoint; keep order publication independent.
           finance_probe_day = "2026-10-31"
           for cabinet, label, client_var, key_var in stores:
+              if cabinet != target_cabinet:
+                  continue
               api_context = {"store": label, "flow": "FINANCE_PROBE", "page": 1}
               finance_headers = {
                   "Client-Id": os.environ[client_var],
@@ -599,10 +649,8 @@ jobs:
           if resume_phase == "finance":
               active_store_jobs = ()
           else:
-              active_store_jobs = tuple(item for item in store_jobs if item[1] in selected_store_names)
-          finance_store_jobs = stores if resume_phase != "finance" or resume_store == "all" else tuple(
-              item for item in stores if store_label_by_cabinet[item[0]] in selected_store_names
-          )
+              active_store_jobs = tuple(item for item in store_jobs if item[0] == target_cabinet)
+          finance_store_jobs = tuple(item for item in stores if item[0] == target_cabinet)
           expected_order_stores = {store_name for _, store_name in active_store_jobs}
           records_by_cabinet = {cabinet: [] for cabinet, _ in store_jobs}
           for record in records:
@@ -648,7 +696,8 @@ jobs:
                   "action": "publish_ozon_api_orders",
                   "source": "ozon_seller_api",
                   "complete": True,
-                  "completed_accounts": completed_accounts,
+                  "completed_accounts": [cabinet],
+                  "target_cabinet": cabinet,
                   "exported_at": exported_at,
                   "coverage_from": COVERAGE_FROM,
                   "coverage_to": coverage_to,
@@ -670,6 +719,12 @@ jobs:
                           print(f"OZON_API_STORE_AMBIGUOUS=store={store_name};reason=empty_response;write_may_have_completed=true;next=bounded_checkpoint_retry", flush=True)
                           break
                       result = json.loads(response_text)
+                      should_retry_lock, lock_error = writer_lock_retry(result, store_name, attempt, "orders")
+                      if should_retry_lock:
+                          continue
+                      if lock_error:
+                          publish_error = lock_error
+                          break
                       break
                   except urllib.error.HTTPError as exc:
                       if exc.code not in {408, 425, 429, 500, 502, 503, 504}:
@@ -772,11 +827,13 @@ jobs:
           if active_store_jobs:
               ordered_keys = [order_source_keys[cabinet] for cabinet, store_name in active_store_jobs if store_name in published]
               order_batch_digest = hashlib.sha256(json.dumps(sorted(ordered_keys), ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
-              checkpoint("finance", "all", "RUNNING", "ozon-orders-batch-v2|period=" + COVERAGE_FROM + ".." + coverage_to + "|sha256=" + order_batch_digest, "order_readback=true", "проверить финансовый источник")
+              checkpoint("finance", target_store_name, "RUNNING", "ozon-orders-batch-v2|period=" + COVERAGE_FROM + ".." + coverage_to + "|sha256=" + order_batch_digest, "order_readback=true", "проверить финансовый источник")
           # OZON_ANALYTICS_ACCESS_PROBE_V2: one supported daily product metric probe per cabinet; no traffic or ad attribution is inferred.
           analytics_day = (datetime.datetime.now(MOSCOW).date() - datetime.timedelta(days=2)).isoformat()
           analytics_metrics = ["revenue", "ordered_units"]
           for cabinet, label, client_var, key_var in stores:
+              if cabinet != target_cabinet:
+                  continue
               headers = {
                   "Client-Id": os.environ[client_var],
                   "Api-Key": os.environ[key_var],
@@ -1013,6 +1070,7 @@ jobs:
                   "source": "ozon_seller_api_accrual",
                   "complete": True,
                   "completed_accounts": [cabinet],
+                  "target_cabinet": cabinet,
                   "coverage_from": COVERAGE_FROM,
                   "coverage_to": coverage_to,
                   "exported_at": finance_exported_at_by_cabinet[cabinet],
@@ -1030,6 +1088,12 @@ jobs:
                       if not response_text:
                           raise json.JSONDecodeError("empty Apps Script response", "", 0)
                       result = json.loads(response_text)
+                      should_retry_lock, lock_error = writer_lock_retry(result, label, attempt, "finance")
+                      if should_retry_lock:
+                          continue
+                      if lock_error:
+                          publish_error = lock_error
+                          break
                       break
                   except urllib.error.HTTPError as exc:
                       publish_error = "HTTPError:" + str(exc.code)
@@ -1084,60 +1148,89 @@ jobs:
           cycle_key = "ozon-cycle-v2|period=" + COVERAGE_FROM + ".." + coverage_to + "|sha256=" + cycle_digest
           print("OZON_FINANCE_PUBLISH_OK=true;stores="+str(len(finance_published))+";coverage="+COVERAGE_FROM+".."+coverage_to,flush=True)
           final_readback = "finance_readback=true;orders_preverified_by_recovery_parent=true" if resume_phase == "finance" else "orders_and_finance_readback=true"
-          checkpoint("complete", "all", "VERIFIED", cycle_key, final_readback, "ожидать следующего штатного запуска")
+          checkpoint("complete", target_store_name, "VERIFIED", cycle_key, final_readback, "ожидать следующего штатного запуска")
 
           PY
 
   recover:
     needs: publish
-    if: ${{ always() && (needs.publish.result == 'failure' || needs.publish.result == 'cancelled') && (github.event_name != 'workflow_dispatch' || inputs.resume_attempt != '5') }}
+    if: ${{ always() && needs.publish.result == 'failure' && (github.event_name != 'workflow_dispatch' || inputs.resume_attempt != '5') }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
     steps:
-      - name: Queue bounded serialized recovery attempt
+      - name: Queue a bounded retry for each failed cabinet
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           RECOVERY_REF: ${{ github.ref_name }}
-          RECOVERY_STORE: ${{ needs.publish.outputs.resume_store || 'all' }}
-          RECOVERY_PHASE: ${{ needs.publish.outputs.resume_phase || 'source' }}
           RECOVERY_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_attempt || '0' }}
-          RECOVERY_SOURCE_KEY: ${{ needs.publish.outputs.resume_source_key || '' }}
+          RECOVERY_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           python - <<'PY'
-          import json, os, time, urllib.request
-          attempt = int(os.environ.get('RECOVERY_ATTEMPT', '0'))
+          import io, json, os, time, urllib.parse, urllib.request, zipfile
+          attempt = int(os.environ.get("RECOVERY_ATTEMPT", "0") or "0")
           if attempt >= 5:
-              print('OZON_RECOVERY=exhausted;attempt=' + str(attempt), flush=True)
-              raise SystemExit('OZON_RECOVERY_ATTEMPTS_EXHAUSTED')
-          delay = min(30 * (2 ** attempt), 900)
-          print('OZON_RECOVERY_WAIT=seconds:' + str(delay) + ';attempt:' + str(attempt + 1), flush=True)
-          time.sleep(delay)
-          next_attempt = str(attempt + 1)
-          payload = {
-              "ref": os.environ["RECOVERY_REF"],
-              "inputs": {
-                  "resume_store": os.environ["RECOVERY_STORE"],
-                  "resume_phase": os.environ["RECOVERY_PHASE"],
-                  "resume_attempt": next_attempt,
-                  "resume_source_key": os.environ.get("RECOVERY_SOURCE_KEY", ""),
-              },
-          }
+              print("OZON_RECOVERY=exhausted;attempt=" + str(attempt), flush=True)
+              raise SystemExit(0)
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
           request = urllib.request.Request(
-              "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/workflows/ozon-summary-orders-sync.yml/dispatches",
-              data=json.dumps(payload).encode("utf-8"),
-              headers={
-                  "Accept": "application/vnd.github+json",
-                  "Authorization": "Bearer " + os.environ["GH_TOKEN"],
-                  "X-GitHub-Api-Version": "2022-11-28",
-                  "Content-Type": "application/json",
-              },
-              method="POST",
+              "https://api.github.com/repos/" + repo + "/actions/runs/" + os.environ["RECOVERY_RUN_ID"] + "/jobs?per_page=100",
+              headers={"Accept":"application/vnd.github+json","Authorization":"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28"},
           )
           with urllib.request.urlopen(request, timeout=30) as response:
-              if response.status != 204:
-                  raise SystemExit("RECOVERY_DISPATCH_FAILED:HTTP_" + str(response.status))
-          print("OZON_RECOVERY_DISPATCHED=store:" + os.environ["RECOVERY_STORE"] + ";phase:" + os.environ["RECOVERY_PHASE"] + ";attempt:" + next_attempt, flush=True)
+              jobs = json.loads(response.read().decode("utf-8")).get("jobs", [])
+          failed = []
+          for job in jobs:
+              name = str(job.get("name") or "")
+              if job.get("conclusion") not in {"failure", "cancelled", "timed_out"}:
+                  continue
+              store = "ДОМ" if name == "Publish Ozon ДОМ" else ("Хозяюшка" if name == "Publish Ozon Хозяюшка" else "")
+              if not store:
+                  continue
+              log_text = ""
+              try:
+                  log_request = urllib.request.Request(
+                      "https://api.github.com/repos/" + repo + "/actions/jobs/" + str(job["id"]) + "/logs",
+                      headers={"Accept":"application/vnd.github+json","Authorization":"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28"},
+                  )
+                  with urllib.request.urlopen(log_request, timeout=30) as response:
+                      with zipfile.ZipFile(io.BytesIO(response.read())) as archive:
+                          log_text = "\\n".join(archive.read(path).decode("utf-8", "replace") for path in archive.namelist())
+              except Exception as log_error:
+                  print("OZON_RECOVERY_LOG_UNAVAILABLE=store:" + store + ";reason:" + type(log_error).__name__, flush=True)
+              if "HTTP_403" in log_text or "Api-key has expired" in log_text:
+                  print("OZON_RECOVERY_SKIPPED=store:" + store + ";reason:permanent_api_403;rotate_seller_api_key", flush=True)
+                  continue
+              failed.append(store)
+          failed = list(dict.fromkeys(failed))
+          if not failed:
+              print("OZON_RECOVERY=not_dispatched;reason=no_retryable_failed_cabinet", flush=True)
+              raise SystemExit(0)
+          delay = min(30 * (2 ** attempt), 900)
+          print("OZON_RECOVERY_WAIT=seconds:" + str(delay) + ";stores:" + ",".join(failed) + ";attempt:" + str(attempt+1), flush=True)
+          time.sleep(delay)
+
+          for store in failed:
+              payload = {
+                  "ref": os.environ["RECOVERY_REF"],
+                  "inputs": {
+                      "resume_store": store,
+                      "resume_phase": "source",
+                      "resume_attempt": str(attempt + 1),
+                      "resume_source_key": "",
+                  },
+              }
+              dispatch = urllib.request.Request(
+                  "https://api.github.com/repos/" + repo + "/actions/workflows/ozon-summary-orders-sync.yml/dispatches",
+                  data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                  headers={"Accept":"application/vnd.github+json","Authorization":"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"},
+                  method="POST",
+              )
+              with urllib.request.urlopen(dispatch, timeout=30) as response:
+                  if response.status != 204:
+                      raise SystemExit("OZON_RECOVERY_DISPATCH_HTTP_" + str(response.status) + ":" + store)
+              print("OZON_RECOVERY_DISPATCHED=store:" + store + ";attempt:" + str(attempt+1), flush=True)
           PY
