@@ -1,0 +1,135 @@
+{
+  "generated_at": "2026-12-12T07:17:11.511274+00:00",
+  "health": "degraded",
+  "acceptance_ready": false,
+  "acceptance_status": "not_ready",
+  "acceptance_blockers": [
+    "Саныч: обход рекламы не подтверждён в пределах последних 120 мин. (текущий проход 32/35 кампаний, 72/75 товаров; подтверждённого недавнего полного обхода нет).",
+    "AIR: обход рекламы не подтверждён в пределах последних 120 мин. (текущий проход 3/9 кампаний, 30/62 товаров; подтверждённого недавнего полного обхода нет).",
+    "Хозяюшка: обход рекламы не подтверждён в пределах последних 120 мин. (текущий проход 36/37 кампаний, 77/77 товаров; подтверждённого недавнего полного обхода нет).",
+    "Хозяюшка: юнит-экономика подтверждена для 59/77 рекламируемых товаров по точному nmID и кабинету.",
+    "Ошибка источника: portfolio.sanych_sellmonitor."
+  ],
+  "optional_data_warnings": [
+    "Основная юнит-экономика содержит свежую плановую модель без отдельного факта продаж; фактические рекламные расходы, переходы и заказы проверяются по данным WB."
+  ],
+  "acceptance_economics": {
+    "snapshot_date": "2026-12-12",
+    "age_days": 0,
+    "coverage_by_shop": {
+      "ap": {
+        "advertised_products": 75,
+        "matched_products": 75,
+        "decision_ready_products": 75
+      },
+      "aa": {
+        "advertised_products": 62,
+        "matched_products": 62,
+        "decision_ready_products": 62
+      },
+      "yv": {
+        "advertised_products": 77,
+        "matched_products": 59,
+        "decision_ready_products": 59
+      }
+    }
+  },
+  "acceptance_query_facts": {
+    "status": "all_fresh",
+    "rows": 1988,
+    "fresh_rows": 1988,
+    "blocked_rows": 0,
+    "ready_query_actions": 0
+  },
+  "connected_cabinets": 3,
+  "clean_cabinets": 3,
+  "expected_cabinets": 3,
+  "sheets_live": true,
+  "dashboard_published": true,
+  "optimizer_state_shops": 3,
+  "optimizer_sweeps_complete": 0,
+  "optimizer_sweep_progress": {
+    "ap": {
+      "sweep_id": 357,
+      "campaigns_seen": 32,
+      "campaigns_total": 35,
+      "products_seen": 72,
+      "products_total": 75,
+      "campaign_product_pairs_seen": 216,
+      "campaign_product_pairs_total": 220,
+      "campaign_product_pairs_scanned": 0,
+      "cursor_before": 29,
+      "cursor_after": 6,
+      "eligible_campaigns": 35,
+      "campaigns_scanned": 12,
+      "scan_error_count": 0,
+      "last_completed_at": null,
+      "complete": false
+    },
+    "aa": {
+      "sweep_id": 464,
+      "campaigns_seen": 3,
+      "campaigns_total": 9,
+      "products_seen": 30,
+      "products_total": 62,
+      "campaign_product_pairs_seen": 58,
+      "campaign_product_pairs_total": 160,
+      "campaign_product_pairs_scanned": 0,
+      "cursor_before": 0,
+      "cursor_after": 0,
+      "eligible_campaigns": 9,
+      "campaigns_scanned": 9,
+      "scan_error_count": 0,
+      "last_completed_at": null,
+      "complete": false
+    },
+    "yv": {
+      "sweep_id": 361,
+      "campaigns_seen": 36,
+      "campaigns_total": 37,
+      "products_seen": 77,
+      "products_total": 77,
+      "campaign_product_pairs_seen": 241,
+      "campaign_product_pairs_total": 243,
+      "campaign_product_pairs_scanned": 0,
+      "cursor_before": 29,
+      "cursor_after": 4,
+      "eligible_campaigns": 37,
+      "campaigns_scanned": 12,
+      "scan_error_count": 0,
+      "last_completed_at": null,
+      "complete": false
+    }
+  },
+  "optimizer_sweep_error_counts": {
+    "ap": 0,
+    "aa": 0,
+    "yv": 0
+  },
+  "query_status": "ready",
+  "query_facts_status": "all_fresh",
+  "query_operational_ready": true,
+  "query_rows": 1988,
+  "fresh_query_rows": 1988,
+  "blocked_query_rows": 0,
+  "ready_query_actions": 0,
+  "search_publish": {
+    "air": {
+      "ok": true,
+      "skipped": true,
+      "reason": "wb_search_no_query_rows",
+      "cabinet": "air",
+      "observed_at": "2026-12-12T07:06:00.679178+00:00"
+    },
+    "hozyushka": {
+      "ok": true,
+      "skipped": true,
+      "reason": "wb_search_no_query_rows",
+      "cabinet": "hozyushka",
+      "observed_at": "2026-12-12T07:06:44.963898+00:00"
+    }
+  },
+  "source_error_stages": [
+    "portfolio.sanych_sellmonitor"
+  ]
+}
