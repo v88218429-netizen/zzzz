@@ -1,0 +1,26 @@
+name: Marketplace OS private standalone deployment
+on:
+  push:
+    branches: [marketplace-os-v1]
+    paths: ['.github/workflows/marketplace-os-private-deploy.yml']
+permissions:
+  contents: read
+concurrency:
+  group: marketplace-os-private-initial-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate business rules
+        run: node marketplace_os/tests/core.test.cjs
+      - name: Deploy separate read-only Google web app
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: python marketplace_os/tools/deploy_private.py
