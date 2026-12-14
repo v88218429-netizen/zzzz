@@ -1204,6 +1204,10 @@ jobs:
                           log_text = "\\n".join(archive.read(path).decode("utf-8", "replace") for path in archive.namelist())
               except Exception as log_error:
                   print("OZON_RECOVERY_LOG_UNAVAILABLE=store:" + store + ";reason:" + type(log_error).__name__, flush=True)
+              missing_action_error = "ERROR=INVALID_ACTION_RESPONSE;ACTION=" + "missing;KEYS=error,ok;DETAIL=Error:"
+              if missing_action_error in log_text:
+                  print("OZON_RECOVERY_SKIPPED=store:" + store + ";reason:Apps_Script_action_error_requires_deployment", flush=True)
+                  continue
               if "HTTP_403" in log_text or "Api-key has expired" in log_text:
                   print("OZON_RECOVERY_SKIPPED=store:" + store + ";reason:permanent_api_403;rotate_seller_api_key", flush=True)
                   continue
