@@ -4243,14 +4243,26 @@ function sellmonitorGithubPublishWbFinance_(body) {
     byKey[key] = row;
   });
   var allRows = Object.keys(byKey).map(function(key) { return byKey[key]; });
+  var financeDateTimeZone = ss.getSpreadsheetTimeZone() || 'Europe/Moscow';
+  function financeDateKey(value, index) {
+    if (value instanceof Date && !isNaN(value.getTime())) {
+      return Utilities.formatDate(value, financeDateTimeZone, 'yyyy-MM-dd');
+    }
+    var text = String(value || '').trim();
+    var iso = text.match(/^(\\d{4}-\\d{2}-\\d{2})/);
+    if (iso) return iso[1];
+    var parsed = new Date(text);
+    if (!isNaN(parsed.getTime())) return Utilities.formatDate(parsed, financeDateTimeZone, 'yyyy-MM-dd');
+    throw new Error('WB_FINANCE_PART_DATE_INVALID:' + index);
+  }
   allRows.sort(function(a,b) {
-    return String(a[dateIndex] || '').localeCompare(String(b[dateIndex] || '')) ||
+    return financeDateKey(a[dateIndex], 'sort').localeCompare(financeDateKey(b[dateIndex], 'sort')) ||
       String(a[columns.length - 1] || '').localeCompare(String(b[columns.length - 1] || ''));
   });
   if (sheet.getMaxRows() < allRows.length + 1) sheet.insertRowsAfter(sheet.getMaxRows(), allRows.length + 1 - sheet.getMaxRows());
   if (allRows.length) sheet.getRange(2, 1, allRows.length, columns.length).setValues(allRows);
   if (oldLast > allRows.length + 1) sheet.getRange(allRows.length + 2, 1, oldLast - allRows.length - 1, columns.length).clearContent();
-  var dates = allRows.map(function(row) { return String(row[dateIndex] || ''); }).filter(Boolean).sort();
+  var dates = allRows.map(function(row, index) { return financeDateKey(row[dateIndex], index); }).filter(Boolean).sort();
   var monthParts = month.split('-');
   var monthEnd = Utilities.formatDate(new Date(Date.UTC(Number(monthParts[0]), Number(monthParts[1]), 0)), 'GMT', 'yyyy-MM-dd');
   var checksum = sellmonitorGithubTrafficPartChecksum_(allRows);
