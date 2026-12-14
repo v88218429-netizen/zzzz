@@ -1291,6 +1291,148 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
         print("INNER_FINANCE_WORKER_VERSION="+current+"->"+next_version)
         print("INNER_FINANCE_EXPENSE_METRIC_SUMMARY_V7=patched")
 
+    # Build RNP rows for every SKU observed in the verified Sellmonitor source.
+    # The former writer only updated product rows already present in the matrix.
+    sku_expansion_marker = "WB_RNP_SKU_CATALOG_EXPANSION_V1"
+    if sku_expansion_marker not in worker_text:
+        sku_anchor = "    var rowCount=Math.max(0,sh.getLastRow()-2),meta=rowCount?sh.getRange(3,1,rowCount,13).getValues():[];"
+        sku_replacement = """    /* WB_RNP_SKU_CATALOG_EXPANSION_V1 */
+    var rowCount=Math.max(0,sh.getLastRow()-2),meta=rowCount?sh.getRange(3,1,rowCount,13).getValues():[];
+    var sourceSkuMeta=Object.create(null);
+    spec.rows.forEach(function(r){
+      var nm=String(r[6]||'').trim();
+      if(!nm)return;
+      if(!/^\\d+$/.test(nm))throw new Error('WB_RNP_SKU_SOURCE_ID_INVALID:'+spec.name);
+      var article=String(r[7]||'').trim(),group=String(r[8]||'').trim(),subgroup=String(r[9]||'').trim(),at=Number(r[1])||0;
+      var item=sourceSkuMeta[nm];
+      if(!item)sourceSkuMeta[nm]={at:at,article:article,group:group,subgroup:subgroup};
+      else{
+        if(article&&at>=item.at){item.at=at;item.article=article;}
+        else if(article&&!item.article)item.article=article;
+        if(group)item.group=group;
+        if(subgroup)item.subgroup=subgroup;
+      }
+    });
+    var matrixSkuCodes=Object.create(null),matrixSkuMeta=Object.create(null);
+    for(var skuMetaIndex=0;skuMetaIndex<meta.length;skuMetaIndex++){
+      var skuMetaRow=meta[skuMetaIndex],skuMetaLevel=String(skuMetaRow[0]||''),skuMetaId=String(skuMetaRow[5]||'').trim(),skuMetaCode=String(skuMetaRow[8]||'').trim();
+      if(skuMetaLevel!=='SKU'||!skuMetaId||!skuMetaCode)continue;
+      if(!matrixSkuCodes[skuMetaId])matrixSkuCodes[skuMetaId]=Object.create(null);
+      matrixSkuCodes[skuMetaId][skuMetaCode]=true;
+      if(!matrixSkuMeta[skuMetaId])matrixSkuMeta[skuMetaId]={
+        group:String(skuMetaRow[1]||''),subgroup:String(skuMetaRow[2]||''),status:String(skuMetaRow[3]||''),
+        article:String(skuMetaRow[6]||''),title:String(skuMetaRow[7]||'')
+      };
+    }
+    var matrixSkuIds=Object.keys(matrixSkuCodes).sort(function(a,b){return Number(a)-Number(b);});
+    var templateNm='',templateCount=-1;
+    matrixSkuIds.forEach(function(nm){
+      var count=Object.keys(matrixSkuCodes[nm]).length;
+      if(count>templateCount){templateNm=nm;templateCount=count;}
+    });
+    if(Object.keys(sourceSkuMeta).length&&!templateNm)throw new Error('WB_RNP_SKU_TEMPLATE_MISSING:'+spec.name);
+    var templateRows=[],templateSeen=Object.create(null);
+    if(templateNm){
+      for(var templateIndex=0;templateIndex<meta.length;templateIndex++){
+        var templateMeta=meta[templateIndex],templateCode=String(templateMeta[8]||'').trim();
+        if(String(templateMeta[0]||'')!=='SKU'||String(templateMeta[5]||'').trim()!==templateNm||!templateCode||templateSeen[templateCode])continue;
+        templateSeen[templateCode]=true;
+        templateRows.push({code:templateCode,rowNumber:templateIndex+3,values:templateMeta.slice(0,13)});
+      }
+    }
+    if(Object.keys(sourceSkuMeta).length&&!templateRows.length)throw new Error('WB_RNP_SKU_TEMPLATE_EMPTY:'+spec.name);
+    var templateContiguous=templateRows.every(function(t,i){return i===0||t.rowNumber===templateRows[i-1].rowNumber+1;});
+    var sourceSkuIds=Object.keys(sourceSkuMeta).sort(function(a,b){return Number(a)-Number(b);});
+    var skuAddedIds=[],skuAppendRows=[],skuAppendGroups=[];
+    sourceSkuIds.forEach(function(nm){
+      var existingCodes=matrixSkuCodes[nm]||Object.create(null);
+      var missingTemplates=templateRows.filter(function(t){return !existingCodes[t.code];});
+      if(!missingTemplates.length)return;
+      var source=sourceSkuMeta[nm],existing=matrixSkuMeta[nm]||{};
+      var article=existing.article||source.article||nm;
+      var group=existing.group||source.group||'',subgroup=existing.subgroup||source.subgroup||'';
+      var status=existing.status||'available',appendStart=skuAppendRows.length;
+      missingTemplates.forEach(function(t){
+        var newMeta=t.values.slice(0,13);
+        newMeta[0]='SKU';newMeta[1]=group;newMeta[2]=subgroup;newMeta[3]=status;
+        newMeta[4]=t.values[4];newMeta[5]=Number(nm);newMeta[6]=article;
+        newMeta[7]=existing.title||article;newMeta[8]=t.values[8];newMeta[9]=t.values[9];newMeta[10]=t.values[10];
+        newMeta[11]='';newMeta[12]='';
+        skuAppendRows.push(newMeta);
+      });
+      skuAppendGroups.push({
+        nm:nm,start:appendStart,count:missingTemplates.length,templates:missingTemplates,
+        full:!matrixSkuCodes[nm]&&missingTemplates.length===templateRows.length
+      });
+      skuAddedIds.push(nm);
+    });
+    var skuAppendAt=0;
+    if(skuAppendRows.length){
+      skuAppendAt=sh.getLastRow()+1;
+      var skuAppendEnd=skuAppendAt+skuAppendRows.length-1;
+      if(skuAppendEnd>sh.getMaxRows())sh.insertRowsAfter(sh.getMaxRows(),skuAppendEnd-sh.getMaxRows());
+      skuAppendGroups.forEach(function(group){
+        var targetStart=skuAppendAt+group.start;
+        if(group.full&&templateContiguous){
+          sh.getRange(templateRows[0].rowNumber,1,templateRows.length,13).copyTo(
+            sh.getRange(targetStart,1,templateRows.length,13),{formatOnly:true});
+        }else{
+          group.templates.forEach(function(t,index){
+            var targetRow=targetStart+index;
+            sh.getRange(t.rowNumber,1,1,13).copyFormatToRange(sh.getSheetId(),1,13,targetRow,targetRow);
+          });
+        }
+      });
+      sh.getRange(skuAppendAt,1,skuAppendRows.length,13).setValues(skuAppendRows);
+      SpreadsheetApp.flush();
+      var skuMetaReadback=sh.getRange(skuAppendAt,1,skuAppendRows.length,13).getValues();
+      for(var skuRb=0;skuRb<skuAppendRows.length;skuRb++)for(var skuCol=0;skuCol<13;skuCol++){
+        if(String(skuMetaReadback[skuRb][skuCol]==null?'':skuMetaReadback[skuRb][skuCol])!==String(skuAppendRows[skuRb][skuCol]==null?'':skuAppendRows[skuRb][skuCol]))
+          throw new Error('WB_RNP_SKU_METADATA_READBACK_FAILED:'+spec.name+':'+(skuAppendAt+skuRb)+':'+(skuCol+1));
+      }
+    }
+    rowCount=Math.max(0,sh.getLastRow()-2);
+    meta=rowCount?sh.getRange(3,1,rowCount,13).getValues():[];
+    var verifiedSkuCodes=Object.create(null);
+    for(var verifySkuIndex=0;verifySkuIndex<meta.length;verifySkuIndex++){
+      var verifyRow=meta[verifySkuIndex],verifyId=String(verifyRow[5]||'').trim(),verifyCode=String(verifyRow[8]||'').trim();
+      if(String(verifyRow[0]||'')!=='SKU'||!verifyId||!verifyCode)continue;
+      if(!verifiedSkuCodes[verifyId])verifiedSkuCodes[verifyId]=Object.create(null);
+      verifiedSkuCodes[verifyId][verifyCode]=true;
+    }
+    var missingSkuIds=[],missingSkuMetricCount=0;
+    sourceSkuIds.forEach(function(nm){
+      if(!verifiedSkuCodes[nm]){missingSkuIds.push(nm);return;}
+      templateRows.forEach(function(t){if(!verifiedSkuCodes[nm][t.code])missingSkuMetricCount++;});
+    });
+    if(missingSkuIds.length||missingSkuMetricCount)throw new Error('WB_RNP_SKU_CATALOG_INCOMPLETE:'+spec.name+':ids='+missingSkuIds.length+':metrics='+missingSkuMetricCount);
+    var skuCatalogStats={
+      source_skus:sourceSkuIds.length,matrix_skus_before:matrixSkuIds.length,
+      matrix_skus_after:Object.keys(verifiedSkuCodes).length,added_skus:skuAddedIds.length,
+      added_rows:skuAppendRows.length,added_ids:skuAddedIds,verified:true
+    };"""
+        if worker_text.count(sku_anchor)!=1:
+            raise SystemExit("WB_RNP_SKU_CATALOG_ANCHOR_MISMATCH")
+        worker_text=worker_text.replace(sku_anchor,sku_replacement,1)
+        sku_stats_anchor="stats.push({sheet:spec.name,target_periods:targets.length,source_periods:targets,readback_periods:readbackPeriods,coverage_verified:coverageVerified,"
+        sku_stats_replacement="stats.push({sheet:spec.name,sku_source_count:skuCatalogStats.source_skus,sku_matrix_before:skuCatalogStats.matrix_skus_before,sku_matrix_after:skuCatalogStats.matrix_skus_after,sku_added_count:skuCatalogStats.added_skus,sku_rows_added:skuCatalogStats.added_rows,sku_added_ids:skuCatalogStats.added_ids,sku_catalog_verified:skuCatalogStats.verified,target_periods:targets.length,source_periods:targets,readback_periods:readbackPeriods,coverage_verified:coverageVerified,"
+        if worker_text.count(sku_stats_anchor)!=1:
+            raise SystemExit("WB_RNP_SKU_CATALOG_STATS_ANCHOR_MISMATCH")
+        worker_text=worker_text.replace(sku_stats_anchor,sku_stats_replacement,1)
+        sku_versions=re.findall(r"VERSION:\\s*'github-worker-(\\d+)\\.(\\d+)\\.(\\d+)'",worker_text)
+        if len(sku_versions)!=1:
+            raise SystemExit("WB_RNP_SKU_CATALOG_VERSION_PATTERN_MISMATCH")
+        sku_major,sku_minor,sku_patch=[int(value) for value in sku_versions[0]]
+        sku_current=".".join(str(value) for value in (sku_major,sku_minor,sku_patch))
+        sku_next=".".join(str(value) for value in (sku_major,sku_minor,sku_patch+1))
+        sku_version_anchor="VERSION: 'github-worker-"+sku_current+"'"
+        if worker_text.count(sku_version_anchor)!=1:
+            raise SystemExit("WB_RNP_SKU_CATALOG_VERSION_ANCHOR_MISMATCH")
+        worker_text=worker_text.replace(sku_version_anchor,"VERSION: 'github-worker-"+sku_next+"'",1)
+        print("WB_RNP_SKU_CATALOG_EXPANSION="+sku_current+"->"+sku_next)
+    elif "sku_catalog_verified:skuCatalogStats.verified" not in worker_text:
+        raise SystemExit("WB_RNP_SKU_CATALOG_PATCH_PARTIAL")
+
     # Do not publish a store total as complete when a sold SKU has a missing metric.
     coverage_patch_marker = "WB_RNP_METRIC_COVERAGE_V1"
     if coverage_patch_marker not in worker_text:
