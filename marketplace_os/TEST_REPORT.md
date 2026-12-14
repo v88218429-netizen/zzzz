@@ -1,14 +1,2 @@
 # Test report
-Synthetic JS assertions: 11 passed.
-- PASS: null vs zero
-- PASS: distinct stores
-- PASS: distinct platforms
-- PASS: ambiguous map
-- PASS: K2 fail closed
-- PASS: Ozon structured price and duplicate
-- PASS: stock zero
-- PASS: duplicate stock
-- PASS: target price
-- PASS: impossible target
-- PASS: 7 complete days
-No deployed browser, live Apps Script runtime, mobile test, or independent end-to-end reconciliation. Node regression suite provided.
+Original unit assertions and server/client syntax CI passed. v0.2: bounded real-source reads of map, unit economics, content, FBW, WB sales, Ozon operations and procurement passed through normalization; Ozon duplicate operation handling verified. v0.3: transition history deduplicates unchanged issues, retains previous alerts on incomplete snapshots, labels disappearance NOT_OBSERVED rather than resolved. Archive penalty deduplication added. Deploy runs 49397489420, 49398564473, 49398899358 completed successfully; owner-only policy and anonymous non-serving checks completed. Authenticated browser, mobile layout device test, private property persistence in actual runtime and independent ledger reconciliation not verified. Do not equate CI with full production acceptance.

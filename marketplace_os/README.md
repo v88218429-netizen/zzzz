@@ -1,2 +1,2 @@
-# MARKETPLACE OS v0.1
-Owner-only independent Google Apps Script web app, operational sources read-only. Source IDs must be configured privately. No commercial values or credentials committed. Six code paths: orders, catalog, FBS/K2 stocks, audit, scenario economics, health. No live deployment claimed.
+# MARKETPLACE OS v0.3
+Independent owner-only Google Apps Script application. The stable /exec URL was created in GitHub Actions run 49397489420 and updated in runs 49398564473 and 49398899358. No secrets or business rows are stored in Git. Existing sheets and collectors are read-only to this app. Open the deployed URL while signed into the owner Google account; grant read-only Sheets consent if prompted. See DEPLOYMENT.md and KNOWN_ISSUES.md.
