@@ -1,0 +1,2 @@
+# Known issues
+No confirmed Google Apps Script deployment credential. Current health and completeness need runtime validation. Ozon order completeness and account mappings require reconciliation. WB cabinet names not assumed. No trusted data where K2 SAFE absent. FBS offer stock is not enterprise stock. No purchase recommendation until physical pool, lead times and inbound verified. No persistent audit history, direct API access or settled finance. No PWA or language model. Verify all monetary fields before production use.

@@ -1,0 +1,2 @@
+# Deployment
+Create separate standalone Apps Script project. Add Code.gs and Index.html, copy manifest. Set private MASTER_SHEET_ID script property. Deploy web app: Only myself / User accessing. Never select Anyone. Authorize read-only Sheets scope. Open /exec on phone and check source and five store IDs. Never attach to existing production Apps Script. Rollback: previous deployment version, no source changes. Run node tests/core.test.cjs. No paid service without authorization.

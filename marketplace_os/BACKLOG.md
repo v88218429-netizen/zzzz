@@ -1,0 +1,2 @@
+# Backlog
+P0 owner-only deployment, private source configuration, end-to-end auth and mobile tests; map stores, check freshness and completeness. P1 settled ledger, FF/FBO and supply adapter, physical pool reconciliation, auditable purchasing plan, persistent issue transitions. P2 advertising, pricing, lawful competitor observations and product content. P3 alerts, tasks, private analytical assistant and repair PR workflows. P4 database, PWA, performance, backups.

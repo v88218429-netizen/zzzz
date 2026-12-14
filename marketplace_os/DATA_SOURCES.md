@@ -1,0 +1,2 @@
+# Sources
+Private script property MASTER_SHEET_ID selects active operational workbook. Tabs: Карта артикулов WB Ozon K2; Заказы; Ozon Заказы; FBS; Ozon FBS; Остатки к2; Система. WB order price W (seller discounted); Ozon U or quantity × T, including structured amount. Not realized revenue. WB SRID and Ozon posting+SKU+scheme+account identify rows. Order conflicts excluded. K2 SAFE only. RNP, unit economics actual, penalties, dimensions, FBO and FF reconciliation still need adapters.
