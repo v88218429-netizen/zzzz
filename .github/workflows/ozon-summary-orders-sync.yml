@@ -1195,17 +1195,29 @@ jobs:
               if not store:
                   continue
               log_text = ""
-              try:
-                  log_request = urllib.request.Request(
-                      "https://api.github.com/repos/" + repo + "/actions/jobs/" + str(job["id"]) + "/logs",
-                      headers={"Accept":"application/vnd.github+json","Authorization":"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28"},
-                  )
-                  with urllib.request.urlopen(log_request, timeout=30) as response:
-                      with zipfile.ZipFile(io.BytesIO(response.read())) as archive:
-                          log_text = "\\n".join(archive.read(path).decode("utf-8", "replace") for path in archive.namelist())
-              except Exception as log_error:
-                  print("OZON_RECOVERY_LOG_UNAVAILABLE=store:" + store + ";reason:" + type(log_error).__name__, flush=True)
-                  print("OZON_RECOVERY_SKIPPED=store:" + store + ";reason:failed_job_logs_unavailable;manual_inspection_required", flush=True)
+              log_available = False
+              for log_attempt in range(1, 5):
+                  try:
+                      log_request = urllib.request.Request(
+                          "https://api.github.com/repos/" + repo + "/actions/jobs/" + str(job["id"]) + "/logs",
+                          headers={"Accept":"application/vnd.github+json","Authorization":"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28"},
+                      )
+                      with urllib.request.urlopen(log_request, timeout=30) as response:
+                          with zipfile.ZipFile(io.BytesIO(response.read())) as archive:
+                              log_text = "\\n".join(archive.read(path).decode("utf-8", "replace") for path in archive.namelist())
+                      log_available = True
+                      break
+                  except Exception as log_error:
+                      error_code = str(getattr(log_error, "code", "") or type(log_error).__name__)
+                      if log_attempt < 4:
+                          log_wait = min(2 ** (log_attempt - 1), 8)
+                          print("OZON_RECOVERY_LOG_RETRY=store:" + store + ";attempt:" + str(log_attempt) + "/4;reason:" + error_code + ";wait:" + str(log_wait), flush=True)
+                          time.sleep(log_wait)
+                      else:
+                          print("OZON_RECOVERY_LOG_UNAVAILABLE=store:" + store + ";reason:" + error_code + ";attempts:4", flush=True)
+              if not log_available:
+                  failed.append(store)
+                  print("OZON_RECOVERY_FALLBACK=store:" + store + ";reason:job_log_unavailable;action:bounded_source_resume;attempt:" + str(attempt + 1), flush=True)
                   continue
               missing_action_error = "ERROR=INVALID_ACTION_RESPONSE;ACTION=" + "missing;KEYS=error,ok;DETAIL=Error:"
               if missing_action_error in log_text:
