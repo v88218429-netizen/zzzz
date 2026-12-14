@@ -1419,7 +1419,7 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
         if worker_text.count(sku_stats_anchor)!=1:
             raise SystemExit("WB_RNP_SKU_CATALOG_STATS_ANCHOR_MISMATCH")
         worker_text=worker_text.replace(sku_stats_anchor,sku_stats_replacement,1)
-        sku_versions=re.findall(r"VERSION:\\s*'github-worker-(\\d+)\\.(\\d+)\\.(\\d+)'",worker_text)
+        sku_versions=re.findall(r"VERSION:\s*'github-worker-(\d+)\.(\d+)\.(\d+)'",worker_text)
         if len(sku_versions)!=1:
             raise SystemExit("WB_RNP_SKU_CATALOG_VERSION_PATTERN_MISMATCH")
         sku_major,sku_minor,sku_patch=[int(value) for value in sku_versions[0]]
