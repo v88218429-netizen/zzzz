@@ -9582,3 +9582,4 @@ function sellmonitorGithubFbsIngestBatchV1Core_(body, mark) {
       existing:already,changed:updated,unchanged:confirmed,events:events.length,
       latestWorkbookOrderRows:last-1+insert.length,checkedAt:n.toISOString()};
 }
+// Version capacity cleanup trigger 2026-12-14
