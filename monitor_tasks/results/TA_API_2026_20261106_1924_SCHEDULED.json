@@ -3,42 +3,30 @@
   "request": "TA_API_2026_20261106_1924_SCHEDULED.json",
   "query": "официальный API Wildberries поиск/воронка; Wordstat API; Google Trends API; TikTok и Instagram — источники трендов",
   "knowledge_tag": "TREND_API",
-  "generated_at": "2026-12-13T06:24:46.257514+00:00",
+  "generated_at": "2026-12-14T06:24:31.574509+00:00",
   "videos": [
     {
-      "video_id": "gkFdrb0FHiE",
-      "url": "https://www.youtube.com/watch?v=gkFdrb0FHiE",
-      "title": "Your PDFs Are Eating Your Claude Usage Limit (Here's the Free Fix)",
-      "channel": "Andy Stapleton",
-      "duration": 462,
+      "video_id": "-pZIU_cMfAM",
+      "url": "https://www.youtube.com/watch?v=-pZIU_cMfAM",
+      "title": "HOW to use CODEX — a complete guide to Codex for Wildberries and Ozon",
+      "channel": "Андрей Пекинский • Реклама на Вайлдберриз и Озон",
+      "duration": 1377,
       "timestamp": null,
       "query": "WB Excel/API лимиты",
       "kind": "video",
-      "transcript": "transcripts/2026-12-13_TA_API_2026_video_gkFdrb0FHiE.md",
+      "transcript": "transcripts/2026-12-14_TA_API_2026_video_-pZIU_cMfAM.md",
       "method": "FreeTranscriptAPI"
     },
     {
-      "video_id": "6XzeNFTNLs4",
-      "url": "https://www.youtube.com/watch?v=6XzeNFTNLs4",
-      "title": "Как собрать полное семантическое ядро за 5 минут? Собираем семантику в keys.so!",
-      "channel": "Smirnov.Marketing",
-      "duration": 642,
+      "video_id": "m10NBs_yvhM",
+      "url": "https://www.youtube.com/watch?v=m10NBs_yvhM",
+      "title": "What is an API? If Claude writes everything, why do you need to know it?",
+      "channel": "Bohomolov Lab",
+      "duration": 1326,
       "timestamp": null,
-      "query": "Wordstat методы/права",
+      "query": "WB Excel/API лимиты",
       "kind": "video",
-      "transcript": "transcripts/2026-12-13_TA_API_2026_video_6XzeNFTNLs4.md",
-      "method": "FreeTranscriptAPI"
-    },
-    {
-      "video_id": "fikxkpEVjYU",
-      "url": "https://www.youtube.com/watch?v=fikxkpEVjYU",
-      "title": "Top 10 Interior Wall Finishing Options: Most Popular Materials, Pros and Cons",
-      "channel": "Каменная Фактура",
-      "duration": 887,
-      "timestamp": null,
-      "query": "Wordstat методы/права",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-13_TA_API_2026_video_fikxkpEVjYU.md",
+      "transcript": "transcripts/2026-12-14_TA_API_2026_video_m10NBs_yvhM.md",
       "method": "FreeTranscriptAPI"
     }
   ],
@@ -48,6 +36,12 @@
       "url": "",
       "title": "официальный API Wildberries поиск/воронка; Wordstat API; Google Trends API; TikTok и Instagram — источники трендов",
       "error": "no results"
+    },
+    {
+      "video_id": "Uzj5WWgD9kc",
+      "url": "https://www.youtube.com/watch?v=Uzj5WWgD9kc",
+      "title": "Как установить минимальную цену на вайлдберриз и заблокировать автоакции",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=Uzj5WWgD9kc! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     }
   ]
 }

@@ -3,18 +3,18 @@
   "request": "WB_MONETIZATION_20261102_2000_RECOVERY.json",
   "query": "как монетизировать экспертизу Wildberries кроме ведения кабинетов",
   "knowledge_tag": "WB_MONETIZATION",
-  "generated_at": "2026-12-13T06:25:03.753811+00:00",
+  "generated_at": "2026-12-14T06:24:49.556502+00:00",
   "videos": [
     {
-      "video_id": "OMvvPFrE0dw",
-      "url": "https://www.youtube.com/watch?v=OMvvPFrE0dw",
-      "title": "КАК НАЧАТЬ ПРОДАВАТЬ НА WILDBERRIES? Как выйти на Вайлдберриз? Заработок на Вайлдберриз!",
-      "channel": "Сахарок",
-      "duration": 990,
+      "video_id": "YwwZMCIcrqs",
+      "url": "https://www.youtube.com/watch?v=YwwZMCIcrqs",
+      "title": "Бизнес на WILDBERRIES — сколько заработал? Ухожу на OZON!",
+      "channel": "АЙДЕН",
+      "duration": 903,
       "timestamp": null,
-      "query": "сервис для селлеров Wildberries бизнес shorts",
+      "query": "SaaS для селлеров Wildberries",
       "kind": "video",
-      "transcript": "transcripts/2026-12-13_WB_MONETIZATION_video_OMvvPFrE0dw.md",
+      "transcript": "transcripts/2026-12-14_WB_MONETIZATION_video_YwwZMCIcrqs.md",
       "method": "FreeTranscriptAPI"
     }
   ],
