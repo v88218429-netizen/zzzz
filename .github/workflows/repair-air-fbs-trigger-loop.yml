@@ -360,7 +360,7 @@ jobs:
               if(consentRequired){
                 console.log("AIR_LEGACY_TRIGGER_HANDLERS=NEUTRALIZED");
                 console.log("AIR_TRIGGER_DELETION=WAITING_FOR_GOOGLE_OWNER_CONSENT");
-                return;
+                throw new Error("AIR_TRIGGER_REPAIR_BLOCKED: Google owner consent required; trigger deletion not verified");
               }
               throw new Error("AIR_TRIGGER_REPAIR_NOT_VERIFIED");
             }
