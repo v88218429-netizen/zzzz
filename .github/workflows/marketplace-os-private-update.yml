@@ -1,0 +1,17 @@
+name: Marketplace OS private v0.2 update
+on:
+  push:
+    branches: [marketplace-os-v1]
+    paths: ['.github/workflows/marketplace-os-private-update.yml']
+permissions:
+  contents: read
+jobs:
+  update:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python marketplace_os/tools/update_private.py
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
