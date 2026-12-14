@@ -1,4 +1,4 @@
-name: Marketplace OS private v0.2 update
+name: Marketplace OS private v0.3 update
 on:
   push:
     branches: [marketplace-os-v1]

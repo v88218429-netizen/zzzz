@@ -30,6 +30,31 @@ function enrich(data,raw){
  return data
 }
 
+
+function historyTransition(previous,issues,now,complete){
+ const old=previous&&previous.current||{},current={},events=(previous&&previous.events||[]).slice(),seen=new Set();
+ for(const x of issues){if(!x.id||seen.has(x.id))continue;seen.add(x.id);let a=old[x.id],v={id:x.id,type:x.type,key:x.key,detail:x.detail,priority:x.priority,first:a?a.first:now,last:now};current[x.id]=v;if(!a||a.detail!==v.detail||a.priority!==v.priority)events.push({...v,at:now,change:a?"CHANGED":"NEW"});}
+ for(const id of Object.keys(old)){if(seen.has(id))continue;if(!complete){current[id]=old[id];continue}events.push({...old[id],at:now,change:"NOT_OBSERVED"});}
+ return {current,events:events.slice(-400),at:now}
+}
+function saveAuditHistory_(issues,complete){
+ let lock=LockService.getScriptLock();if(!lock.tryLock(3000))return {status:"BUSY",events:[]};
+ try{let p=PropertiesService.getScriptProperties(),index=p.getProperty("MOS_AUDIT_ACTIVE"),old={current:{},events:[]};
+ if(index){let count=Number(p.getProperty("MOS_AUDIT_"+index+"_N"));if(!Number.isInteger(count)||count<1||count>20)throw Error("Некорректный индекс журнала");let chunks=[];for(let i=0;i<count;i++){let part=p.getProperty("MOS_AUDIT_"+index+"_"+i);if(part===null)throw Error("Неполная история");chunks.push(part)}old=JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(chunks.join("")))).getDataAsString("UTF-8"));}
+ let next=historyTransition(old,issues,new Date().toISOString(),complete),str=Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(next),"application/json")).getBytes()),parts=str.match(/.{1,7000}/g)||[];
+ if(parts.length>20)return {status:"LIMIT",events:old.events||[]};
+ let gen=index==="A"?"B":"A",props={};parts.forEach((v,i)=>props["MOS_AUDIT_"+gen+"_"+i]=v);props["MOS_AUDIT_"+gen+"_N"]=String(parts.length);p.setProperties(props,false);p.setProperty("MOS_AUDIT_ACTIVE",gen);
+ if(index){for(let i=0;i<20;i++)p.deleteProperty("MOS_AUDIT_"+index+"_"+i);p.deleteProperty("MOS_AUDIT_"+index+"_N")}
+ return {status:"OK",events:next.events,tracked:Object.keys(next.current).length,at:next.at}
+ }catch(e){return {status:"ERROR",events:[]}}finally{lock.releaseLock()}
+}
+function penaltyData_(raw,items){
+ const C=Core(),n=C.n,s=x=>x==null?"":String(x).trim(),a=x=>/саныч/i.test(x)?"1":/^(air|аир)$/i.test(x)?"2":/хозяюш/i.test(x)?"3":"",pen=new Map(),bad=new Set(),meas=new Map(),cards=new Map(items.map(x=>[x.key,x]));
+ for(let r of (raw.penalties||[]).slice(1)){let acct=a(s(r[0])),id=s(r[12]);if(!acct||!id)continue;let x={id,account:"WB|"+acct,day:C.day(r[1]),reason:s(r[2]),article:s(r[3]),card:s(r[4]),amount:n(r[5])};if(!x.day)continue;if(pen.has(id)&&JSON.stringify(pen.get(id))!==JSON.stringify(x))bad.add(id);else pen.set(id,x)}
+ for(let r of (raw.measurements||[]).slice(1)){let acct=a(s(r[1])),id=s(r[0]);if(!acct||!id||meas.has(id))continue;let key=C.k("WB",acct,r[3]),decl=cards.get(key)?.content,w=n(r[6]),l=n(r[7]),h=n(r[8]),v=n(r[9]),base=decl&&[decl.width,decl.length,decl.height].every(x=>x>0)?decl.width*decl.length*decl.height/1000:null;meas.set(id,{account:"WB|"+acct,day:C.day(r[2]),card:s(r[3]),width:w,length:l,height:h,volume:v,declared:base,delta:base>0&&v!==null?(v/base-1)*100:null,status:s(r[11])})}
+ return {penalties:[...pen.values()].filter(x=>!bad.has(x.id)),measurements:[...meas.values()],penaltyConflicts:bad.size}
+}
+
 function doGet(){return HtmlService.createHtmlOutputFromFile('Index').setTitle('MARKETPLACE OS').addMetaTag('viewport','width=device-width, initial-scale=1')}
 function loadDashboard(){
  const id=PropertiesService.getScriptProperties().getProperty('MASTER_SHEET_ID');if(!id)throw Error('MASTER_SHEET_ID не настроен в закрытом проекте');
@@ -38,5 +63,8 @@ function loadDashboard(){
  const health=read('Система',6),raw={map:read('Карта артикулов WB Ozon K2',15,[[0,'Источник'],[1,'Кабинет'],[2,'ID карточки / SKU'],[8,'SKU K2']]),wbOrders:read('Заказы',28,[[0,'Кабинет'],[1,'Дата заказа'],[9,'Артикул WB'],[27,'SRID']]),ozOrders:read('Ozon Заказы',22,[[0,'Кабинет'],[2,'Номер отправления'],[15,'SKU'],[18,'Кол-во']]),wbFbs:read('FBS',11,[[0,'Кабинет'],[3,'Артикул WB'],[10,'Остаток']]),ozFbs:read('Ozon FBS',10,[[0,'Кабинет'],[1,'SKU'],[9,'Доступно']]),k2:read('Остатки к2',18,[[0,'SKU'],[15,'Остаток K2 · SAFE']]),health,ordersHealthy:health.some(r=>String(r[0])==='Orders'&&String(r[3])==='OK'),sources:{readAt:new Date().toISOString(),kind:'LIVE_SHEETS_READ_ONLY',master:ss.getUrl()}};
  const extraSources=[];function optional(name,min,headers){try{let v=read(name,min,headers);extraSources.push([name,"OK",v.length-1]);return v}catch(e){extraSources.push([name,"ALERT",String(e.message)]);return []}}
  const e={unit:optional('Юнитка',43),cards:optional('Артикулы',30),fbo:optional('Остатки',9),wbSales:optional('Продажи',32,[[0,'Кабинет']]),ozSales:optional('Ozon Продажи',19,[[0,'Кабинет']]),procure:optional('Расчет без долгов',21),extraSources};
- return enrich(Core().assemble(raw,Utilities.formatDate(new Date(),'Europe/Moscow','yyyy-MM-dd')),e)
+ const data=enrich(Core().assemble(raw,Utilities.formatDate(new Date(),'Europe/Moscow','yyyy-MM-dd')),e);
+ const penaltyId=PropertiesService.getScriptProperties().getProperty('PENALTIES_SHEET_ID');
+ const px={};if(penaltyId){try{let ps=SpreadsheetApp.openById(penaltyId);for(let [key,name,width,first] of [["penalties","API_штрафы_архив",13,"Магазин"],["measurements","_TG_замеры_склада",12,"Ключ"]]){try{let sh=ps.getSheetByName(name),v=sh.getRange(1,1,sh.getLastRow(),width).getValues();if(String(v[0][0])!==first)throw Error("Схема");px[key]=v;extraSources.push([name,"OK",v.length-1])}catch(err){extraSources.push([name,"ALERT","Ошибка чтения / схемы"])}}}catch(err){extraSources.push(["Штрафы / замеры","ALERT","Источник недоступен"])}}else extraSources.push(["Штрафы / замеры","NOT_CONFIGURED","Не подтверждён ID источника"]);
+ Object.assign(data,penaltyData_(px,data.items));data.auditHistory=saveAuditHistory_(data.issues,data.ordersHealthy&&!data.health.some(x=>x[3]==="ALERT")&&!extraSources.some(x=>x[1]==="ALERT"));return data
 }

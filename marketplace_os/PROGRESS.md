@@ -1,2 +1,2 @@
 # Progress
-v0.1 owner-only standalone deployment verified; no anonymous application access. v0.2 source adds store identities, operational finance, WB unit calculations, procurement and content. Source data stays in Google. Authenticated browser and financial reconciliation remain unverified.
+v0.1 and v0.2 owner-only deployment verified. v0.3 adds private journal transitions, conditional penalties and measurements, management rules, and deterministic question answering. Source sheets remain read-only. Authenticated browser and financial reconciliation remain unverified.

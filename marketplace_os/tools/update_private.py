@@ -70,6 +70,26 @@ def main():
     needle="PropertiesService.getScriptProperties().getProperty('MASTER_SHEET_ID')"
     assert code.count(needle)==1
     code=code.replace(needle,"("+needle+" || "+json.dumps(source)+")")
+    penalty_hash="c6039b7b4e83513249e608445983ea6dc3ad8dd58fab9f396ace60df13a50906"
+    penalty_id=None
+    try:
+        pq="trashed = false and mimeType = 'application/vnd.google-apps.spreadsheet' and (name contains 'штраф' or name contains 'Штраф')"
+        page=None
+        for _ in range(10):
+            params={"q":pq,"fields":"files(id),nextPageToken","pageSize":100,"supportsAllDrives":"true","includeItemsFromAllDrives":"true"}
+            if page: params["pageToken"]=page
+            listing=request(DRIVE+"/files?"+urllib.parse.urlencode(params),token=token,phase="Penalty source discovery")
+            penalty_id=next((x["id"] for x in listing.get("files",[]) if hashlib.sha256(x["id"].encode()).hexdigest()==penalty_hash),None)
+            if penalty_id: break
+            page=listing.get("nextPageToken")
+            if not page: break
+    except RuntimeError: pass
+    if penalty_id:
+        needle2="PropertiesService.getScriptProperties().getProperty('PENALTIES_SHEET_ID')"
+        assert code.count(needle2)==1
+        code=code.replace(needle2,"("+needle2+" || "+json.dumps(penalty_id)+")")
+        print("PENALTY_SOURCE_VERIFIED",flush=True)
+    else: print("PENALTY_SOURCE_NOT_CONFIRMED",flush=True)
     content={"files":[{"name":"appsscript","type":"JSON","source":json.dumps(manifest)},{"name":"Code","type":"SERVER_JS","source":code},{"name":"Index","type":"HTML","source":(ROOT/"Index.html").read_text()}]}
     endpoint="/projects/"+sid+"/deployments/"+did
     oldconfig=old["deploymentConfig"]
@@ -78,8 +98,8 @@ def main():
     actual={f["name"]:f["source"] for f in pulled["files"]}
     assert "function enrich" in actual["Code"] and source in actual["Code"]
     assert json.loads(actual["appsscript"])["webapp"]==manifest["webapp"]
-    version=api("/projects/"+sid+"/versions","POST",{"description":"Marketplace OS v0.2 read-only"})
-    newconfig={"versionNumber":version["versionNumber"],"manifestFileName":"appsscript","description":"Private owner-only web application v0.2"}
+    version=api("/projects/"+sid+"/versions","POST",{"description":"Marketplace OS v0.3 read-only sources, internal audit history"})
+    newconfig={"versionNumber":version["versionNumber"],"manifestFileName":"appsscript","description":"Private owner-only web application v0.3"}
     try:
         api(endpoint,"PUT",{"deploymentConfig":newconfig},phase="Update isolated deployment")
         confirmed=api(endpoint)
