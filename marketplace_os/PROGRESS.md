@@ -1,2 +1,2 @@
 # Progress
-Source metadata and sample headers read. Rules and six UI sections implemented. Source code separated from production. Runtime authorization and deployment not confirmed. No claim of live web access or production reconciliation.
+v0.1 owner-only standalone deployment verified; no anonymous application access. v0.2 source adds store identities, operational finance, WB unit calculations, procurement and content. Source data stays in Google. Authenticated browser and financial reconciliation remain unverified.
