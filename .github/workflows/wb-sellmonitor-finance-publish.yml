@@ -546,10 +546,11 @@ jobs:
                       y, m = y + 1, 1
               weekly = ["rnp_week"]
               return ["summary_day", "summary_week", "summary_month", *daily, *weekly, "rnp_month", "dashboard"]
-          # Matrix legs publish independently. Retry all shops idempotently and
+          # Matrix legs publish independently. Retry only failed shops and
           # derive the longest wait from every failed leg before dispatching.
           recovery_stores = ["all"]
           failed_stores = set()
+          phase_by_store = {}
           phase = "summary"
           try:
               jobs_payload = json.loads(api_get("https://api.github.com/repos/"+repo+"/actions/runs/"+os.environ["RECOVERY_RUN_ID"]+"/jobs?per_page=100"))
@@ -558,6 +559,11 @@ jobs:
                   if (j.get("name") == "publish" or str(j.get("name", "")).startswith("publish ("))
                   and j.get("conclusion") in ("failure", "cancelled", "timed_out")
               ]
+              failed_job_stores = set()
+              for publish_job in publish_jobs:
+                  store_match = re.fullmatch(r"publish \((air_wb|hozyayushka_wb|sanych_wb)\)", str(publish_job.get("name", "")))
+                  if store_match:
+                      failed_job_stores.add(store_match.group(1))
               log_parts = []
               for publish_job in publish_jobs:
                   try:
@@ -570,6 +576,9 @@ jobs:
               failures = list(re.finditer(r"STORE=([a-z_]+) PHASE=([a-z0-9_]+) OK=no ERROR=(.*)", log_text))
               for match in failures:
                   failed_store = match.group(1).strip()
+                  phase_by_store[failed_store] = match.group(2).strip()
+                  if phase == "summary":
+                      phase = match.group(2).strip()
                   if failed_store in {"air_wb", "hozyayushka_wb", "sanych_wb"}:
                       failed_stores.add(failed_store)
                   last_failure = match.group(3).strip()
@@ -586,6 +595,13 @@ jobs:
                           recovery_wait_reason = "apps_script_retry_after"
                   except (TypeError, ValueError, json.JSONDecodeError):
                       pass
+              for fallback_store in failed_job_stores:
+                  if fallback_store not in failed_stores:
+                      failed_stores.add(fallback_store)
+                      phase_by_store[fallback_store] = "summary"
+                      recovery_wait = max(recovery_wait, 610)
+                      recovery_wait_reason = "ambiguous_apps_script_execution"
+                      print("WB_RECOVERY_FAILED_STORE_FALLBACK=store:"+fallback_store+";phase:summary;wait:610;reason:job_log_unavailable", flush=True)
               if failed_stores:
                   recovery_stores = ["all"] if len(failed_stores) == 3 else sorted(failed_stores)
                   print("WB_RECOVERY_FAILED_STORES=" + ",".join(recovery_stores), flush=True)
@@ -611,12 +627,13 @@ jobs:
           runs_url = "https://api.github.com/repos/" + repo + "/actions/workflows/wb-sellmonitor-finance-publish.yml/runs?branch=" + urllib.parse.quote(os.environ["RECOVERY_REF"], safe="") + "&event=workflow_dispatch&per_page=20"
           recovery_attempt = min(3, int(os.environ.get("RECOVERY_ATTEMPT", "0")) + 1)
           for recovery_store in recovery_stores:
+              recovery_phase = phase_by_store.get(recovery_store, phase) if recovery_store != "all" else phase
               before_runs = json.loads(api_get(runs_url)).get("workflow_runs", [])
               before_ids = {str(item.get("id")) for item in before_runs}
               dispatch_started = time.time()
               payload = {
                   "ref": os.environ["RECOVERY_REF"],
-                  "inputs": {"store": recovery_store, "resume_phase": phase, "resume_attempt": str(recovery_attempt)},
+                  "inputs": {"store": recovery_store, "resume_phase": recovery_phase, "resume_attempt": str(recovery_attempt)},
               }
               req = urllib.request.Request(
                   url,
