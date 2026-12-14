@@ -604,6 +604,8 @@ jobs:
                       print("WB_RECOVERY_FAILED_STORE_FALLBACK=store:"+fallback_store+";phase:summary;wait:610;reason:job_log_unavailable", flush=True)
               if failed_stores:
                   recovery_stores = ["all"] if len(failed_stores) == 3 else sorted(failed_stores)
+                  if recovery_stores == ["all"]:
+                      phase = "summary"
                   print("WB_RECOVERY_FAILED_STORES=" + ",".join(recovery_stores), flush=True)
               else:
                   print("WB_RECOVERY_FAILED_STORES=all;reason=store_marker_unavailable", flush=True)
