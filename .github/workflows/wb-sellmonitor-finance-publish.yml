@@ -40,7 +40,7 @@ on:
       - ".github/workflows/wb-sellmonitor-finance-publish.yml"
       - "sellmonitor_github_worker/patch_typed_values.py"
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: "17 4 * * *"
 
 permissions:
   actions: read
@@ -118,7 +118,7 @@ jobs:
           selected_store = os.environ.get("PUBLISH_ONLY_STORE", "").strip()
           resume_phase_input = os.environ.get("RESUME_PHASE", "summary").strip() or "summary"
           if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-              print("WB_SCHEDULE_SCOPE=store:" + selected_store + ";resume=full_idempotent_phase_chain", flush=True)
+              print("WB_SCHEDULE_SCOPE=store:" + selected_store + ";resume=recent_window_incremental", flush=True)
           if resume_phase_input.startswith("push:"):
               marker_prefix = "[resume-phase:"
               marker_start = resume_phase_input.find(marker_prefix)
@@ -153,6 +153,18 @@ jobs:
               month += 1
               if month == 13:
                   year, month = year + 1, 1
+          if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+              # Routine sync replays only the recent window; a full backfill remains an explicit dispatch.
+              schedule_cutoff = today - timedelta(days=13)
+              def phase_end(phase):
+                  match = re.fullmatch(r"rnp_day_(\d{4})_(\d{2})_(\d{2})_(\d{2})", phase)
+                  return date(int(match.group(1)), int(match.group(2)), int(match.group(4))) if match else None
+              sanych_chunks = [p for p in sanych_chunks if phase_end(p) and phase_end(p) >= schedule_cutoff]
+              hozyayushka_chunks = [p for p in hozyayushka_chunks if phase_end(p) and phase_end(p) >= schedule_cutoff]
+              previous_month = today.replace(day=1) - timedelta(days=1)
+              recent_months = {today.strftime("%Y_%m"), previous_month.strftime("%Y_%m")}
+              months = [p for p in months if p.removeprefix("rnp_day_") in recent_months]
+              print("WB_SCHEDULE_INCREMENTAL=lookback_days:14;from:" + schedule_cutoff.isoformat() + ";air_months:" + ",".join(sorted(recent_months)), flush=True)
           # One grain-level weekly publish is bounded and was readback-verified for all three stores.
           # Range-per-week calls timed out on the first week even though the full weekly phase completed.
           week_phases = ["rnp_week"]
