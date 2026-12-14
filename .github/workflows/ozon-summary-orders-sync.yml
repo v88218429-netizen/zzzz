@@ -751,8 +751,11 @@ jobs:
                   print("STORE=" + store_name + " OK=false ERROR=" + str(publish_error), flush=True)
                   continue
               if not isinstance(result, dict) or result.get("action") not in accepted_actions:
+                  response_action = str(result.get("action") or "missing")[:80] if isinstance(result, dict) else "non_object"
+                  response_keys = ",".join(sorted(str(key) for key in result.keys()))[:180] if isinstance(result, dict) else type(result).__name__
+                  response_error = str(result.get("error") or result.get("reason") or "")[:600].replace("\n", " ") if isinstance(result, dict) else ""
                   failures.append(store_name + ":INVALID_ACTION_RESPONSE")
-                  print("STORE=" + store_name + " OK=false ERROR=INVALID_ACTION_RESPONSE", flush=True)
+                  print("STORE=" + store_name + " OK=false ERROR=INVALID_ACTION_RESPONSE;ACTION=" + response_action + ";KEYS=" + response_keys + ";DETAIL=" + response_error, flush=True)
                   continue
               if result.get("source_fallback_used") is True:
                   failures.append(store_name + ":SOURCE_FALLBACK_USED")
