@@ -135,6 +135,7 @@ jobs:
               end_year, end_month = end_year + 1, 1
           months = []
           sanych_chunks = []
+          hozyayushka_chunks = []
           year, month = 2026, 9
           while (year, month) <= (end_year, end_month):
               months.append(f"rnp_day_{year}_{month:02d}")
@@ -146,6 +147,9 @@ jobs:
                       continue
                   end_day = min(start_day + 6, month_days)
                   sanych_chunks.append(f"rnp_day_{year}_{month:02d}_{start_day:02d}_{end_day:02d}")
+              for day in range(1, month_days + 1):
+                  if (year, month, day) <= (today.year, today.month, today.day):
+                      hozyayushka_chunks.append(f"rnp_day_{year}_{month:02d}_{day:02d}_{day:02d}")
               month += 1
               if month == 13:
                   year, month = year + 1, 1
@@ -166,7 +170,7 @@ jobs:
                   output_file.write("resume_phase=" + str(phase) + "\n")
 
           for store_index, store_id in enumerate(expected):
-              daily_phases = sanych_chunks if store_id in ("sanych_wb", "hozyayushka_wb") else months
+              daily_phases = hozyayushka_chunks if store_id == "hozyayushka_wb" else sanych_chunks if store_id == "sanych_wb" else months
               all_phases = ["summary_week", "summary_month", "summary_day", *daily_phases, *week_phases, "rnp_month", "dashboard"]
               store_result = {"store_id": store_id}
               candidate_resume_phase = resume_phase
