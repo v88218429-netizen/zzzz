@@ -1,0 +1,37 @@
+name: Marketplace OS isolated CI
+on:
+  push:
+    branches: [marketplace-os-v1]
+    paths: ['marketplace_os/**', '.github/workflows/marketplace-os-isolated.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Business rule regression
+        run: node marketplace_os/tests/core.test.cjs
+      - name: Check server and browser syntax
+        run: |
+          cp marketplace_os/Code.gs /tmp/marketplace-server.js
+          node --check /tmp/marketplace-server.js
+          python - <<'PY'
+          import re, pathlib, json
+          s=pathlib.Path('marketplace_os/Index.html').read_text()
+          pathlib.Path('/tmp/marketplace-client.js').write_text(re.search(r'<script>(.*?)</script>',s,re.S).group(1))
+          m=json.loads(pathlib.Path('marketplace_os/appsscript.json').read_text())
+          assert m['webapp']['access']=='MYSELF'
+          assert m['webapp']['executeAs']=='USER_ACCESSING'
+          assert m['oauthScopes']==['https://www.googleapis.com/auth/spreadsheets.readonly']
+          PY
+          node --check /tmp/marketplace-client.js
+      - name: Deployment authorization capability
+        env:
+          HAS_CLASP: ${{ secrets.CLASPRC_JSON != '' }}
+        run: echo "Hosted Apps Script authorization present=$HAS_CLASP"
