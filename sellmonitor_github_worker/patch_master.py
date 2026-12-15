@@ -2713,6 +2713,13 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
         print("INNER_FINANCE_PER_STORE_LEASE=patched")
         print("INNER_FINANCE_ARCHIVE_COVERAGE_RECONCILIATION=patched")
         print("INNER_CATALOG_SKU_UNION_AND_D1_RECOVERY=patched")
+        dispatch_old = "var financeTick = sellmonitorGithubInnerFinanceTick();"
+        dispatch_new = "var requestedStoreId = String(body.store_id || '').trim();\\n      var financeTick = sellmonitorGithubInnerFinanceTick(requestedStoreId || undefined);"
+        if dispatch_old in worker_text:
+            worker_text = finance_replace_once(worker_text, dispatch_old, dispatch_new, "inner finance store selector")
+        elif "var requestedStoreId = String(body.store_id || '').trim();" not in worker_text:
+            raise SystemExit("INNER_FINANCE_STORE_SELECTOR_ANCHOR_MISSING")
+        print("INNER_FINANCE_STORE_SELECTOR=patched")
     else:
         raise SystemExit("INNER_CATALOG_REPAIR_TEMPLATE_MISSING")
     worker.write_text(worker_text, encoding="utf-8")
