@@ -2248,7 +2248,14 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
           var startMonth=rangeStart.slice(0,7),endMonth=rangeEnd.slice(0,7),sourceMonth=period.slice(0,7);
           return /^\\d{4}-\\d{2}$/.test(sourceMonth)&&sourceMonth>=startMonth&&sourceMonth<=endMonth;
         }
-        if(summaryPeriodMatch)return period.indexOf(summaryPeriodMatch[2]+'-'+summaryPeriodMatch[3])===0;
+        if(summaryPeriodMatch){
+          var targetMonth=summaryPeriodMatch[2]+'-'+summaryPeriodMatch[3];
+          if(summaryPeriodMatch[1]!=='week')return period.indexOf(targetMonth)===0;
+          var yearNumber=Number(summaryPeriodMatch[2]),monthNumber=Number(summaryPeriodMatch[3]);
+          var previousMonth=Utilities.formatDate(new Date(Date.UTC(yearNumber,monthNumber-2,1)),'UTC','yyyy-MM');
+          var nextMonth=Utilities.formatDate(new Date(Date.UTC(yearNumber,monthNumber,1)),'UTC','yyyy-MM');
+          return period>=previousMonth&&period<=nextMonth;
+        }
         return true;"""
         if worker_text.count(source_anchor) != 1:
             raise SystemExit("WB weekly chunk source-month anchor mismatch")
@@ -2311,7 +2318,9 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
       }else if(summaryGrainMatch&&summaryGrainMatch[1]==='day'){
         res.day=sellmonitorGithubWbInnerUpsert_(ss,day,head,built.day,cfg.name);
       }else if(summaryGrainMatch&&summaryGrainMatch[1]==='week'){
-        res.week=sellmonitorGithubWbInnerUpsert_(ss,week,head,built.week,cfg.name);
+        var targetWeekPrefix=summaryPeriodMatch?summaryPeriodMatch[2]+'-'+summaryPeriodMatch[3]:'';
+        var summaryWeekRows=summaryPeriodMatch?built.week.filter(function(row){return String(row[1]||'').slice(0,7)===targetWeekPrefix;}):built.week;
+        res.week=sellmonitorGithubWbInnerUpsert_(ss,week,head,summaryWeekRows,cfg.name);
       }else if(summaryGrainMatch&&summaryGrainMatch[1]==='month'){
         res.month=sellmonitorGithubWbInnerUpsert_(ss,month,head,built.month,cfg.name);
       }"""
