@@ -41,12 +41,14 @@ VERSION: 'github-worker-1.3.156'
         self.assertIn("VERSION: 'github-worker-1.3.157'", patched)
         targeted_source = patched.replace(
             "function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhase){",
-            "function sellmonitorGithubWbInnerUpsert_(){}\nfunction sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhase){\nres.week=sellmonitorGithubWbInnerUpsert_(ss,week,head,summaryWeekRows,cfg.name);",
+            "function sellmonitorGithubWbInnerUpsert_(){}\nfunction sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhase){\nvar ss=SpreadsheetApp.openById(cfg.id);\n      var day=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.day,head);\n      var week=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.week,head);\n      var month=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.month,head);\nres.week=sellmonitorGithubWbInnerUpsert_(ss,week,head,summaryWeekRows,cfg.name);",
             1,
         )
         targeted = patch_worker_text(targeted_source)
         self.assertIn("WB_INNER_TARGETED_WEEK_UPSERT_V1", targeted)
-        self.assertIn("res.week=targetWeekStart?sellmonitorGithubWbInnerUpsertWeek_", targeted)
+        self.assertIn("res.week=targetWeekStart?sellmonitorGithubWbInnerUpsertWeekApi_", targeted)
+        self.assertIn("WB_INNER_TARGETED_WEEK_SHEETS_API_V1", targeted)
+        self.assertIn("Sheets.Spreadsheets.Values.batchUpdate", targeted)
         week_helper = targeted.split("function sellmonitorGithubWbInnerUpsertWeek_", 1)[1].split("function sellmonitorGithubWbInnerUpsert_(", 1)[0]
         self.assertIn("getRange(2,keyCol,last-1,1)", week_helper)
         self.assertNotIn("getRange(2,1,last-1,keyCol)", week_helper)
