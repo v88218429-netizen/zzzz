@@ -109,6 +109,8 @@ const catalogFunction = source.slice(
 );
 assert.ok(catalogFunction.includes("headers.indexOf('Артикул продавца')"),
   'central archive Russian article header must be accepted');
+assert.ok(catalogFunction.includes('sellerIx = 7'),
+  'central archive fixed H column must be used if the label is renamed');
 assert.ok(catalogFunction.includes('SMC_WB_INNER_SUMMARY_V1.tabs.day'),
   'catalog must include central daily factual SKU IDs');
 assert.ok(catalogFunction.includes("'inner_product_list'"),
