@@ -8,6 +8,7 @@
 # Queue a focused Hoz metadata-boundary verification after the worker fix.
 # Queue Sanych 2026-only chunked-source revalidation after the worker fix.
 # Queue AIR readback revalidation after the transient bridge disconnect.
+# Trigger one full all-store readback after the live archive repair.
 name: WB Sellmonitor finance summaries
 
 on:
