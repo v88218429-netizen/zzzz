@@ -2712,6 +2712,16 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
             raise SystemExit("INNER_FINANCE_COVERAGE_LIVE_ANCHOR_MISSING")
         print("INNER_FINANCE_PER_STORE_LEASE=patched")
         print("INNER_FINANCE_ARCHIVE_COVERAGE_RECONCILIATION=patched")
+        sync_target = "function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {"
+        sync_end_target = "\\nfunction sellmonitorGithubWriteWbTrafficPartitions_("
+        sync_live_start = worker_text.find(sync_target)
+        sync_template_start = template_text.find(sync_target)
+        sync_live_end = worker_text.find(sync_end_target, sync_live_start if sync_live_start >= 0 else 0)
+        sync_template_end = template_text.find(sync_end_target, sync_template_start)
+        if min(sync_live_start, sync_template_start, sync_live_end, sync_template_end) < 0:
+            raise SystemExit("INNER_FINANCE_PARTIAL_DEFER_ANCHOR_MISSING")
+        worker_text = worker_text[:sync_live_start] + template_text[sync_template_start:sync_template_end] + worker_text[sync_live_end:]
+        print("INNER_FINANCE_PARTIAL_REPORT_DEFER=patched")
         print("INNER_CATALOG_SKU_UNION_AND_D1_RECOVERY=patched")
         dispatch_old = "var financeTick = sellmonitorGithubInnerFinanceTick();"
         dispatch_new = "var requestedStoreId = String(body.store_id || '').trim();\n      var financeTick = sellmonitorGithubInnerFinanceTick(requestedStoreId || undefined);"
