@@ -8027,9 +8027,10 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
     var axisRebuilt=false,axisArchiveRows=0;
     if(['day','week','month'].indexOf(spec.grain)>=0){
       var metadataLast=sh.getLastRow();
+    var metadataTopValues=heads.length?sh.getRange(1,startCol,1,heads.length).getDisplayValues()[0]:[];
     for(var hm=0;hm<heads.length;hm++){
       var metadataColumn=startCol+hm,metadataHeader=heads[hm],metadataText=String(metadataHeader==null?'':metadataHeader).trim();
-      var metadataTop=String(sh.getRange(1,metadataColumn).getDisplayValue()||'').trim();
+      var metadataTop=String(metadataTopValues[hm]||'').trim();
       var isPresetHelper=metadataText==='__Показывать_по_пресету';
       var isEmptyStatus=metadataText===''&&metadataTop==='⚪ Н/Д';
       if(!isPresetHelper&&!isEmptyStatus)continue;
