@@ -204,7 +204,8 @@ function sellmonitorGithubWbInnerUpsertWeek_(ss,sh,headers,rows,storeName,weekSt
                     "WB_INNER_TARGETED_WEEK_SKIP_SPREADSHEETAPP_OPEN")
             api_marker = "WB_INNER_TARGETED_WEEK_SHEETS_API_V1"
             api_helper = r"""
-/* WB_INNER_TARGETED_WEEK_SHEETS_API_V1 */\n/* WB_INNER_TARGETED_WEEK_SMALL_READ_V1 */
+/* WB_INNER_TARGETED_WEEK_SHEETS_API_V1 */
+/* WB_INNER_TARGETED_WEEK_SMALL_READ_V1 */
 function sellmonitorGithubWbInnerUpsertWeekApi_(spreadsheetId,headers,rows,storeName,weekStart){
   var tab=SMC_WB_INNER_SUMMARY_V1.tabs.week,archiveTab=SMC_WB_INNER_SUMMARY_V1.tabs.archive,width=headers.length;
   var meta=Sheets.Spreadsheets.get(spreadsheetId,{fields:'sheets(properties(title,sheetId,gridProperties(rowCount,columnCount)))'});
