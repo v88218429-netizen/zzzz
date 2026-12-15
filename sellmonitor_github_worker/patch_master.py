@@ -2265,7 +2265,7 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
         results.push({store:cfg.name,ok:true,phase:phase,source_parts:0,source_rows:0,no_source_data:true,rnp:{ok:true,readback:true,no_source_data:true,matrices:[{sheet:'01_Дни',rows:0,verified:0,sha256:'',no_source_data:true}]}});
         return;
       }"""
-        no_source_replacement = """      if(!chosen.length&&(dayMonthMatch||dayRangeMatch||weekRangeMatch)){
+        no_source_replacement = """      if(!chosen.length&&(dayMonthMatch||dayRangeMatch||weekRangeMatch||summaryWeekRangeMatch)){
         var emptySheet=weekRangeMatch?'02_Недели':'01_Дни';
         results.push({store:cfg.name,ok:true,phase:phase,source_parts:0,source_rows:0,no_source_data:true,rnp:{ok:true,readback:true,no_source_data:true,matrices:[{sheet:emptySheet,rows:0,verified:0,sha256:'',target_periods:0,source_periods:[],readback_periods:[],coverage_verified:true,min:'',max:'',no_source_data:true}]}});
         return;
