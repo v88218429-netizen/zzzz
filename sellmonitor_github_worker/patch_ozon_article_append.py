@@ -149,7 +149,7 @@ def patch_worker_text(source):
     if week_upsert_marker not in source:
         week_call = "res.week=sellmonitorGithubWbInnerUpsert_(ss,week,head,summaryWeekRows,cfg.name);"
         if week_call in source:
-            targeted_call = "res.week=targetWeekStart?sellmonitorGithubWbInnerUpsertWeek_(ss,week,head,summaryWeekRows,cfg.name,targetWeekStart):sellmonitorGithubWbInnerUpsert_(ss,week,head,summaryWeekRows,cfg.name);"
+            targeted_call = "res.week=targetWeekStart?sellmonitorGithubWbInnerUpsertWeekApi_(cfg.id,head,summaryWeekRows,cfg.name,targetWeekStart):sellmonitorGithubWbInnerUpsert_(ss,week,head,summaryWeekRows,cfg.name);"
             source = replace_once(source, week_call, targeted_call, "WB_INNER_TARGETED_WEEK_CALL")
             helper_anchor = "function sellmonitorGithubWbInnerUpsert_("
             helper = r"""
@@ -197,7 +197,73 @@ function sellmonitorGithubWbInnerUpsertWeek_(ss,sh,headers,rows,storeName,weekSt
 """
             if source.count(helper_anchor) != 1:
                 raise SystemExit("WB_INNER_TARGETED_WEEK_HELPER_ANCHOR_MISMATCH")
-            source = source.replace(helper_anchor, helper + helper_anchor, 1)
+            if "var ss=SpreadsheetApp.openById(cfg.id);" in source:
+                source = replace_once(source,
+                    "var ss=SpreadsheetApp.openById(cfg.id);\\n      var day=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.day,head);\\n      var week=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.week,head);\\n      var month=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.month,head);",
+                    "var exactWeekOnly=Boolean(exactWeekStart&&summaryGrainMatch&&summaryGrainMatch[1]==='week');\\n      var ss=exactWeekOnly?null:SpreadsheetApp.openById(cfg.id);\\n      var day=exactWeekOnly?null:sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.day,head);\\n      var week=exactWeekOnly?null:sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.week,head);\\n      var month=exactWeekOnly?null:sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.month,head);",
+                    "WB_INNER_TARGETED_WEEK_SKIP_SPREADSHEETAPP_OPEN")
+            api_marker = "WB_INNER_TARGETED_WEEK_SHEETS_API_V1"
+            api_helper = r"""
+/* WB_INNER_TARGETED_WEEK_SHEETS_API_V1 */
+function sellmonitorGithubWbInnerUpsertWeekApi_(spreadsheetId,headers,rows,storeName,weekStart){
+  var tab=SMC_WB_INNER_SUMMARY_V1.tabs.week,archiveTab=SMC_WB_INNER_SUMMARY_V1.tabs.archive,width=headers.length;
+  var meta=Sheets.Spreadsheets.get(spreadsheetId,{fields:'sheets(properties(title,sheetId,gridProperties(rowCount,columnCount)))'});
+  var sheets=meta.sheets||[],target=null,archive=null;
+  sheets.forEach(function(item){var p=item.properties||{};if(p.title===tab)target=p;if(p.title===archiveTab)archive=p;});
+  if(!target)throw new Error('WB_INNER_TARGET_TAB_MISSING:'+tab);
+  if(!archive)throw new Error('WB_INNER_ARCHIVE_TAB_MISSING:'+archiveTab);
+  var rowCount=Number(target.gridProperties&&target.gridProperties.rowCount)||1000;
+  if(Number(target.gridProperties&&target.gridProperties.columnCount)<width)throw new Error('WB_INNER_TARGET_WIDTH_MISMATCH:'+tab);
+  var q="'"+tab.replace(/'/g,"''")+"'",aq="'"+archiveTab.replace(/'/g,"''")+"'";
+  var hr=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!A1:AR1',{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+  if(!hr.length||headers.some(function(h,i){return String(hr[0][i]||'')!==String(h);}))throw new Error('WB_INNER_TARGET_SCHEMA_MISMATCH:'+tab);
+  var raw=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!A2:AR'+rowCount,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+  function serial(v){return v instanceof Date?v.getTime()/86400000+25569:v;}
+  function norm(v){return v.map(function(x){return x==null?'':serial(x);});}
+  var old=raw.map(function(r){var a=r.slice(0,width);while(a.length<width)a.push('');return a;});
+  var rowByKey=Object.create(null),lastDataRow=1,dups=0;
+  old.forEach(function(r,i){var key=String(r[width-1]||''),has=r.some(function(v){return v!==''&&v!=null;});if(!has)return;lastDataRow=i+2;if(!key)throw new Error('WB_INNER_TARGET_EMPTY_KEY:'+tab+':'+(i+2));if(rowByKey[key])dups++;rowByKey[key]=i+2;});
+  if(dups)throw new Error('WB_INNER_TARGET_DUPLICATE_KEYS:'+tab+':'+dups);
+  var existing=Object.create(null),changed=[],archiveRows=[],appendRows=[],verified=Object.create(null),skipped=0;
+  rows.forEach(function(r){var k=String(r[width-1]||''),at=rowByKey[k];if(at)existing[k]=old[at-2];});
+  rows.forEach(function(r){
+    var k=String(r[width-1]||''),at=rowByKey[k],prior=existing[k];
+    if(!at){appendRows.push(r);verified[k]=r;return;}
+    var ps=String(prior[width-4]||''),ns=String(r[width-4]||'');
+    if(/^FACTUAL/.test(ps)&&!/^FACTUAL/.test(ns)){skipped++;verified[k]=prior;return;}
+    var a=norm(prior),b=norm(r),same=a.slice(0,width-2).concat(a.slice(width-1)).join(String.fromCharCode(31))===b.slice(0,width-2).concat(b.slice(width-1)).join(String.fromCharCode(31));
+    if(!same){archiveRows.push([serial(new Date()),tab,k,JSON.stringify(prior)]);changed.push({row:at,values:r});verified[k]=r;}else verified[k]=prior;
+  });
+  if(archiveRows.length){
+    var ar=Sheets.Spreadsheets.Values.append({values:archiveRows},spreadsheetId,aq+'!A:D',{valueInputOption:'RAW',insertDataOption:'INSERT_ROWS',includeValuesInResponse:true});
+    var av=ar&&ar.updates&&ar.updates.updatedData&&ar.updates.updatedData.values||[];
+    if(av.length!==archiveRows.length)throw new Error('WB_INNER_ARCHIVE_READBACK_MISMATCH:'+archiveRows.length+':'+av.length);
+  }
+  var firstAppend=lastDataRow+1;
+  changed.sort(function(a,b){return a.row-b.row;});
+  var items=changed.map(function(x){return {row:x.row,values:x.values};});
+  appendRows.forEach(function(r,i){items.push({row:firstAppend+i,values:r});});
+  items.sort(function(a,b){return a.row-b.row;});
+  var data=[],i=0;
+  while(i<items.length){var j=i+1;while(j<items.length&&items[j].row===items[j-1].row+1)j++;data.push({range:q+'!A'+items[i].row+':AR'+items[j-1].row,values:items.slice(i,j).map(function(x){return norm(x.values);})});i=j;}
+  if(data.length){
+    var need=items[items.length-1].row,requests=[];
+    if(need>rowCount)requests.push({appendDimension:{sheetId:target.sheetId,dimension:'ROWS',length:need-rowCount}});
+    if(requests.length)Sheets.Spreadsheets.batchUpdate({requests:requests},spreadsheetId);
+    Sheets.Spreadsheets.Values.batchUpdate({valueInputOption:'RAW',data:data},spreadsheetId);
+  }
+  var endRow=Math.max(lastDataRow,firstAppend+appendRows.length-1);
+  var check=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!A2:AR'+Math.max(2,endRow),{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+  items.forEach(function(x){var rb=check[x.row-2];if(!rb)throw new Error('WB_INNER_READBACK_MISSING:'+tab+':'+x.row);var a=norm(rb),b=norm(x.values);while(a.length<width)a.push('');if(a.some(function(v,k){return v!==b[k];}))throw new Error('WB_INNER_READBACK_MISMATCH:'+tab+':'+weekStart+':'+x.row);});
+  var targetRows=old.filter(function(r){return r.some(function(v){return v!==''&&v!=null;});}).length+appendRows.length;
+  var rowsForDigest=rows.map(function(r){return verified[String(r[width-1]||'')];});
+  var dig=rowsForDigest.slice().sort(function(a,b){return String(a[width-1]||'').localeCompare(String(b[width-1]||''));});
+  var hash=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(dig.map(norm)),Utilities.Charset.UTF_8).map(function(x){var h=(x<0?x+256:x).toString(16);return h.length===1?'0'+h:h;}).join('');
+  return {sheet:tab,rows:targetRows,new_rows:appendRows.length,changed_rows:changed.length,archived_rows:archiveRows.length,skipped_incomplete_rows:skipped,verified:rowsForDigest.length,min:weekStart,max:sellmonitorGithubWbInnerAddDays_(weekStart,6),sha256:hash,writer:'Sheets.Values.batchUpdate'};
+}
+"""
+            if api_marker not in source:
+                source = source.replace(helper_anchor, api_helper + helper + helper_anchor, 1)
             source = source.replace("function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(", "/* " + week_upsert_marker + " */\nfunction sellmonitorGithubPublishWbInnerPeriodsUnlocked_(", 1)
     if source != original:
         versions = re.findall(r"VERSION:\s*'github-worker-1\.3\.(\d+)'", source)
