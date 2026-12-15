@@ -71,10 +71,10 @@ def patch_worker_text(source):
       }
       if(!sameView&&!appendOnly){
         var viewArchiveId=archiveId;""", "OZON_ARTICLE_APPEND")
-    versions = re.findall(r"VERSION:\\s*'github-worker-1\\.3\\.(\\d+)'", source)
+    versions = re.findall(r"VERSION:\s*'github-worker-1\.3\.(\d+)'", source)
     if len(versions) != 1:
         raise SystemExit("OZON_ARTICLE_WORKER_VERSION_MISMATCH")
-    source = re.sub(r"VERSION:\\s*'github-worker-1\\.3\\.(\\d+)'",
+    source = re.sub(r"VERSION:\s*'github-worker-1\.3\.(\d+)'",
                     lambda m: "VERSION: 'github-worker-1.3." + str(int(m.group(1))+1) + "'",
                     source, count=1)
     return source
