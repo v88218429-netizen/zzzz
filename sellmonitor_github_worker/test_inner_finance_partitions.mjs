@@ -107,6 +107,8 @@ const catalogFunction = source.slice(
   source.indexOf('function sellmonitorGithubRefreshInnerCatalog_(ss, storeId) {'),
   source.indexOf('\nfunction sellmonitorGithubSyncStocksFromInner_(ss) {')
 );
+assert.ok(catalogFunction.includes("headers.indexOf('Артикул продавца')"),
+  'central archive Russian article header must be accepted');
 assert.ok(catalogFunction.includes('SMC_WB_INNER_SUMMARY_V1.tabs.day'),
   'catalog must include central daily factual SKU IDs');
 assert.ok(catalogFunction.includes("'inner_product_list'"),
