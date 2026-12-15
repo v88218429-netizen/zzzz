@@ -127,7 +127,7 @@ assert.ok(source.includes('DONE_PARTIAL_METADATA'),
   'queue must distinguish SKU-complete rows with incomplete card metadata');
 
 
-assert.ok(source.includes('SMC_INNER_FINANCE_ACTIVE_UNTIL_MS_'+candidate),
+assert.ok(source.includes("var candidateUntilKey='SMC_INNER_FINANCE_ACTIVE_UNTIL_MS_'+candidate;"),
   'finance lease must be scoped to one store');
 assert.ok(source.includes('all_inner_finance_store_leases_busy'),
   'finance tick must skip only when every store owns a live lease');
