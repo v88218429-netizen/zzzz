@@ -318,69 +318,74 @@ function sellmonitorGithubTick() {
 }
 
 function sellmonitorGithubInnerFinanceTick() {
-  // Serialize finance ticks with an expiring lease, but release the shared script lock
-  // before network calls so one slow queue command cannot starve finance collection.
+  // Select a store under the script lock, then serialize only that store's
+  // Sellmonitor request. A slow cabinet no longer blocks the other cabinets.
   var financeLock = LockService.getScriptLock();
   if (!financeLock.tryLock(30000)) return {ok:true,skipped:true,reason:'shared_gateway_lock_busy'};
-  var financeLeaseToken = '';
-  var financeLockHeld = true;
-  var leaseProps = PropertiesService.getScriptProperties();
-  var leaseUntil = Number(leaseProps.getProperty('SMC_INNER_FINANCE_ACTIVE_UNTIL_MS') || 0);
-  if (leaseUntil > Date.now()) {
-    financeLock.releaseLock();
-    financeLockHeld = false;
-    return {ok:true,skipped:true,reason:'inner_finance_lease_busy'};
-  }
-  financeLeaseToken = Utilities.getUuid();
-  leaseProps.setProperties({
-    SMC_INNER_FINANCE_ACTIVE_UNTIL_MS:String(Date.now() + 8 * 60 * 1000),
-    SMC_INNER_FINANCE_ACTIVE_TOKEN:financeLeaseToken
-  },false);
-  financeLock.releaseLock();
-  financeLockHeld = false;
-  var cc = null;
-  var cfg = null;
+  var financeLeaseToken='', financeLeaseKey='', financeLeaseUntilKey='';
+  var financeLockHeld=true, leaseProps=PropertiesService.getScriptProperties();
+  var cc=null,cfg=null,storeId='';
   try {
-    cc = SpreadsheetApp.openById(SMC_GH.CONTROL_CENTER_ID);
-    var storeIds = Object.keys(SMC_INNER_FINANCE_STORES);
+    var now=Date.now();
+    // A previous global-lease worker may still be finishing during rollout.
+    var legacyUntil=Number(leaseProps.getProperty('SMC_INNER_FINANCE_ACTIVE_UNTIL_MS')||0);
+    if (legacyUntil>now) return {ok:true,skipped:true,reason:'legacy_inner_finance_lease_busy'};
+    var storeIds=Object.keys(SMC_INNER_FINANCE_STORES);
     if (!storeIds.length) return {ok:true,processed:false,reason:'no_inner_finance_stores'};
-    var props = PropertiesService.getScriptProperties();
-    var cursor = Number(props.getProperty('SMC_INNER_FINANCE_STORE_CURSOR') || 0);
-    if (!isFinite(cursor) || cursor < 0) cursor = 0;
-    cursor = Math.floor(cursor) % storeIds.length;
-    var storeId = storeIds[cursor];
-    props.setProperty('SMC_INNER_FINANCE_STORE_CURSOR',String((cursor + 1) % storeIds.length));
-    cfg = SMC_INNER_FINANCE_STORES[storeId];
-    var sync = sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) || {};
+    var props=leaseProps;
+    var cursor=Number(props.getProperty('SMC_INNER_FINANCE_STORE_CURSOR')||0);
+    if (!isFinite(cursor)||cursor<0) cursor=0;
+    cursor=Math.floor(cursor)%storeIds.length;
+    for (var offset=0;offset<storeIds.length;offset++) {
+      var candidate=storeIds[(cursor+offset)%storeIds.length];
+      var candidateUntilKey='SMC_INNER_FINANCE_ACTIVE_UNTIL_MS_'+candidate;
+      var candidateUntil=Number(props.getProperty(candidateUntilKey)||0);
+      if (candidateUntil>now) continue;
+      storeId=candidate;
+      cfg=SMC_INNER_FINANCE_STORES[storeId];
+      financeLeaseKey='SMC_INNER_FINANCE_ACTIVE_TOKEN_'+storeId;
+      financeLeaseUntilKey=candidateUntilKey;
+      props.setProperties({
+        SMC_INNER_FINANCE_STORE_CURSOR:String((cursor+offset+1)%storeIds.length)
+      },false);
+      financeLeaseToken=Utilities.getUuid();
+      props.setProperties({
+        [financeLeaseUntilKey]:String(now+8*60*1000),
+        [financeLeaseKey]:financeLeaseToken
+      },false);
+      break;
+    }
+    if (!storeId) return {ok:true,skipped:true,reason:'all_inner_finance_store_leases_busy'};
+    financeLock.releaseLock();
+    financeLockHeld=false;
+
+    cc=SpreadsheetApp.openById(SMC_GH.CONTROL_CENTER_ID);
+    var sync=sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc)||{};
     if (sync.attempted) {
-      var syncStatus = sync.ok === false ? 'ERROR' : sync.deferred ? 'WAITING_SOURCE' : sync.partial ? 'PARTIAL' : 'DONE';
-      var syncMessage = sync.deferred
-        ? String(sync.reason || 'awaiting_monday_report') + '; next_retry_at=' + String(sync.next_retry_at || '')
-        : sync.ok === false ? sync.error : sync.partial ? String(sync.date) + '; report_due=' + String(sync.source_report_due_at || '') : sync.date;
-      sellmonitorGithubLog_(
-        cc,cfg.spreadsheetId,'INNER_FINANCE_MONTHLY_PARTITION',
-        syncStatus,syncMessage,sync
-      );
+      var syncStatus=sync.ok===false?'ERROR':sync.deferred?'WAITING_SOURCE':sync.partial?'PARTIAL':'DONE';
+      var syncMessage=sync.deferred
+        ? String(sync.reason||'awaiting_monday_report')+'; next_retry_at='+String(sync.next_retry_at||'')
+        : sync.ok===false?sync.error:sync.partial?String(sync.date)+'; report_due='+String(sync.source_report_due_at||''):sync.date;
+      sellmonitorGithubLog_(cc,cfg.spreadsheetId,'INNER_FINANCE_MONTHLY_PARTITION',syncStatus,syncMessage,sync);
     }
     SpreadsheetApp.flush();
-    return Object.assign({ok:sync.ok !== false,version:SMC_GH.VERSION,store_id:storeId},sync);
-  } catch (e) {
-    var message = String(e && e.message ? e.message : e).slice(0,1500);
-    if (cc && cfg) sellmonitorGithubLog_(cc,cfg.spreadsheetId,'INNER_FINANCE_MONTHLY_PARTITION','ERROR',message,{});
-    var schemaDiagnostic = String(PropertiesService.getScriptProperties().getProperty('SMC_INNER_MCP_TOOL_SCHEMA_V5') || PropertiesService.getScriptProperties().getProperty('SMC_INNER_MCP_TOOL_SCHEMA_V4') || '');
-    return {ok:false,version:SMC_GH.VERSION,store_id:cfg ? cfg.storeId : '',error:message,schema_diagnostic:schemaDiagnostic.slice(0,1100)};
+    return Object.assign({ok:sync.ok!==false,version:SMC_GH.VERSION,store_id:storeId},sync);
+  } catch(e) {
+    var message=String(e&&e.message?e.message:e).slice(0,1500);
+    if(cc&&cfg)sellmonitorGithubLog_(cc,cfg.spreadsheetId,'INNER_FINANCE_MONTHLY_PARTITION','ERROR',message,{});
+    var schemaDiagnostic=String(PropertiesService.getScriptProperties().getProperty('SMC_INNER_MCP_TOOL_SCHEMA_V5')||PropertiesService.getScriptProperties().getProperty('SMC_INNER_MCP_TOOL_SCHEMA_V4')||'');
+    return {ok:false,version:SMC_GH.VERSION,store_id:cfg?cfg.storeId:'',error:message,schema_diagnostic:schemaDiagnostic.slice(0,1100)};
   } finally {
-    if (financeLockHeld) financeLock.releaseLock();
-    if (financeLeaseToken) {
-      var releaseProps = PropertiesService.getScriptProperties();
-      if (String(releaseProps.getProperty('SMC_INNER_FINANCE_ACTIVE_TOKEN') || '') === financeLeaseToken) {
-        releaseProps.deleteProperty('SMC_INNER_FINANCE_ACTIVE_UNTIL_MS');
-        releaseProps.deleteProperty('SMC_INNER_FINANCE_ACTIVE_TOKEN');
+    if(financeLockHeld)financeLock.releaseLock();
+    if(financeLeaseToken&&financeLeaseKey&&financeLeaseUntilKey){
+      var releaseProps=PropertiesService.getScriptProperties();
+      if(String(releaseProps.getProperty(financeLeaseKey)||'')===financeLeaseToken){
+        releaseProps.deleteProperty(financeLeaseUntilKey);
+        releaseProps.deleteProperty(financeLeaseKey);
       }
     }
   }
 }
-
 function sellmonitorGithubQueueSlot_(ss, q) {
   var from = 1200, to = Math.min(2023, q.getMaxRows());
   if (to < from) return 0;
