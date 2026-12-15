@@ -31,7 +31,7 @@ VERSION: 'github-worker-1.3.156'
         self.assertIn("expiresAt:now+8*60*1000", patched)
         self.assertIn("startedAt:now", patched)
         self.assertIn("var appendOnly=oldWidth===12", patched)
-        self.assertIn("if(!sameView&&!appendOnly)", patched)
+        self.assertIn("if(!sameView&&!appendOnly&&!replaceOpenPeriod)", patched)
         self.assertIn("VERSION: 'github-worker-1.3.157'", patched)
 
     def test_patch_is_idempotent(self):
