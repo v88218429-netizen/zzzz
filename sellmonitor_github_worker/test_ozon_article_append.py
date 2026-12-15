@@ -39,6 +39,17 @@ VERSION: 'github-worker-1.3.156'
         self.assertIn("var appendOnly=oldWidth===12", patched)
         self.assertIn("if(!sameView&&!appendOnly&&!replaceOpenPeriod)", patched)
         self.assertIn("VERSION: 'github-worker-1.3.157'", patched)
+        targeted_source = patched.replace(
+            "function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhase){",
+            "function sellmonitorGithubWbInnerUpsert_(){}\nfunction sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhase){\nres.week=sellmonitorGithubWbInnerUpsert_(ss,week,head,summaryWeekRows,cfg.name);",
+            1,
+        )
+        targeted = patch_worker_text(targeted_source)
+        self.assertIn("WB_INNER_TARGETED_WEEK_UPSERT_V1", targeted)
+        self.assertIn("res.week=targetWeekStart?sellmonitorGithubWbInnerUpsertWeek_", targeted)
+        week_helper = targeted.split("function sellmonitorGithubWbInnerUpsertWeek_", 1)[1].split("function sellmonitorGithubWbInnerUpsert_(", 1)[0]
+        self.assertIn("getRange(2,keyCol,last-1,1)", week_helper)
+        self.assertNotIn("getRange(2,1,last-1,keyCol)", week_helper)
 
     def test_patch_is_idempotent(self):
         source = """function sellmonitorGithubPublishOzonSummaryOrdersUnlocked_(payload){
