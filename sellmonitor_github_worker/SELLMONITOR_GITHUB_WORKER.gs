@@ -320,7 +320,7 @@ function sellmonitorGithubTick() {
 function sellmonitorGithubInnerFinanceTick() {
   // Select a store under the script lock, then serialize only that store's
   // Sellmonitor request. A slow cabinet no longer blocks the other cabinets.
-  var financeLock = LockService.getScriptLock();
+  var financeLock = LockService.getUserLock();
   if (!financeLock.tryLock(30000)) return {ok:true,skipped:true,reason:'shared_gateway_lock_busy'};
   var financeLeaseToken='', financeLeaseKey='', financeLeaseUntilKey='';
   var financeLockHeld=true, leaseProps=PropertiesService.getScriptProperties();
