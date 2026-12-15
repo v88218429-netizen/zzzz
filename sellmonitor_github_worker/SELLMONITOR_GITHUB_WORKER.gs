@@ -456,6 +456,7 @@ function sellmonitorGithubRefreshInnerCatalog_(ss, storeId) {
       if (day && day.getLastRow() > 1) {
         var headers = day.getRange(1,1,1,day.getLastColumn()).getDisplayValues()[0];
         var nmIx = headers.indexOf('nmId'), sellerIx = headers.indexOf('seller_article');
+        if (sellerIx < 0) sellerIx = headers.indexOf('Артикул продавца');
         if (nmIx >= 0) {
           for (var ds=2; ds<=day.getLastRow(); ds+=chunk) {
             var dn=Math.min(chunk,day.getLastRow()-ds+1);
