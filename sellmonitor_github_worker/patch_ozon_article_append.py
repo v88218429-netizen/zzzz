@@ -17,10 +17,16 @@ def replace_once(source, old, new, label):
 def patch_worker_text(source):
     if MARKER in source:
         return source
-    source = replace_once(source, """if(active&&Number(active.expiresAt)>now){
-        var retry=Math.max(1,Math.ceil((Number(active.expiresAt)-now)/1000)+2);
-        return busy('OZON_SUMMARY_WRITER_LOCK_BUSY',Math.min(1800,retry));
-      }""", """if(active&&Number(active.expiresAt)>now){
+    source = replace_once(source, """if(current&&Number(current.expiresAt)>now){
+        /* OZON_SUMMARY_LEASE_RECOVERY_V1 */
+        var currentStartedAt=Number(current.startedAt)||Number(current.expiresAt)-30*60*1000;
+        var safeLeaseMs=8*60*1000;
+        if(now-currentStartedAt<safeLeaseMs){
+          var retry=Math.max(1,Math.ceil((currentStartedAt+safeLeaseMs-now)/1000)+2);
+          return busy('OZON_SUMMARY_WRITER_LOCK_BUSY',Math.min(600,retry));
+        }
+        props.deleteProperty(conflictKeys[i]);
+      }else if(current)props.deleteProperty(conflictKeys[i]);""", """if(active&&Number(active.expiresAt)>now){
         /* OZON_SUMMARY_LEASE_RECOVERY_V1 */
         var activeStartedAt=Number(active.startedAt)||Number(active.expiresAt)-30*60*1000;
         var safeLeaseMs=8*60*1000;
@@ -31,7 +37,7 @@ def patch_worker_text(source):
         leaseProps.deleteProperty(conflictKeys[i]);
       }else if(active)leaseProps.deleteProperty(conflictKeys[i]);""", "OZON_LEASE_RECOVERY")
     source = replace_once(source,
-        "leaseProps.setProperty(leaseKey,JSON.stringify({token:leaseToken,expiresAt:now+30*60*1000,target:targetStore}));",
+        "props.setProperty(leaseKey,JSON.stringify({token:token,startedAt:now,expiresAt:now+8*60*1000,target:targetCabinet}));",
         "leaseProps.setProperty(leaseKey,JSON.stringify({token:leaseToken,startedAt:now,expiresAt:now+8*60*1000,target:targetStore}));",
         "OZON_LEASE_TTL")
     source = replace_once(source, """var oldViewValues=view.getRange(1,1,oldLast,oldWidth).getValues(),oldViewFormulas=view.getRange(1,1,oldLast,oldWidth).getFormulas();
