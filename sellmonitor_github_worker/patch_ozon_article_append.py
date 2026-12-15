@@ -89,10 +89,10 @@ def patch_worker_text(source):
         wb_marker = "WB_INNER_RANGE_FILTER_V1"
         source = source.replace("function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(", "/* " + wb_marker + " */\nfunction sellmonitorGithubPublishWbInnerPeriodsUnlocked_(", 1)
     if source != original:
-        versions = re.findall(r"VERSION:\\s*'github-worker-1\\.3\\.(\\d+)'", source)
+        versions = re.findall(r"VERSION:\s*'github-worker-1\.3\.(\d+)'", source)
         if len(versions) != 1:
             raise SystemExit("OZON_ARTICLE_WORKER_VERSION_MISMATCH")
-        source = re.sub(r"VERSION:\\s*'github-worker-1\\.3\\.(\\d+)'",
+        source = re.sub(r"VERSION:\s*'github-worker-1\.3\.(\d+)'",
                         lambda m: "VERSION: 'github-worker-1.3." + str(int(m.group(1))+1) + "'",
                         source, count=1)
     return source
