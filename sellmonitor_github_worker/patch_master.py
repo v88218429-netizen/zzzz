@@ -2713,7 +2713,7 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
         print("INNER_FINANCE_PER_STORE_LEASE=patched")
         print("INNER_FINANCE_ARCHIVE_COVERAGE_RECONCILIATION=patched")
         sync_target = "function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {"
-        sync_end_target = "\\nfunction sellmonitorGithubWriteWbTrafficPartitions_("
+        sync_end_target = "\nfunction sellmonitorGithubWriteWbTrafficPartitions_("
         sync_live_start = worker_text.find(sync_target)
         sync_template_start = template_text.find(sync_target)
         sync_live_end = worker_text.find(sync_end_target, sync_live_start if sync_live_start >= 0 else 0)
