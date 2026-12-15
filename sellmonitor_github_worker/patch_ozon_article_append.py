@@ -204,7 +204,7 @@ function sellmonitorGithubWbInnerUpsertWeek_(ss,sh,headers,rows,storeName,weekSt
                     "WB_INNER_TARGETED_WEEK_SKIP_SPREADSHEETAPP_OPEN")
             api_marker = "WB_INNER_TARGETED_WEEK_SHEETS_API_V1"
             api_helper = r"""
-/* WB_INNER_TARGETED_WEEK_SHEETS_API_V1 */
+/* WB_INNER_TARGETED_WEEK_SHEETS_API_V1 */\n/* WB_INNER_TARGETED_WEEK_SMALL_READ_V1 */
 function sellmonitorGithubWbInnerUpsertWeekApi_(spreadsheetId,headers,rows,storeName,weekStart){
   var tab=SMC_WB_INNER_SUMMARY_V1.tabs.week,archiveTab=SMC_WB_INNER_SUMMARY_V1.tabs.archive,width=headers.length;
   var meta=Sheets.Spreadsheets.get(spreadsheetId,{fields:'sheets(properties(title,sheetId,gridProperties(rowCount,columnCount)))'});
@@ -217,18 +217,32 @@ function sellmonitorGithubWbInnerUpsertWeekApi_(spreadsheetId,headers,rows,store
   var q="'"+tab.replace(/'/g,"''")+"'",aq="'"+archiveTab.replace(/'/g,"''")+"'";
   var hr=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!A1:AR1',{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
   if(!hr.length||headers.some(function(h,i){return String(hr[0][i]||'')!==String(h);}))throw new Error('WB_INNER_TARGET_SCHEMA_MISMATCH:'+tab);
-  var raw=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!A2:AR'+rowCount,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+  var rawKeys=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!AR2:AR'+rowCount,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
   function serial(v){return v instanceof Date?v.getTime()/86400000+25569:v;}
   function norm(v){return v.map(function(x){return x==null?'':serial(x);});}
-  var old=raw.map(function(r){var a=r.slice(0,width);while(a.length<width)a.push('');return a;});
-  var rowByKey=Object.create(null),lastDataRow=1,dups=0;
-  old.forEach(function(r,i){var key=String(r[width-1]||''),has=r.some(function(v){return v!==''&&v!=null;});if(!has)return;lastDataRow=i+2;if(!key)throw new Error('WB_INNER_TARGET_EMPTY_KEY:'+tab+':'+(i+2));if(rowByKey[key])dups++;rowByKey[key]=i+2;});
+  var rowByKey=Object.create(null),lastDataRow=1,existingCount=0,dups=0;
+  rawKeys.forEach(function(r,i){var key=String((r&&r[0])||'').trim();if(!key)return;existingCount++;var row=i+2;if(rowByKey[key])dups++;rowByKey[key]=row;lastDataRow=row;});
   if(dups)throw new Error('WB_INNER_TARGET_DUPLICATE_KEYS:'+tab+':'+dups);
   var existing=Object.create(null),changed=[],archiveRows=[],appendRows=[],verified=Object.create(null),skipped=0;
-  rows.forEach(function(r){var k=String(r[width-1]||''),at=rowByKey[k];if(at)existing[k]=old[at-2];});
+  function readRows_(refs,label){
+    var sorted=refs.slice().sort(function(a,b){return a.row-b.row;}),out=Object.create(null),n=0;
+    while(n<sorted.length){
+      var m=n+1;while(m<sorted.length&&sorted[m].row===sorted[m-1].row+1)m++;
+      var firstRow=sorted[n].row,lastRow=sorted[m-1].row;
+      var got=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!A'+firstRow+':AR'+lastRow,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+      if(got.length!==lastRow-firstRow+1)throw new Error('WB_INNER_'+label+'_ROW_COUNT_MISMATCH:'+tab+':'+firstRow+':'+lastRow+':'+got.length);
+      for(var j=0;j<got.length;j++){var row=got[j].slice(0,width);while(row.length<width)row.push('');var key=String(row[width-1]||'');if(!key)throw new Error('WB_INNER_'+label+'_EMPTY_KEY:'+tab+':'+(firstRow+j));out[key]=row;}
+      n=m;
+    }
+    return out;
+  }
+  var wanted=rows.map(function(r){var k=String(r[width-1]||''),at=rowByKey[k];return at?{key:k,row:at}:null;}).filter(function(x){return !!x;});
+  var priorRows=readRows_(wanted,'TARGET');
+  Object.keys(priorRows).forEach(function(k){existing[k]=priorRows[k];});
   rows.forEach(function(r){
     var k=String(r[width-1]||''),at=rowByKey[k],prior=existing[k];
     if(!at){appendRows.push(r);verified[k]=r;return;}
+    if(!prior)throw new Error('WB_INNER_TARGET_ROW_MISSING:'+tab+':'+k);
     var ps=String(prior[width-4]||''),ns=String(r[width-4]||'');
     if(/^FACTUAL/.test(ps)&&!/^FACTUAL/.test(ns)){skipped++;verified[k]=prior;return;}
     var a=norm(prior),b=norm(r),same=a.slice(0,width-2).concat(a.slice(width-1)).join(String.fromCharCode(31))===b.slice(0,width-2).concat(b.slice(width-1)).join(String.fromCharCode(31));
@@ -253,9 +267,9 @@ function sellmonitorGithubWbInnerUpsertWeekApi_(spreadsheetId,headers,rows,store
     Sheets.Spreadsheets.Values.batchUpdate({valueInputOption:'RAW',data:data},spreadsheetId);
   }
   var endRow=Math.max(lastDataRow,firstAppend+appendRows.length-1);
-  var check=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!A2:AR'+Math.max(2,endRow),{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
-  items.forEach(function(x){var rb=check[x.row-2];if(!rb)throw new Error('WB_INNER_READBACK_MISSING:'+tab+':'+x.row);var a=norm(rb),b=norm(x.values);while(a.length<width)a.push('');if(a.some(function(v,k){return v!==b[k];}))throw new Error('WB_INNER_READBACK_MISMATCH:'+tab+':'+weekStart+':'+x.row);});
-  var targetRows=old.filter(function(r){return r.some(function(v){return v!==''&&v!=null;});}).length+appendRows.length;
+  var verifyRefs=items.map(function(x){return {key:String(x.values[width-1]||''),row:x.row};}),check=readRows_(verifyRefs,'READBACK');
+  items.forEach(function(x){var k=String(x.values[width-1]||''),rb=check[k];if(!rb)throw new Error('WB_INNER_READBACK_MISSING:'+tab+':'+x.row);var a=norm(rb),b=norm(x.values);if(a.some(function(v,k){return v!==b[k];}))throw new Error('WB_INNER_READBACK_MISMATCH:'+tab+':'+weekStart+':'+x.row);});
+  var targetRows=existingCount+appendRows.length;
   var rowsForDigest=rows.map(function(r){return verified[String(r[width-1]||'')];});
   var dig=rowsForDigest.slice().sort(function(a,b){return String(a[width-1]||'').localeCompare(String(b[width-1]||''));});
   var hash=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(dig.map(norm)),Utilities.Charset.UTF_8).map(function(x){var h=(x<0?x+256:x).toString(16);return h.length===1?'0'+h:h;}).join('');
