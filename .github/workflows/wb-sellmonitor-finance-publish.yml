@@ -118,6 +118,7 @@ jobs:
 
           url = "https://script.google.com/macros/s/" + os.environ["WEBAPP_DEPLOYMENT_ID"] + "/exec"
           selected_store = os.environ.get("PUBLISH_ONLY_STORE", "").strip()
+          # Recovery markers are read from the complete commit message so one store and one phase can be retried.
           resume_phase_input = os.environ.get("RESUME_PHASE", "summary").strip() or "summary"
           if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
               print("WB_SCHEDULE_SCOPE=store:" + selected_store + ";resume=recent_window_incremental", flush=True)
