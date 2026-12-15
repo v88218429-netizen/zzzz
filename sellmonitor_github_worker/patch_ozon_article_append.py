@@ -133,12 +133,18 @@ def patch_worker_text(source):
          if(sourceDayIx<0)throw new Error('WB_INNER_FACTS_SCHEMA_MISMATCH');
          buildRows=allRows.filter(function(row){var d=sellmonitorGithubWbInnerDateKey_(row[sourceDayIx],Session.getScriptTimeZone());return d&&d>=dayRangeStart&&d<=dayRangeEnd;});
        }
-       var onlyGrain=(dayMonthMatch||dayRangeMatch)?'day':(phase==='rnp_week'?'week':phase==='rnp_month'?'month':'');
+       var onlyGrain=summaryGrainMatch?summaryGrainMatch[1]:((dayMonthMatch||dayRangeMatch)?'day':(phase==='rnp_week'?'week':phase==='rnp_month'?'month':''));
        /* WB_INNER_RANGE_FILTER_V1 */
        var built=sellmonitorGithubWbInnerBuildRows_(buildRows,headers,shop,Session.getScriptTimeZone(),onlyGrain);"""
         source = replace_once(source, wb_anchor, wb_replacement, "WB_INNER_RANGE_FILTER")
         wb_marker = "WB_INNER_RANGE_FILTER_V1"
         source = source.replace("function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(", "/* " + wb_marker + " */\nfunction sellmonitorGithubPublishWbInnerPeriodsUnlocked_(", 1)
+    stale_grain = "var onlyGrain=(dayMonthMatch||dayRangeMatch)?'day':(phase==='rnp_week'?'week':phase==='rnp_month'?'month':'');"
+    fixed_grain = "var onlyGrain=summaryGrainMatch?summaryGrainMatch[1]:((dayMonthMatch||dayRangeMatch)?'day':(phase==='rnp_week'?'week':phase==='rnp_month'?'month':''));"
+    if stale_grain in source:
+        source = replace_once(source, stale_grain, fixed_grain, "WB_INNER_SUMMARY_GRAIN_FILTER")
+    elif fixed_grain not in source:
+        raise SystemExit("WB_INNER_SUMMARY_GRAIN_FILTER_ANCHOR_MISMATCH")
     if source != original:
         versions = re.findall(r"VERSION:\s*'github-worker-1\.3\.(\d+)'", source)
         if len(versions) != 1:
