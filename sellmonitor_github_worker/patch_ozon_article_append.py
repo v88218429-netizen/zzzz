@@ -31,8 +31,8 @@ def patch_worker_text(source):
         props.deleteProperty(conflictKeys[i]);
       }else if(current)props.deleteProperty(conflictKeys[i]);""", "OZON_LEASE_RECOVERY")
     source = replace_once(source,
+        "props.setProperty(leaseKey,JSON.stringify({token:token,expiresAt:now+30*60*1000,target:targetCabinet}));",
         "props.setProperty(leaseKey,JSON.stringify({token:token,startedAt:now,expiresAt:now+8*60*1000,target:targetCabinet}));",
-        "leaseProps.setProperty(leaseKey,JSON.stringify({token:leaseToken,startedAt:now,expiresAt:now+8*60*1000,target:targetStore}));",
         "OZON_LEASE_TTL")
     source = replace_once(source, """var oldViewValues=view.getRange(1,1,oldLast,oldWidth).getValues(),oldViewFormulas=view.getRange(1,1,oldLast,oldWidth).getFormulas();
       var oldView=oldViewValues.map(function(row,rowIndex){return row.map(function(value,columnIndex){return {value:value,formula:oldViewFormulas[rowIndex][columnIndex]};});});
