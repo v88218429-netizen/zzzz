@@ -5,7 +5,7 @@
  * the authorized Google adapter. Make is not part of the execution path.
  */
 const SMC_GH = Object.freeze({
-  VERSION: 'github-worker-1.3.102',
+  VERSION: 'github-worker-1.3.103',
   CONTROL_CENTER_ID: '1sW51KKwQIvB7GZKyUhukqHXAL_CxJZKL-mjKWGbZLE0',
   CLIENTS_SHEET: 'Clients',
   LOG_SHEET: 'Log',
@@ -63,25 +63,35 @@ function sellmonitorGithubEnsureTrigger_() {
     created = true;
   }
 
-  var financeFn = 'sellmonitorGithubInnerFinanceTick';
-  var financeVersion = 'inner-finance-1m-v1';
+  var financeHandlers = [
+    'sellmonitorGithubInnerFinanceTickSanych',
+    'sellmonitorGithubInnerFinanceTickAir',
+    'sellmonitorGithubInnerFinanceTickHozyayushka'
+  ];
+  var financeVersion = 'inner-finance-per-store-1m-v2';
   var financeTriggers = ScriptApp.getProjectTriggers();
-  var financeFound = null;
-  var financeMustRecreate = props.getProperty('SMC_INNER_FINANCE_TRIGGER_VERSION') !== financeVersion;
+  var financeKeep = Object.create(null), financeMustRecreate = props.getProperty('SMC_INNER_FINANCE_TRIGGER_VERSION') !== financeVersion;
+  financeHandlers.forEach(function(handler) { financeKeep[handler] = false; });
   for (var j = 0; j < financeTriggers.length; j++) {
-    if (financeTriggers[j].getHandlerFunction() !== financeFn) continue;
-    if (financeMustRecreate || financeFound) ScriptApp.deleteTrigger(financeTriggers[j]);
-    else financeFound = financeTriggers[j];
+    var handler = String(financeTriggers[j].getHandlerFunction() || '');
+    if (handler !== 'sellmonitorGithubInnerFinanceTick' && financeHandlers.indexOf(handler) < 0) continue;
+    if (financeMustRecreate || handler === 'sellmonitorGithubInnerFinanceTick' || financeKeep[handler]) {
+      ScriptApp.deleteTrigger(financeTriggers[j]);
+    } else {
+      financeKeep[handler] = true;
+    }
   }
-  var financeCreated = false;
-  if (financeMustRecreate || !financeFound) {
-    ScriptApp.newTrigger(financeFn).timeBased().everyMinutes(1).create();
-    props.setProperty('SMC_INNER_FINANCE_TRIGGER_VERSION', financeVersion);
-    financeCreated = true;
-  }
+  var financeCreated = 0;
+  financeHandlers.forEach(function(handler) {
+    if (financeMustRecreate || !financeKeep[handler]) {
+      ScriptApp.newTrigger(handler).timeBased().everyMinutes(1).create();
+      financeCreated++;
+    }
+  });
+  props.setProperty('SMC_INNER_FINANCE_TRIGGER_VERSION', financeVersion);
   return {
     ok:true,created:created,intervalMinutes:1,
-    innerFinanceCreated:financeCreated,innerFinanceIntervalMinutes:1
+    innerFinanceCreated:financeCreated,innerFinanceTriggerCount:financeHandlers.length,innerFinanceIntervalMinutes:1
   };
 }
 
@@ -125,8 +135,9 @@ function sellmonitorGithubHealth() {
   var triggerCount = triggers.filter(function(t) {
     return t.getHandlerFunction() === 'sellmonitorGithubTick';
   }).length;
+  var innerFinanceHandlers = ['sellmonitorGithubInnerFinanceTickSanych','sellmonitorGithubInnerFinanceTickAir','sellmonitorGithubInnerFinanceTickHozyayushka'];
   var innerFinanceTriggerCount = triggers.filter(function(t) {
-    return t.getHandlerFunction() === 'sellmonitorGithubInnerFinanceTick';
+    return innerFinanceHandlers.indexOf(String(t.getHandlerFunction() || '')) >= 0;
   }).length;
   var cc = SpreadsheetApp.openById(SMC_GH.CONTROL_CENTER_ID);
   var clients = cc.getSheetByName(SMC_GH.CLIENTS_SHEET);
@@ -213,7 +224,7 @@ function sellmonitorGithubHealth() {
     project_trigger_handlers:projectTriggerHandlers,
     fbs_ingest_stages: sellmonitorGithubFbsStageSnapshot_(),
     fbs_supply_stage: sellmonitorGithubFbsSupplyStageSnapshot_(),
-    trigger_ok: triggerCount === 1 && innerFinanceTriggerCount === 1
+    trigger_ok: triggerCount === 1 && innerFinanceTriggerCount === innerFinanceHandlers.length && innerFinanceHandlers.every(function(handler) { return projectTriggerHandlers.indexOf(handler) >= 0; })
   };
 }
 
@@ -317,9 +328,12 @@ function sellmonitorGithubTick() {
   }
 }
 
-function sellmonitorGithubInnerFinanceTick() {
-  // Select a store under the script lock, then serialize only that store's
-  // Sellmonitor request. A slow cabinet no longer blocks the other cabinets.
+function sellmonitorGithubInnerFinanceTickSanych() { return sellmonitorGithubInnerFinanceTick('sanych_wb'); }
+function sellmonitorGithubInnerFinanceTickAir() { return sellmonitorGithubInnerFinanceTick('air_wb'); }
+function sellmonitorGithubInnerFinanceTickHozyayushka() { return sellmonitorGithubInnerFinanceTick('hozyayushka_wb'); }
+
+function sellmonitorGithubInnerFinanceTick(requestedStoreId) {
+  // Each cabinet has its own minute trigger and lease; slow Sellmonitor calls do not serialize the others.
   var financeLock = LockService.getUserLock();
   if (!financeLock.tryLock(30000)) return {ok:true,skipped:true,reason:'shared_gateway_lock_busy'};
   var financeLeaseToken='', financeLeaseKey='', financeLeaseUntilKey='';
@@ -329,15 +343,17 @@ function sellmonitorGithubInnerFinanceTick() {
     var now=Date.now();
     // A previous global-lease worker may still be finishing during rollout.
     var legacyUntil=Number(leaseProps.getProperty('SMC_INNER_FINANCE_ACTIVE_UNTIL_MS')||0);
-    if (legacyUntil>now) return {ok:true,skipped:true,reason:'legacy_inner_finance_lease_busy'};
+    if (!requestedStoreId && legacyUntil>now) return {ok:true,skipped:true,reason:'legacy_inner_finance_lease_busy'};
     var storeIds=Object.keys(SMC_INNER_FINANCE_STORES);
     if (!storeIds.length) return {ok:true,processed:false,reason:'no_inner_finance_stores'};
+    if (requestedStoreId && storeIds.indexOf(String(requestedStoreId)) < 0) throw new Error('INNER_FINANCE_UNKNOWN_STORE:' + requestedStoreId);
     var props=leaseProps;
     var cursor=Number(props.getProperty('SMC_INNER_FINANCE_STORE_CURSOR')||0);
     if (!isFinite(cursor)||cursor<0) cursor=0;
     cursor=Math.floor(cursor)%storeIds.length;
-    for (var offset=0;offset<storeIds.length;offset++) {
-      var candidate=storeIds[(cursor+offset)%storeIds.length];
+    var candidates=requestedStoreId?[String(requestedStoreId)]:storeIds;
+    for (var offset=0;offset<candidates.length;offset++) {
+      var candidate=requestedStoreId?candidates[offset]:storeIds[(cursor+offset)%storeIds.length];
       var candidateUntilKey='SMC_INNER_FINANCE_ACTIVE_UNTIL_MS_'+candidate;
       var candidateUntil=Number(props.getProperty(candidateUntilKey)||0);
       if (candidateUntil>now) continue;
@@ -345,7 +361,7 @@ function sellmonitorGithubInnerFinanceTick() {
       cfg=SMC_INNER_FINANCE_STORES[storeId];
       financeLeaseKey='SMC_INNER_FINANCE_ACTIVE_TOKEN_'+storeId;
       financeLeaseUntilKey=candidateUntilKey;
-      props.setProperties({
+      if (!requestedStoreId) props.setProperties({
         SMC_INNER_FINANCE_STORE_CURSOR:String((cursor+offset+1)%storeIds.length)
       },false);
       financeLeaseToken=Utilities.getUuid();
@@ -3623,6 +3639,33 @@ function sellmonitorGithubInnerWeeklyReportDueAtMs_(dateKey) {
   return Date.UTC(parts[0],parts[1] - 1,parts[2] + daysUntilMonday,9,0,0,0);
 }
 
+function sellmonitorGithubInnerFinanceCoverageGaps_(cfg,startDate,endDate,minimum) {
+  var countsByDate=Object.create(null), loadedMonths=Object.create(null);
+  var current=String(startDate||''), last=String(endDate||''), min=Number(minimum||50);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(current) || !/^\d{4}-\d{2}-\d{2}$/.test(last) || current>last) throw new Error('INNER_FINANCE_COVERAGE_WINDOW_INVALID');
+  while (current<=last) {
+    var month=current.slice(0,7);
+    if (!loadedMonths[month]) {
+      var partCfg={headers:SMC_INNER_FINANCE_HEADERS,schemaVersion:SMC_INNER_FINANCE.schemaVersion,key_columns:[0,3,4,6],source:'Sellmonitor Inner product analytics',sourceKind:'SELLMONITOR_INNER_MCP'};
+      var part=sellmonitorGithubTrafficPartFile_(cfg.shopKey,'inner_finance',month,partCfg), rowsByDate=Object.create(null);
+      var sheet=part.sheet, lastRow=sheet?sheet.getLastRow():0;
+      if (lastRow>1) sheet.getRange(2,1,lastRow-1,SMC_INNER_FINANCE_HEADERS.length).getValues().forEach(function(row) {
+        if (String(row[0]||'')!==String(cfg.storeId)||String(row[38]||'')!=='FACTUAL_INNER_ANALYTICS') return;
+        var date=sellmonitorGithubInnerFinanceStoredDateKey_(row[3]),nm=String(row[6]||'').trim();
+        if (!date||!nm||date.slice(0,7)!==month) return;
+        if (!rowsByDate[date]) rowsByDate[date]=Object.create(null);
+        rowsByDate[date][nm]=true;
+      });
+      loadedMonths[month]=rowsByDate;
+    }
+    var distinct=Object.keys(loadedMonths[month][current]||{}).length;
+    countsByDate[current]=distinct;
+    current=sellmonitorGithubNextDate_(current);
+  }
+  return Object.keys(countsByDate).sort().filter(function(day) { return countsByDate[day]<min; })
+    .map(function(day) { return {date:day,factual_skus:countsByDate[day],minimum_skus:min}; });
+}
+
 function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
   var props = sellmonitorClientProperties_(cfg.spreadsheetId);
   var auth = sellmonitorGithubEnsureClientAuth_(cfg.spreadsheetId);
@@ -3659,6 +3702,7 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
   } catch (ignored) {}
   partialDates = partialDates.filter(function(d,index,all) { return all.indexOf(d) === index; }).sort();
   var now = Date.now();
+  var coverageReplay = false;
   var lastPartialReplay = Number(props.getProperty(partialReplayAtKey) || 0);
   var partialReplayIntervalMs = 6 * 60 * 60 * 1000;
   var eligiblePartialDates = partialDates.filter(function(d) {
@@ -3670,20 +3714,29 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
     dateKey = replayDate;
     isPartialReplay = true;
   } else if (dateKey > cutoff) {
-    dateKey = String(props.getProperty('SMC_INNER_FINANCE_BACKFILL_NEXT_DATE') || SMC_INNER_FINANCE.historicalStartDate);
+    var coverageStart = Utilities.formatDate(new Date(Date.parse(cutoff + 'T00:00:00Z') - 13 * 86400000),'GMT','yyyy-MM-dd');
+    var coverageMinimum = Number(cfg.minProductCount || 50);
+    var coverageGaps = sellmonitorGithubInnerFinanceCoverageGaps_(cfg,coverageStart,cutoff,coverageMinimum);
+    if (coverageGaps.length) {
+      dateKey = coverageGaps[0].date;
+      coverageReplay = true;
+    } else {
+      dateKey = String(props.getProperty('SMC_INNER_FINANCE_BACKFILL_NEXT_DATE') || SMC_INNER_FINANCE.historicalStartDate);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new Error('INNER_FINANCE_BACKFILL_DATE_INVALID');
     if (dateKey >= SMC_INNER_FINANCE.historicalEndDateExclusive) {
-      return {skipped:true,reason:'caught_up',next_date:String(props.getProperty('SMC_INNER_FINANCE_NEXT_DATE') || SMC_INNER_FINANCE.initialDate),latest_complete_date:cutoff};
+      return {skipped:true,reason:'caught_up',next_date:String(props.getProperty('SMC_INNER_FINANCE_NEXT_DATE') || SMC_INNER_FINANCE.initialDate),latest_complete_date:cutoff,coverage_checked:true,coverage_window_start:coverageStart,coverage_window_end:cutoff};
     }
     isHistorical = true;
+    }
   }
   now = Date.now();
-  var lastAttempt = Number(props.getProperty('SMC_INNER_FINANCE_LAST_ATTEMPT_MS') || 0);
+  var lastAttemptKey = 'SMC_INNER_FINANCE_LAST_ATTEMPT_MS_' + cfg.storeId;
+  var lastAttempt = Number(props.getProperty(lastAttemptKey) || 0);
   if (lastAttempt && now - lastAttempt < SMC_INNER_FINANCE.retryIntervalMs) {
     return {skipped:true,reason:'retry_cooldown',next_date:dateKey};
   }
 
-  props.setProperty('SMC_INNER_FINANCE_LAST_ATTEMPT_MS',String(now));
+  props.setProperty(lastAttemptKey,String(now));
   try {
     var nextDay = sellmonitorGithubNextDate_(dateKey);
     var data = sellmonitorGithubInnerMcpCall_(cfg.spreadsheetId,'analytics_get_product_list',{
@@ -3710,7 +3763,7 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
       var deferredAt = Date.now();
       var reportDueAt = sellmonitorGithubInnerWeeklyReportDueAtMs_(dateKey);
       if (isHistorical) props.setProperty('SMC_INNER_FINANCE_BACKFILL_NEXT_DATE',nextDay);
-      else if (!isPartialReplay) props.setProperty('SMC_INNER_FINANCE_NEXT_DATE',nextDay);
+      else if (!isPartialReplay && !coverageReplay) props.setProperty('SMC_INNER_FINANCE_NEXT_DATE',nextDay);
       if (isPartialReplay || deferredAt >= reportDueAt) props.setProperty(partialReplayAtKey,String(deferredAt));
       props.setProperty('SMC_INNER_FINANCE_LAST_ERROR','');
       props.setProperty('SMC_INNER_FINANCE_LAST_DEFERRED_AT',new Date(deferredAt).toISOString());
@@ -3739,7 +3792,7 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
       props.setProperty(partialReplayAtKey,String(Date.now()));
     }
 
-    if (!isPartialReplay) {
+    if (!isPartialReplay && !coverageReplay) {
       if (isHistorical) props.setProperty('SMC_INNER_FINANCE_BACKFILL_NEXT_DATE',nextDay);
       else props.setProperty('SMC_INNER_FINANCE_NEXT_DATE',nextDay);
     }
@@ -3753,7 +3806,7 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
     props.setProperty('SMC_INNER_FINANCE_LAST_ERROR','');
     return {
       ok:true,attempted:true,date:dateKey,next_date:String(props.getProperty('SMC_INNER_FINANCE_NEXT_DATE') || nextDay),
-      historical:isHistorical,partial_replay:isPartialReplay,partial:partial,deferred:partial,
+      historical:isHistorical,partial_replay:isPartialReplay,coverage_replay:coverageReplay,partial:partial,deferred:partial,
       reason:partial ? (Date.now() < sellmonitorGithubInnerWeeklyReportDueAtMs_(dateKey) ? 'awaiting_monday_report' : 'source_still_partial_after_monday') : '',
       source_report_due_at:partial ? new Date(sellmonitorGithubInnerWeeklyReportDueAtMs_(dateKey)).toISOString() : '',
       next_retry_at:partial ? new Date(Math.max(sellmonitorGithubInnerWeeklyReportDueAtMs_(dateKey),Date.now() + partialReplayIntervalMs)).toISOString() : '',
