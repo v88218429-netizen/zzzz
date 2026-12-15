@@ -18,6 +18,8 @@ var sameView=datesTyped&&JSON.stringify(oldHeader)===JSON.stringify(viewHeader)&
         oldMeta[0]===viewTitle[0]&&oldMeta[1]===viewDescription[0]&&oldMeta[2]===viewCoverage[0];
 if(!sameView){
         var viewArchiveId=archiveId;
+function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhase){
+var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),!!(dayMonthMatch||dayRangeMatch));
 VERSION: 'github-worker-1.3.156'
 """
         patched = patch_worker_text(source)
@@ -44,6 +46,8 @@ var sameView=datesTyped&&JSON.stringify(oldHeader)===JSON.stringify(viewHeader)&
         oldMeta[0]===viewTitle[0]&&oldMeta[1]===viewDescription[0]&&oldMeta[2]===viewCoverage[0];
 if(!sameView){
         var viewArchiveId=archiveId;
+function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhase){
+var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),!!(dayMonthMatch||dayRangeMatch));
 VERSION: 'github-worker-1.3.156'
 """
         patched = patch_worker_text(source)
