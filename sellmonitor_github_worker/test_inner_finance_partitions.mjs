@@ -126,4 +126,35 @@ assert.ok(source.includes("lookback:14}"),
 assert.ok(source.includes('DONE_PARTIAL_METADATA'),
   'queue must distinguish SKU-complete rows with incomplete card metadata');
 
+
+assert.ok(source.includes('SMC_INNER_FINANCE_ACTIVE_UNTIL_MS_'+candidate),
+  'finance lease must be scoped to one store');
+assert.ok(source.includes('all_inner_finance_store_leases_busy'),
+  'finance tick must skip only when every store owns a live lease');
+
+const financeState = new Map([
+  ['SMC_INNER_FINANCE_ACTIVE_UNTIL_MS_sanych_wb', String(Date.now()+60000)],
+  ['SMC_INNER_FINANCE_ACTIVE_UNTIL_MS_air_wb', String(Date.now()+60000)],
+  ['SMC_INNER_FINANCE_STORE_CURSOR', '0']
+]);
+let financeStore='';
+context.LockService={getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})};
+context.PropertiesService={getScriptProperties:()=>({
+  getProperty:key=>financeState.has(key)?financeState.get(key):null,
+  setProperties:(values)=>Object.entries(values).forEach(([key,value])=>financeState.set(key,String(value))),
+  setProperty:(key,value)=>financeState.set(key,String(value)),
+  deleteProperty:key=>financeState.delete(key)
+})};
+context.SpreadsheetApp={openById:()=>({}),flush:()=>{}};
+context.Utilities={getUuid:()=>'finance-test-lease'};
+context.sellmonitorGithubMaybeSyncInnerFinance_=(cfg)=>{financeStore=cfg.storeId;return{ok:true,attempted:false};};
+context.sellmonitorGithubLog_=()=>{};
+const financeTick=context.sellmonitorGithubInnerFinanceTick();
+assert.equal(financeTick.store_id,'hozyayushka_wb',
+  'a busy store lease must not block a different store finance import');
+assert.equal(financeStore,'hozyayushka_wb');
+assert.equal(financeState.has('SMC_INNER_FINANCE_ACTIVE_UNTIL_MS_hozyayushka_wb'),false,
+  'store lease must be released after the request finishes');
+assert.equal(financeState.has('SMC_INNER_FINANCE_ACTIVE_UNTIL_MS_sanych_wb'),true);
+
 console.log('INNER_FINANCE_PARTITION_FIXTURE_OK', JSON.stringify({stores:stores.length,columns:context.__headers.length}));
