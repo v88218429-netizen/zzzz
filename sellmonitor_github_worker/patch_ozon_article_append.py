@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Make Ozon article publishing incremental and recover stale writer leases."""
+from pathlib import Path
+import re
+import sys
+
+MARKER = "OZON_ARTICLE_APPEND_FAST_PATH_V1"
+
+
+def replace_once(source, old, new, label):
+    n = source.count(old)
+    if n != 1:
+        raise SystemExit(label + "_ANCHOR_MISMATCH:" + str(n))
+    return source.replace(old, new, 1)
+
+
+def patch_worker_text(source):
+    if MARKER in source:
+        return source
+    source = replace_once(source, """if(active&&Number(active.expiresAt)>now){
+        var retry=Math.max(1,Math.ceil((Number(active.expiresAt)-now)/1000)+2);
+        return busy('OZON_SUMMARY_WRITER_LOCK_BUSY',Math.min(1800,retry));
+      }""", """if(active&&Number(active.expiresAt)>now){
+        /* OZON_SUMMARY_LEASE_RECOVERY_V1 */
+        var activeStartedAt=Number(active.startedAt)||Number(active.expiresAt)-30*60*1000;
+        var safeLeaseMs=8*60*1000;
+        if(now-activeStartedAt<safeLeaseMs){
+          var retry=Math.max(1,Math.ceil((activeStartedAt+safeLeaseMs-now)/1000)+2);
+          return busy('OZON_SUMMARY_WRITER_LOCK_BUSY',Math.min(600,retry));
+        }
+        leaseProps.deleteProperty(conflictKeys[i]);
+      }else if(active)leaseProps.deleteProperty(conflictKeys[i]);""", "OZON_LEASE_RECOVERY")
+    source = replace_once(source,
+        "leaseProps.setProperty(leaseKey,JSON.stringify({token:leaseToken,expiresAt:now+30*60*1000,target:targetStore}));",
+        "leaseProps.setProperty(leaseKey,JSON.stringify({token:leaseToken,startedAt:now,expiresAt:now+8*60*1000,target:targetStore}));",
+        "OZON_LEASE_TTL")
+    source = replace_once(source, """var oldViewValues=view.getRange(1,1,oldLast,oldWidth).getValues(),oldViewFormulas=view.getRange(1,1,oldLast,oldWidth).getFormulas();
+      var oldView=oldViewValues.map(function(row,rowIndex){return row.map(function(value,columnIndex){return {value:value,formula:oldViewFormulas[rowIndex][columnIndex]};});});
+      var oldBody=oldLast>4?view.getRange(5,1,oldLast-4,12).getValues():[];""", """var oldViewValues=view.getRange(1,1,oldLast,oldWidth).getValues(),oldViewFormulas=view.getRange(1,1,oldLast,oldWidth).getFormulas();
+      var oldView=oldViewValues.map(function(row,rowIndex){return row.map(function(value,columnIndex){return {value:value,formula:oldViewFormulas[rowIndex][columnIndex]};});});
+      /* OZON_ARTICLE_APPEND_FAST_PATH_V1 */
+      var oldBody=oldLast>4?oldViewValues.slice(4).map(function(row){return row.slice(0,12);}):[];""", "OZON_ARTICLE_BODY_READ")
+    source = replace_once(source, """var sameView=datesTyped&&JSON.stringify(oldHeader)===JSON.stringify(viewHeader)&&
+        JSON.stringify(sellmonitorGithubOzonNormalizeRows_(oldBody,true))===JSON.stringify(sellmonitorGithubOzonNormalizeRows_(viewRows,true))&&
+        oldMeta[0]===viewTitle[0]&&oldMeta[1]===viewDescription[0]&&oldMeta[2]===viewCoverage[0];""", """var bodySame=datesTyped&&JSON.stringify(oldHeader)===JSON.stringify(viewHeader)&&
+        JSON.stringify(sellmonitorGithubOzonNormalizeRows_(oldBody,true))===JSON.stringify(sellmonitorGithubOzonNormalizeRows_(viewRows,true));
+      var appendOnly=oldWidth===12&&datesTyped&&JSON.stringify(oldHeader)===JSON.stringify(viewHeader)&&oldBody.length<=viewRows.length&&
+        JSON.stringify(sellmonitorGithubOzonNormalizeRows_(oldBody,true))===JSON.stringify(sellmonitorGithubOzonNormalizeRows_(viewRows.slice(0,oldBody.length),true));
+      var sameView=bodySame&&oldMeta[0]===viewTitle[0]&&oldMeta[1]===viewDescription[0]&&oldMeta[2]===viewCoverage[0];""", "OZON_ARTICLE_PREFIX")
+    source = replace_once(source, """if(!sameView){
+        var viewArchiveId=archiveId;""", """if(!sameView&&appendOnly){
+        /* OZON_ARTICLE_APPEND_FAST_PATH_V1 */
+        var viewArchiveId=archiveId,appendStart=oldBody.length,appendRows=storedViewRows.slice(appendStart);
+        if(oldMeta[0]!==viewTitle[0]||oldMeta[1]!==viewDescription[0]||oldMeta[2]!==viewCoverage[0])
+          archived+=sellmonitorGithubOzonArchive_(archive,target.name,'A1:A3',oldMeta.map(function(value){return [value];}),sourceUpdated,viewArchiveId,ozonGridAudit,[1,2,3]);
+        view.getRange(1,1,3,1).setValues([[viewTitle[0]],[viewDescription[0]],[viewCoverage[0]]]);
+        if(appendRows.length){
+          var appendFirstRow=5+appendStart;
+          sellmonitorGithubOzonEnsureRows_(view,appendFirstRow+appendRows.length-1,{stage:'article_view_append',target_range:target.name+'!A'+appendFirstRow+':L'+(appendFirstRow+appendRows.length-1)},ozonGridAudit);
+          view.getRange(appendFirstRow,1,appendRows.length,12).setValues(appendRows);
+          view.getRange(appendFirstRow,2,appendRows.length,2).setNumberFormat('dd.mm.yyyy');
+          view.getRange(appendFirstRow,7,appendRows.length,2).setNumberFormat('#,##0');
+          view.getRange(appendFirstRow,9,appendRows.length,2).setNumberFormat('#,##0.###');
+          var groupRanges=[];
+          appendRows.forEach(function(row,index){if(String(row[0]||'').indexOf('ИТОГО МАГАЗИНА ·')===0)groupRanges.push('A'+(appendFirstRow+index)+':L'+(appendFirstRow+index));});
+          if(groupRanges.length)view.getRangeList(groupRanges).setBackground('#D9EAF7').setFontColor('#17365D').setFontWeight('bold');
+        }
+        view.setFrozenRows(4);view.setHiddenGridlines(true);
+        if(view.getFilter())view.getFilter().remove();
+        view.getRange(4,1,viewRows.length+1,12).createFilter();
+      }
+      if(!sameView&&!appendOnly){
+        var viewArchiveId=archiveId;""", "OZON_ARTICLE_APPEND")
+    versions = re.findall(r"VERSION:\s*'github-worker-1\.3\.(\d+)'", source)
+    if len(versions) != 1:
+        raise SystemExit("OZON_ARTICLE_WORKER_VERSION_MISMATCH")
+    source = re.sub(r"VERSION:\s*'github-worker-1\.3\.(\d+)'",
+                    lambda m: "VERSION: 'github-worker-1.3." + str(int(m.group(1))+1) + "'",
+                    source, count=1)
+    return source
+
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: patch_ozon_article_append.py <apps-script-source-root>")
+    worker = Path(sys.argv[1]).resolve() / "SELLMONITOR_GITHUB_WORKER.gs"
+    if not worker.exists():
+        raise SystemExit("OZON_ARTICLE_WORKER_MISSING")
+    before = worker.read_text(encoding="utf-8")
+    after = patch_worker_text(before)
+    if after != before:
+        worker.write_text(after, encoding="utf-8")
+        print("OZON_ARTICLE_APPEND_FAST_PATH=patched")
+    if MARKER not in after:
+        raise SystemExit("OZON_ARTICLE_APPEND_FAST_PATH_READBACK_FAILED")
+
+
+if __name__ == "__main__":
+    main()

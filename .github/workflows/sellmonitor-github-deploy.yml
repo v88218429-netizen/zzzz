@@ -8,6 +8,7 @@ on:
       - "sellmonitor_github_worker/patch_master.py"
       - "sellmonitor_github_worker/patch_typed_values.py"
       - "sellmonitor_github_worker/patch_ozon_sku_stats.py"
+      - "sellmonitor_github_worker/patch_ozon_article_append.py"
       - "sellmonitor_github_worker/patch_content_manager.py"
       - "sellmonitor_github_worker/WB_CONTENT_MANAGER_SYNC.gs"
       - "wb_os/apps_script/WB_FBS_SUPPLY_DIRECT.gs"
@@ -339,6 +340,7 @@ jobs:
           python sellmonitor_github_worker/patch_typed_values.py /tmp/sellmonitor-gh-worker
           python sellmonitor_github_worker/patch_ozon_sku_stats.py /tmp/sellmonitor-gh-worker
           python sellmonitor_github_worker/patch_content_manager.py /tmp/sellmonitor-gh-worker
+          python sellmonitor_github_worker/patch_ozon_article_append.py /tmp/sellmonitor-gh-worker
           python - <<'PY'
           import os, re
           from pathlib import Path
