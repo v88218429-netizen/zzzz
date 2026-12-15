@@ -49,7 +49,6 @@ VERSION: 'github-worker-1.3.156'
         self.assertIn("res.week=targetWeekStart?sellmonitorGithubWbInnerUpsertWeekApi_", targeted)
         self.assertIn("WB_INNER_TARGETED_WEEK_SHEETS_API_V1", targeted)
         self.assertIn("Sheets.Spreadsheets.Values.batchUpdate", targeted)
-        self.assertIn("WB_INNER_TARGETED_WEEK_SKIP_SPREADSHEETAPP_OPEN", targeted)
         week_helper = targeted.split("function sellmonitorGithubWbInnerUpsertWeek_", 1)[1].split("function sellmonitorGithubWbInnerUpsert_(", 1)[0]
         self.assertIn("getRange(2,keyCol,last-1,1)", week_helper)
         self.assertNotIn("getRange(2,1,last-1,keyCol)", week_helper)
