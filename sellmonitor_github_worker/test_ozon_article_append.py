@@ -5,11 +5,11 @@ from patch_ozon_article_append import MARKER, patch_worker_text
 
 class OzonArticleAppendPatchTests(unittest.TestCase):
     def test_patch_adds_fast_path_and_short_lease(self):
-        source = """if(active&&Number(active.expiresAt)>now){
-        var retry=Math.max(1,Math.ceil((Number(active.expiresAt)-now)/1000)+2);
+        source = """if(current&&Number(current.expiresAt)>now){
+        var retry=Math.max(1,Math.ceil((Number(current.expiresAt)-now)/1000)+2);
         return busy('OZON_SUMMARY_WRITER_LOCK_BUSY',Math.min(1800,retry));
       }
-leaseProps.setProperty(leaseKey,JSON.stringify({token:leaseToken,expiresAt:now+30*60*1000,target:targetStore}));
+props.setProperty(leaseKey,JSON.stringify({token:token,expiresAt:now+30*60*1000,target:targetCabinet}));
 var oldViewValues=view.getRange(1,1,oldLast,oldWidth).getValues(),oldViewFormulas=view.getRange(1,1,oldLast,oldWidth).getFormulas();
       var oldView=oldViewValues.map(function(row,rowIndex){return row.map(function(value,columnIndex){return {value:value,formula:oldViewFormulas[rowIndex][columnIndex]};});});
       var oldBody=oldLast>4?view.getRange(5,1,oldLast-4,12).getValues():[];
@@ -29,11 +29,11 @@ VERSION: 'github-worker-1.3.156'
         self.assertIn("VERSION: 'github-worker-1.3.157'", patched)
 
     def test_patch_is_idempotent(self):
-        source = """if(active&&Number(active.expiresAt)>now){
-        var retry=Math.max(1,Math.ceil((Number(active.expiresAt)-now)/1000)+2);
+        source = """if(current&&Number(current.expiresAt)>now){
+        var retry=Math.max(1,Math.ceil((Number(current.expiresAt)-now)/1000)+2);
         return busy('OZON_SUMMARY_WRITER_LOCK_BUSY',Math.min(1800,retry));
       }
-leaseProps.setProperty(leaseKey,JSON.stringify({token:leaseToken,expiresAt:now+30*60*1000,target:targetStore}));
+props.setProperty(leaseKey,JSON.stringify({token:token,expiresAt:now+30*60*1000,target:targetCabinet}));
 var oldViewValues=view.getRange(1,1,oldLast,oldWidth).getValues(),oldViewFormulas=view.getRange(1,1,oldLast,oldWidth).getFormulas();
       var oldView=oldViewValues.map(function(row,rowIndex){return row.map(function(value,columnIndex){return {value:value,formula:oldViewFormulas[rowIndex][columnIndex]};});});
       var oldBody=oldLast>4?view.getRange(5,1,oldLast-4,12).getValues():[];
