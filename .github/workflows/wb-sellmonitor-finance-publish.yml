@@ -277,7 +277,7 @@ jobs:
                       details = json.dumps(result, ensure_ascii=False).lower()
                       retryable = any(marker in details for marker in (
                           "timed out", "timeout", "remote end closed", "connection reset",
-                          "connection refused", "temporarily unavailable", "service spreadsheets",
+                          "connection refused", "temporarily unavailable", "service is currently unavailable", "service spreadsheets",
                           "429", "too many requests", "rate limit", "lock_busy", "502", "503", "504", "empty response",
                       ))
                       if retryable and attempt < 4:
@@ -489,7 +489,7 @@ jobs:
                   "connection reset", "connectionreseterror", "connection refused",
                   "jsondecodeerror", "empty response", "lock_busy", "gate_busy",
                   "http_408", "http_425", "http_429", "http_500", "http_502",
-                  "http_503", "http_504", "rate limit", "temporarily unavailable",
+                  "http_503", "http_504", "rate limit", "temporarily unavailable", "service is currently unavailable",
                   "service spreadsheets", "urlerror", "httpexception",
               )
               failure_class = "transient" if any(marker in failure_text for marker in transient_failure_markers) else "nontransient"
