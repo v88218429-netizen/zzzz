@@ -165,8 +165,15 @@ jobs:
               recent_months = {today.strftime("%Y_%m"), previous_month.strftime("%Y_%m")}
               months = [p for p in months if p.removeprefix("rnp_day_") in recent_months]
               print("WB_SCHEDULE_INCREMENTAL=lookback_days:14;from:" + schedule_cutoff.isoformat() + ";air_months:" + ",".join(sorted(recent_months)), flush=True)
-          # One grain-level weekly publish is bounded and was readback-verified for all three stores.
-          # Range-per-week calls timed out on the first week even though the full weekly phase completed.
+          # Publish each Monday-Sunday summary separately; the worker reads only those seven dates.
+          summary_week_phases = []
+          summary_week_cursor = date(2026, 8, 31)
+          while summary_week_cursor <= today:
+              summary_week_phases.append("summary_week_" + summary_week_cursor.strftime("%Y_%m_%d"))
+              summary_week_cursor += timedelta(days=7)
+          if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+              summary_cutoff = today - timedelta(days=13)
+              summary_week_phases = [p for p in summary_week_phases if date.strptime(p[len("summary_week_"):], "%Y_%m_%d") >= summary_cutoff]
           week_phases = ["rnp_week"]
           # Convert checkpoints written by the earlier per-week runner to the current grain-level phase.
           if resume_phase.startswith("rnp_week_"):
@@ -181,12 +188,10 @@ jobs:
                   output_file.write("resume_store=" + str(store_id) + "\n")
                   output_file.write("resume_phase=" + str(phase) + "\n")
 
-          if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-              recent_summary_cutoff = today - timedelta(days=13)
-              summary_week_phases = [p for p in summary_week_phases if date.strptime(p[len("summary_week_"):], "%Y_%m_%d") >= recent_summary_cutoff]
           for store_index, store_id in enumerate(expected):
               daily_phases = hozyayushka_chunks if store_id == "hozyayushka_wb" else sanych_chunks
-              summary_phases = [f"summary_{grain}_{month.removeprefix('rnp_day_')}" for grain in ("week", "month", "day") for month in months]
+              monthly_summary_phases = [f"summary_{grain}_{month.removeprefix('rnp_day_')}" for grain in ("month", "day") for month in months]
+              summary_phases = [*summary_week_phases, *monthly_summary_phases]
               all_phases = [*summary_phases, *daily_phases, *week_phases, "rnp_month", "dashboard"]
               store_result = {"store_id": store_id}
               candidate_resume_phase = resume_phase
