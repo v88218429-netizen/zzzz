@@ -942,8 +942,12 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
             worker_text = worker_text.replace(log_status_anchor, """/* INNER_FINANCE_PARTIAL_STATUS_V1 */
         sync.partial === true ? 'PARTIAL' : (sync.ok ? 'DONE' : 'ERROR'),sync.ok ? sync.date : sync.error,sync""", 1)
         else:
-            existing_status_anchor = "      var syncStatus = sync.ok === false ? 'ERROR' : sync.deferred ? 'WAITING_SOURCE' : sync.partial ? 'PARTIAL' : 'DONE';"
-            if worker_text.count(existing_status_anchor) != 1:
+            existing_status_anchors = [
+                "      var syncStatus = sync.ok === false ? 'ERROR' : sync.deferred ? 'WAITING_SOURCE' : sync.partial ? 'PARTIAL' : 'DONE';",
+                "      var syncStatus=sync.ok===false?'ERROR':sync.deferred?'WAITING_SOURCE':sync.partial?'PARTIAL':'DONE';"
+            ]
+            existing_status_anchor = next((anchor for anchor in existing_status_anchors if worker_text.count(anchor) == 1), "")
+            if not existing_status_anchor or sum(worker_text.count(anchor) for anchor in existing_status_anchors) != 1:
                 raise SystemExit("INNER_FINANCE_PARTIAL_LOG_STATUS_ANCHOR_MISMATCH")
             log_block_anchor = "    if (sync.attempted) {"
             if worker_text.count(log_block_anchor) != 1:
