@@ -216,9 +216,23 @@ function sellmonitorGithubWbInnerUpsertWeekApi_(spreadsheetId,headers,rows,store
   var rowCount=Number(target.gridProperties&&target.gridProperties.rowCount)||1000;
   if(Number(target.gridProperties&&target.gridProperties.columnCount)<width)throw new Error('WB_INNER_TARGET_WIDTH_MISMATCH:'+tab);
   var q="'"+tab.replace(/'/g,"''")+"'",aq="'"+archiveTab.replace(/'/g,"''")+"'";
-  var hr=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!A1:AR1',{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+  var fallbackSheet=null,readFallbacks=0;
+  /* WB_INNER_SHEETS_API_READ_FALLBACK_V1 */
+  function readValues_(range,startRow,startColumn,numRows,numColumns,label){
+    try{return Sheets.Spreadsheets.Values.get(spreadsheetId,range,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];}
+    catch(apiError){
+      try{
+        if(!fallbackSheet){var fallbackBook=SpreadsheetApp.openById(spreadsheetId);fallbackSheet=fallbackBook.getSheetByName(tab);if(!fallbackSheet)throw new Error('WB_INNER_TARGET_TAB_MISSING:'+tab);}
+        var values=fallbackSheet.getRange(startRow,startColumn,numRows,numColumns).getValues();
+        readFallbacks++;
+        console.log('WB_INNER_SHEETS_API_READ_FALLBACK=tab:'+tab+';label:'+label+';reason:'+String(apiError).slice(0,240));
+        return values;
+      }catch(fallbackError){throw new Error('WB_INNER_READ_FAILED:'+label+';sheets_api='+String(apiError).slice(0,240)+';spreadsheet_app='+String(fallbackError).slice(0,240));}
+    }
+  }
+  var hr=readValues_(q+'!A1:AR1',1,1,1,width,'HEADER');
   if(!hr.length||headers.some(function(h,i){return String(hr[0][i]||'')!==String(h);}))throw new Error('WB_INNER_TARGET_SCHEMA_MISMATCH:'+tab);
-  var rawKeys=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!AR2:AR'+rowCount,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+  var rawKeys=readValues_(q+'!AR2:AR'+rowCount,2,width,Math.max(0,rowCount-1),1,'KEYS');
   function serial(v){return v instanceof Date?v.getTime()/86400000+25569:v;}
   function norm(v){return v.map(function(x){return x==null?'':serial(x);});}
   var rowByKey=Object.create(null),lastDataRow=1,existingCount=0,dups=0;
@@ -230,7 +244,7 @@ function sellmonitorGithubWbInnerUpsertWeekApi_(spreadsheetId,headers,rows,store
     while(n<sorted.length){
       var m=n+1;while(m<sorted.length&&sorted[m].row===sorted[m-1].row+1)m++;
       var firstRow=sorted[n].row,lastRow=sorted[m-1].row;
-      var got=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!A'+firstRow+':AR'+lastRow,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+      var got=readValues_(q+'!A'+firstRow+':AR'+lastRow,firstRow,1,lastRow-firstRow+1,width,label);
       if(got.length!==lastRow-firstRow+1)throw new Error('WB_INNER_'+label+'_ROW_COUNT_MISMATCH:'+tab+':'+firstRow+':'+lastRow+':'+got.length);
       for(var j=0;j<got.length;j++){var row=got[j].slice(0,width);while(row.length<width)row.push('');var key=String(row[width-1]||'');if(!key)throw new Error('WB_INNER_'+label+'_EMPTY_KEY:'+tab+':'+(firstRow+j));out[key]=row;}
       n=m;
@@ -274,7 +288,7 @@ function sellmonitorGithubWbInnerUpsertWeekApi_(spreadsheetId,headers,rows,store
   var rowsForDigest=rows.map(function(r){return verified[String(r[width-1]||'')];});
   var dig=rowsForDigest.slice().sort(function(a,b){return String(a[width-1]||'').localeCompare(String(b[width-1]||''));});
   var hash=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(dig.map(norm)),Utilities.Charset.UTF_8).map(function(x){var h=(x<0?x+256:x).toString(16);return h.length===1?'0'+h:h;}).join('');
-  return {sheet:tab,rows:targetRows,new_rows:appendRows.length,changed_rows:changed.length,archived_rows:archiveRows.length,skipped_incomplete_rows:skipped,verified:rowsForDigest.length,min:weekStart,max:sellmonitorGithubWbInnerAddDays_(weekStart,6),sha256:hash,writer:'Sheets.Values.batchUpdate'};
+  return {sheet:tab,rows:targetRows,new_rows:appendRows.length,changed_rows:changed.length,archived_rows:archiveRows.length,skipped_incomplete_rows:skipped,verified:rowsForDigest.length,min:weekStart,max:sellmonitorGithubWbInnerAddDays_(weekStart,6),sha256:hash,writer:readFallbacks?'SpreadsheetApp.read+Sheets.Values.batchUpdate':'Sheets.Values.batchUpdate',read_fallbacks:readFallbacks};
 }
 """
             if api_marker not in source:
