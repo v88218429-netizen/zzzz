@@ -418,6 +418,7 @@ function sellmonitorGithubQueueSlot_(ss, q) {
   return reusable.row;
 }
 
+/* SELLMONITOR_CATALOG_REPAIR_LIVE_ACCEPTANCE_V1 */
 function sellmonitorGithubRefreshInnerCatalog_(ss, storeId) {
   var fin = ss.getSheetByName('84_Финансы_периоды');
   var raw = ss.getSheetByName('90_RAW_finance');
