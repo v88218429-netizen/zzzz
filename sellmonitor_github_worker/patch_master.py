@@ -2752,6 +2752,72 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
         print("INNER_FINANCE_STORE_SELECTOR=patched")
     else:
         raise SystemExit("INNER_CATALOG_REPAIR_TEMPLATE_MISSING")
+    # Bound weekly summary reads and writes to one exact Monday-Sunday interval.
+    exact_week_marker = "WB_SUMMARY_EXACT_WEEK_V2"
+    if exact_week_marker not in worker_text:
+        regex_old = "var summaryPeriodMatch=phase.match(/^summary_(day|week|month)_(\\d{4})_(\\d{2})$/);"
+        regex_new = "var summaryPeriodMatch=phase.match(/^summary_(day|week|month)_(\\d{4})_(\\d{2})(?:_(\\d{2}))?$/);"
+        if worker_text.count(regex_old) != 1:
+            raise SystemExit("WB exact-week phase regex anchor mismatch")
+        worker_text = worker_text.replace(regex_old, regex_new, 1)
+
+        source_old = """          if(summaryPeriodMatch[1]!=='week')return period.indexOf(targetMonth)===0;
+          var yearNumber=Number(summaryPeriodMatch[2]),monthNumber=Number(summaryPeriodMatch[3]);
+          var previousMonth=Utilities.formatDate(new Date(Date.UTC(yearNumber,monthNumber-2,1)),'UTC','yyyy-MM');
+          var nextMonth=Utilities.formatDate(new Date(Date.UTC(yearNumber,monthNumber,1)),'UTC','yyyy-MM');
+          return period>=previousMonth&&period<=nextMonth;"""
+        source_new = """          if(summaryPeriodMatch[1]!=='week'||!summaryPeriodMatch[4])return period.indexOf(targetMonth)===0;
+          var weekStart=summaryPeriodMatch[2]+'-'+summaryPeriodMatch[3]+'-'+summaryPeriodMatch[4];
+          var weekEnd=sellmonitorGithubWbInnerAddDays_(weekStart,6);
+          var firstMonth=weekStart.slice(0,7),lastMonth=weekEnd.slice(0,7),sourceMonth=period.slice(0,7);
+          return /^\\d{4}-\\d{2}$/.test(sourceMonth)&&sourceMonth>=firstMonth&&sourceMonth<=lastMonth;"""
+        if worker_text.count(source_old) != 1:
+            raise SystemExit("WB exact-week source selection anchor mismatch")
+        worker_text = worker_text.replace(source_old, source_new, 1)
+
+        upsert_old = """        var targetWeekPrefix=summaryPeriodMatch?summaryPeriodMatch[2]+'-'+summaryPeriodMatch[3]:'';
+        var summaryWeekRows=summaryPeriodMatch?built.week.filter(function(row){return String(row[1]||'').slice(0,7)===targetWeekPrefix;}):built.week;"""
+        upsert_new = """        var targetWeekStart=summaryPeriodMatch&&summaryPeriodMatch[4]?summaryPeriodMatch[2]+'-'+summaryPeriodMatch[3]+'-'+summaryPeriodMatch[4]:'';
+        var summaryWeekRows=targetWeekStart?built.week.filter(function(row){return String(row[1]||'').slice(0,10)===targetWeekStart;}):(summaryPeriodMatch?built.week.filter(function(row){return String(row[1]||'').slice(0,7)===summaryPeriodMatch[2]+'-'+summaryPeriodMatch[3];}):built.week);"""
+        if worker_text.count(upsert_old) != 1:
+            raise SystemExit("WB exact-week upsert anchor mismatch")
+        worker_text = worker_text.replace(upsert_old, upsert_new, 1)
+
+        builder_old = "var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),summaryGrainMatch?summaryGrainMatch[1]:!!(dayMonthMatch||dayRangeMatch));"
+        builder_new = """/* WB_SUMMARY_EXACT_WEEK_V2 */
+      var exactWeekStart=summaryPeriodMatch&&summaryPeriodMatch[1]==='week'&&summaryPeriodMatch[4]?summaryPeriodMatch[2]+'-'+summaryPeriodMatch[3]+'-'+summaryPeriodMatch[4]:'';
+      var exactWeekEnd=exactWeekStart?sellmonitorGithubWbInnerAddDays_(exactWeekStart,6):'';
+      if(exactWeekStart){
+        var exactWeekDate=new Date(exactWeekStart+'T00:00:00Z');
+        if(!isFinite(exactWeekDate.getTime())||exactWeekDate.getUTCDay()!==1||Utilities.formatDate(exactWeekDate,'UTC','yyyy-MM-dd')!==exactWeekStart)throw new Error('WB_INNER_WEEK_PHASE_NOT_MONDAY:'+phase);
+      }
+      var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),summaryGrainMatch?summaryGrainMatch[1]:!!(dayMonthMatch||dayRangeMatch),exactWeekStart,exactWeekEnd);"""
+        if worker_text.count(builder_old) != 1:
+            raise SystemExit("WB exact-week builder call anchor mismatch")
+        worker_text = worker_text.replace(builder_old, builder_new, 1)
+
+        builder_sig_old = "function sellmonitorGithubWbInnerBuildRows_(sourceRows,headers,storeId,tz,onlyGrain){"
+        builder_sig_new = "function sellmonitorGithubWbInnerBuildRows_(sourceRows,headers,storeId,tz,onlyGrain,onlyPeriodStart,onlyPeriodEnd){"
+        if worker_text.count(builder_sig_old) != 1:
+            raise SystemExit("WB exact-week builder signature anchor mismatch")
+        worker_text = worker_text.replace(builder_sig_old, builder_sig_new, 1)
+        row_filter_old = "if(!day||!nm||shop!==storeId)return;"
+        row_filter_new = "if(!day||!nm||shop!==storeId||(onlyPeriodStart&&(day<onlyPeriodStart||day>onlyPeriodEnd)))return;"
+        if worker_text.count(row_filter_old) != 1:
+            raise SystemExit("WB exact-week row filter anchor mismatch")
+        worker_text = worker_text.replace(row_filter_old, row_filter_new, 1)
+
+        versions = re.findall(r"VERSION:\s*'github-worker-(\d+)\.(\d+)\.(\d+)'", worker_text)
+        if len(versions) != 1:
+            raise SystemExit("WB exact-week version anchor mismatch")
+        major, minor, patch = (int(value) for value in versions[0])
+        old_version = ".".join(str(value) for value in (major, minor, patch))
+        new_version = ".".join(str(value) for value in (major, minor, patch + 1))
+        version_anchor = "VERSION: 'github-worker-" + old_version + "'"
+        if worker_text.count(version_anchor) != 1:
+            raise SystemExit("WB exact-week version replacement mismatch")
+        worker_text = worker_text.replace(version_anchor, "VERSION: 'github-worker-" + new_version + "'", 1)
+        print("WB_SUMMARY_EXACT_WEEK=patched")
     worker.write_text(worker_text, encoding="utf-8")
     print("WORKER_TRIGGER_REFRESH_V2=patched")
 candidates = []
