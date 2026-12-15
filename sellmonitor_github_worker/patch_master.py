@@ -2712,6 +2712,16 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
             raise SystemExit("INNER_FINANCE_COVERAGE_LIVE_ANCHOR_MISSING")
         print("INNER_FINANCE_PER_STORE_LEASE=patched")
         print("INNER_FINANCE_ARCHIVE_COVERAGE_RECONCILIATION=patched")
+        board_target = "function sellmonitorGithubSyncCoverageBoard_(ss, storeId) {"
+        board_end_target = "\nfunction sellmonitorGithubEnsureOperationalHistory_(ss, q) {"
+        board_live_start = worker_text.find(board_target)
+        board_template_start = template_text.find(board_target)
+        board_live_end = worker_text.find(board_end_target, board_live_start if board_live_start >= 0 else 0)
+        board_template_end = template_text.find(board_end_target, board_template_start)
+        if min(board_live_start, board_template_start, board_live_end, board_template_end) < 0:
+            raise SystemExit("INNER_COVERAGE_BOARD_ANCHOR_MISSING")
+        worker_text = worker_text[:board_live_start] + template_text[board_template_start:board_template_end] + worker_text[board_live_end:]
+        print("INNER_COVERAGE_BOARD_CATALOG_RECONCILIATION=patched")
         sync_target = "function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {"
         sync_end_target = "\nfunction sellmonitorGithubWriteWbTrafficPartitions_("
         sync_live_start = worker_text.find(sync_target)
