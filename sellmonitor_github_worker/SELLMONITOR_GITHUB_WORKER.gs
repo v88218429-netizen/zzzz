@@ -1,3 +1,4 @@
+// [inner-finance-tick] invoke one store-scoped archive reconciliation after deployment
 /**
  * Sellmonitor GitHub Central Worker v1.3.82
  * FBS live-source inspection requested through GitHub.
