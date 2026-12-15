@@ -475,7 +475,7 @@ function sellmonitorGithubRefreshInnerCatalog_(ss, storeId) {
   if (prod.getLastRow() > 1) {
     prod.getRange(2,2,prod.getLastRow()-1,26).getValues().forEach(function(r) {
       var nm=String(r[0] || '').trim();
-      if (nm) { old[nm]={ops:r.slice(20,26),seller:String(r[19] || '')}; addSku(nm,r[19]); }
+      if (nm) { old[nm]={title:String(r[1] || ''),ops:r.slice(20,26),seller:String(r[19] || '')}; addSku(nm,r[19]); }
     });
   }
 
