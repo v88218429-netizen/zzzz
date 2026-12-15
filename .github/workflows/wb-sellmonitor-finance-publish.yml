@@ -67,7 +67,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PUBLISH_ONLY_STORE: ${{ matrix.store }}
       RESUME_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_attempt || '0' }}
-      RESUME_PHASE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_phase || github.event_name == 'push' && format('push:{0}', github.event.head_commit.message) || github.event_name == 'workflow_run' && format('push:{0}', github.event.workflow_run.head_commit.message) || 'summary_week' }}
+      RESUME_PHASE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_phase || github.event_name == 'push' && format('push:{0}', github.event.head_commit.message) || github.event_name == 'workflow_run' && format('push:{0}', github.event.workflow_run.head_commit.message) || 'summary' }}
     steps:
       - name: Select this store for the event
         id: scope
@@ -129,7 +129,7 @@ jobs:
           else:
               resume_phase = resume_phase_input
           if resume_phase == "summary":
-              resume_phase = "summary_week"
+              resume_phase = "summary"
           expected = (selected_store,) if selected_store in ("air_wb", "hozyayushka_wb", "sanych_wb") else ("air_wb", "hozyayushka_wb", "sanych_wb")
           today = date.today()
           end_year, end_month = today.year, today.month
@@ -185,20 +185,20 @@ jobs:
 
           for store_index, store_id in enumerate(expected):
               daily_phases = hozyayushka_chunks if store_id == "hozyayushka_wb" else sanych_chunks if store_id == "sanych_wb" else months
-              all_phases = ["summary_week", "summary_month", "summary_day", *daily_phases, *week_phases, "rnp_month", "dashboard"]
+              all_phases = ["summary", *daily_phases, *week_phases, "rnp_month", "dashboard"]
               store_result = {"store_id": store_id}
               candidate_resume_phase = resume_phase
               if store_id in ("sanych_wb", "hozyayushka_wb"):
                   legacy_daily = re.fullmatch(r"rnp_day_(\\d{4})_(\\d{2})", candidate_resume_phase)
                   if legacy_daily:
                       candidate_resume_phase = f"rnp_day_{legacy_daily.group(1)}_{legacy_daily.group(2)}_01_07"
-              phase_checkpoint = candidate_resume_phase if candidate_resume_phase in all_phases else "summary_week"
+              phase_checkpoint = candidate_resume_phase if candidate_resume_phase in all_phases else "summary"
               checkpoint_index = all_phases.index(phase_checkpoint)
               completed_phases = all_phases[:checkpoint_index]
               # Re-read the compact summary, then continue from the last phase whose readback was confirmed.
               # Earlier phases are only trusted when the recovery job derived this checkpoint from the completed log.
-              summary_phases = all_phases[:3]
-              phases = all_phases if checkpoint_index == 0 else (summary_phases + all_phases[max(3, checkpoint_index):])
+              summary_phases = all_phases[:1]
+              phases = all_phases if checkpoint_index == 0 else (summary_phases + all_phases[max(1, checkpoint_index):])
               prior_rnp = [p for p in completed_phases if p.startswith("rnp_")]
               if prior_rnp:
                   store_result["rnp"] = {}
@@ -446,12 +446,8 @@ jobs:
                   for e in errors
               )
               if store_id in expected and missing_state and not has_phase_error:
-                  if "summary.day" in missing_state:
-                      incomplete_phase = "summary_day"
-                  elif "summary.week" in missing_state:
-                      incomplete_phase = "summary_week"
-                  elif "summary.month" in missing_state:
-                      incomplete_phase = "summary_month"
+                   if any(state.startswith("summary.") for state in missing_state):
+                       incomplete_phase = "summary"
                   elif "rnp.day" in missing_state:
                       incomplete_phase = daily_phases[0] if daily_phases else "rnp_week"
                   elif "rnp.week" in missing_state:
@@ -468,11 +464,11 @@ jobs:
                       verified.append(store_result)
                       print("STORE=" + store_id + " OK=yes SOURCE_ROWS=" + str(store_result["source_rows"]) + " SOURCE_PERIOD=" + str(store_result["source_min"]) + ".." + str(store_result["source_max"]) + " DASHBOARD_OK=yes", flush=True)
                       if store_index + 1 < len(expected):
-                          checkpoint_resume(expected[store_index + 1], "summary_day")
+                          checkpoint_resume(expected[store_index + 1], "summary")
                       else:
                           checkpoint_resume(store_id, "complete")
           if errors or len(verified) != len(expected):
-              retry_phase = failed_phases[0][1] if failed_phases else "summary_day"
+              retry_phase = failed_phases[0][1] if failed_phases else "summary"
               retry_store = failed_phases[0][0] if failed_phases else (expected[0] if expected else "all")
               failure_text = " ".join(str(error) for error in errors).lower()
               transient_failure_markers = (
@@ -563,7 +559,7 @@ jobs:
                   if m == 13:
                       y, m = y + 1, 1
               weekly = ["rnp_week"]
-              return ["summary_day", "summary_week", "summary_month", *daily, *weekly, "rnp_month", "dashboard"]
+              return ["summary", *daily, *weekly, "rnp_month", "dashboard"]
           # Matrix legs publish independently. Retry only failed shops and
           # derive the longest wait from every failed leg before dispatching.
           recovery_stores = ["all"]
