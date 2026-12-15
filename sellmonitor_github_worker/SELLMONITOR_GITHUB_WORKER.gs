@@ -424,7 +424,18 @@ function sellmonitorGithubRefreshInnerCatalog_(ss, storeId) {
   var prod = ss.getSheetByName('04_Товары');
   if (!fin || !raw || !prod) throw new Error('Inner catalog: required sheets missing');
 
-  var universe = {}, lr = fin.getLastRow(), chunk = 2500;
+  // Каталог строится из всех доступных фактов: финансов, дневного свода,
+  // текущей выгрузки карточек и уже заведённых SKU. Финансы не являются
+  // условием существования товара.
+  var universe = {}, latest = {}, rawLatest = {}, chunk = 2500;
+  function addSku(nm, seller) {
+    nm = String(nm || '').trim();
+    if (!/^\d+$/.test(nm)) return;
+    var u = universe[nm] || (universe[nm] = {nm:nm, seller:''});
+    if (seller && !u.seller) u.seller = String(seller);
+  }
+
+  var lr = fin.getLastRow();
   for (var st = 2; st <= lr; st += chunk) {
     var n = Math.min(chunk, lr - st + 1);
     var a = fin.getRange(st,1,n,8).getValues();
@@ -432,95 +443,125 @@ function sellmonitorGithubRefreshInnerCatalog_(ss, storeId) {
     for (var i=0; i<n; i++) {
       if (String(a[i][0] || '') !== String(storeId)) continue;
       if (String(trust[i][0] || '') !== 'FACTUAL_INNER_ANALYTICS') continue;
-      var nm = String(a[i][6] || '').trim();
-      if (!/^\d+$/.test(nm)) continue;
-      var u = universe[nm] || (universe[nm] = {nm:nm, seller:''});
-      if (a[i][7]) u.seller = String(a[i][7]);
+      addSku(a[i][6], a[i][7]);
     }
   }
-  var ids = Object.keys(universe);
-  if (!ids.length) throw new Error('Inner catalog: trusted finance universe empty ' + storeId);
 
-  var need = {};
-  ids.forEach(function(x){ need[x]=1; });
-  var latest = {}, rr = raw.getLastRow(), scanned = 0;
-  var maxScan = Math.min(Math.max(2000, ids.length * 8), 8000);
-  while (rr > 1 && scanned < maxScan && Object.keys(latest).length < ids.length) {
-    var count = Math.min(250, rr - 1, maxScan - scanned);
-    var start = rr - count + 1;
-    var vals = raw.getRange(start,1,count,11).getValues();
-    for (var j=count-1; j>=0; j--) {
-      var r = vals[j], nm = String(r[7] || '').trim();
-      if (!need[nm] || latest[nm]) continue;
-      if (String(r[0] || '') !== 'inner_product_list') continue;
-      if (String(r[4] || '') !== 'FACTUAL_INNER_ANALYTICS') continue;
-      if (String(r[5] || '').indexOf('|' + storeId + '|') < 0) continue;
-      var obj = {};
-      try { obj = JSON.parse(String(r[10] || '{}')); } catch (e) {}
-      latest[nm] = {o:obj, sync:r[2], seller:String(r[8] || '')};
+  var centralCfg = SMC_WB_INNER_SUMMARY_V1.stores[String(storeId || '')];
+  if (centralCfg && centralCfg.id) {
+    try {
+      var central = SpreadsheetApp.openById(centralCfg.id);
+      var day = central.getSheetByName(SMC_WB_INNER_SUMMARY_V1.tabs.day);
+      if (day && day.getLastRow() > 1) {
+        var headers = day.getRange(1,1,1,day.getLastColumn()).getDisplayValues()[0];
+        var nmIx = headers.indexOf('nmId'), sellerIx = headers.indexOf('seller_article');
+        if (nmIx >= 0) {
+          for (var ds=2; ds<=day.getLastRow(); ds+=chunk) {
+            var dn=Math.min(chunk,day.getLastRow()-ds+1);
+            day.getRange(ds,1,dn,day.getLastColumn()).getValues().forEach(function(r) {
+              addSku(r[nmIx], sellerIx>=0 ? r[sellerIx] : '');
+            });
+          }
+        }
+      }
+    } catch (centralError) {
+      // Central archive may be temporarily unavailable; finance/raw/existing
+      // sources remain usable. Do not mask failures from the required workbook.
+      console.warn('Inner catalog central universe unavailable: ' + String(centralError).slice(0,180));
     }
-    scanned += count;
-    rr = start - 1;
   }
 
   var old = {};
   if (prod.getLastRow() > 1) {
     prod.getRange(2,2,prod.getLastRow()-1,26).getValues().forEach(function(r) {
-      var nm = String(r[0] || '').trim();
-      if (nm) old[nm] = {ops:r.slice(20,26)};
+      var nm=String(r[0] || '').trim();
+      if (nm) { old[nm]={ops:r.slice(20,26),seller:String(r[19] || '')}; addSku(nm,r[19]); }
     });
   }
 
-  var items = ids.map(function(nm) {
-    var l = latest[nm] || {o:{},seller:''}, o = l.o || {}, u = universe[nm];
-    var stock = o.stock && o.stock.count != null ? Number(o.stock.count) : '';
-    var title = String(o.name || u.seller || ('SKU ' + nm));
-    var seller = String(o.supplierArticle || l.seller || u.seller || '');
-    var category = String(o.subjectName || o.categoryName || '');
-    var status = latest[nm] ? (stock !== '' && stock <= 0 ? 'Нет остатка' : 'В продаже') : 'Архив';
-    var buy = o.commonOrdersStat && o.commonOrdersStat.soldOrdersPercent != null
-      ? Number(o.commonOrdersStat.soldOrdersPercent) / 100 : '';
+  // Product-list rows are themselves a factual source of SKU identity. Scan a
+  // bounded recent window but collect all stores' IDs matching this store.
+  var rr=raw.getLastRow(), scanned=0, maxScan=20000, batch=500;
+  while (rr>1 && scanned<maxScan) {
+    var count=Math.min(batch,rr-1,maxScan-scanned), rawStart=rr-count+1;
+    var vals=raw.getRange(rawStart,1,count,11).getValues();
+    for (var j=count-1;j>=0;j--) {
+      var r=vals[j];
+      if (String(r[0] || '')!=='inner_product_list'
+          || String(r[4] || '')!=='FACTUAL_INNER_ANALYTICS'
+          || String(r[5] || '').indexOf('|' + storeId + '|')<0) continue;
+      var nm=String(r[7] || '').trim();
+      if (!/^\d+$/.test(nm)) continue;
+      addSku(nm,r[8]);
+      if (rawLatest[nm]) continue;
+      var obj={};
+      try { obj=JSON.parse(String(r[10] || '{}')); } catch(e) {}
+      rawLatest[nm]={o:obj,sync:r[2],seller:String(r[8] || '')};
+    }
+    scanned+=count; rr=rawStart-1;
+  }
+  Object.keys(rawLatest).forEach(function(nm){latest[nm]=rawLatest[nm];});
+
+  var ids=Object.keys(universe).sort(function(a,b){return Number(a)-Number(b);});
+  if (!ids.length) throw new Error('Inner catalog: verified SKU universe empty ' + storeId);
+
+  var items=ids.map(function(nm) {
+    var l=latest[nm] || {o:{},seller:''}, o=l.o || {}, u=universe[nm];
+    var stock=o.stock && o.stock.count!=null ? Number(o.stock.count) : '';
+    var title=String(o.name || u.seller || (old[nm] && old[nm].title) || ('SKU ' + nm));
+    var seller=String(o.supplierArticle || l.seller || u.seller || (old[nm] && old[nm].seller) || '');
+    var category=String(o.subjectName || o.categoryName || '');
+    var status=latest[nm]
+      ? (stock!=='' && stock<=0 ? 'Нет остатка' : (stock==='' ? 'Нет текущего остатка' : 'В продаже'))
+      : 'Нет свежих данных';
+    var buy=o.commonOrdersStat && o.commonOrdersStat.soldOrdersPercent!=null
+      ? Number(o.commonOrdersStat.soldOrdersPercent)/100 : '';
     return {
-      nm:nm,title:title,seller:seller,brand:String(o.brand || ''),category:category,
-      rating:o.rating == null ? '' : Number(o.rating),
-      reviews:o.reviewsCount == null ? '' : Number(o.reviewsCount),
+      nm:nm,title:title,brand:String(o.brand || ''),category:category,
+      rating:o.rating==null?'':Number(o.rating),
+      reviews:o.reviewsCount==null?'':Number(o.reviewsCount),
       buy:buy,stock:stock,status:status,
       url:String(o.url || ('https://www.wildberries.ru/catalog/' + nm + '/detail.aspx')),
-      sync:l.sync || '',
+      sync:l.sync || '',seller:seller,
       ops:(old[nm] && old[nm].ops) || ['','','','','','']
     };
   });
   items.sort(function(a,b) {
-    var aa = Number(a.stock), bb = Number(b.stock);
-    if (!isFinite(aa)) aa = -1;
-    if (!isFinite(bb)) bb = -1;
+    var aa=Number(a.stock),bb=Number(b.stock);
+    if (!isFinite(aa)) aa=-1;
+    if (!isFinite(bb)) bb=-1;
     return bb-aa || String(a.title).localeCompare(String(b.title));
   });
 
-  var rows = items.map(function(x,i) {
-    return [
-      i+1,x.nm,x.title,x.brand,x.category,
-      '','','','','','',
-      x.rating,x.reviews,x.reviews,x.buy,x.stock,'',x.status,x.url,x.sync,x.seller
-    ].concat(x.ops);
+  var rows=items.map(function(x,i) {
+    return [i+1,x.nm,x.title,x.brand,x.category,'','','','','','',x.rating,x.reviews,x.reviews,x.buy,x.stock,'',x.status,x.url,x.sync,x.seller].concat(x.ops);
   });
-
+  if (rows.length+1>prod.getMaxRows()) prod.insertRowsAfter(prod.getMaxRows(),rows.length+1-prod.getMaxRows());
   prod.getRange(2,1,Math.max(1,prod.getMaxRows()-1),27).clearContent();
   if (rows.length) prod.getRange(2,1,rows.length,27).setValues(rows);
   if (rows.length) prod.getRange(2,15,rows.length,1).setNumberFormat('0.0%');
   prod.setFrozenRows(1);
   SpreadsheetApp.flush();
 
-  var stocks = sellmonitorGithubSyncStocksFromInner_(ss);
+  var readback=rows.length ? prod.getRange(2,1,rows.length,27).getValues() : [];
+  var written={}, duplicates=[];
+  readback.forEach(function(r){var nm=String(r[1] || '').trim();if(written[nm])duplicates.push(nm);written[nm]=1;});
+  var missing=ids.filter(function(nm){return !written[nm];});
+  var unexpected=Object.keys(written).filter(function(nm){return !universe[nm];});
+  if (missing.length || unexpected.length || duplicates.length || readback.length!==ids.length) {
+    throw new Error('Inner catalog readback mismatch: expected='+ids.length+',read='+readback.length+
+      ',missing='+missing.slice(0,20).join(',')+',unexpected='+unexpected.slice(0,20).join(',')+
+      ',duplicates='+duplicates.slice(0,20).join(','));
+  }
+  var metadataCount=Object.keys(latest).length;
+  var stocks=sellmonitorGithubSyncStocksFromInner_(ss);
   return {
-    ok:true, storeId:storeId, skuCount:rows.length,
-    rawMetadataFound:Object.keys(latest).length,
-    scannedRawRows:scanned,
-    stocks:stocks,
-    source:'Sellmonitor Inner normalized finance + RAW product metadata · lightweight core'
+    ok:true,skuComplete:true,storeId:storeId,skuCount:rows.length,
+    rawMetadataFound:metadataCount,missingMetadataCount:rows.length-metadataCount,
+    scannedRawRows:scanned,stocks:stocks,
+    source:'Sellmonitor finance + central daily facts + RAW product list + existing SKU catalog; readback verified'
   };
 }
-
 function sellmonitorGithubSyncStocksFromInner_(ss) {
   var prod = ss.getSheetByName('04_Товары');
   var stocks = ss.getSheetByName('06_Остатки');
@@ -1872,7 +1913,7 @@ function sellmonitorGithubEnsureOperationalHistory_(ss, q) {
   // previous repair stopped cleanly on PARTIAL_INNER_ANALYTICS.
   var d1At = Number(props.getProperty('SMC_D1_WATCHDOG_AT_MS') || 0);
   if ((!d1At || now-d1At >= 15*60000) && !active.d1_gap_watchdog_v310) {
-    var d1r=queue_('D1-GAP','d1_gap_watchdog_v310',{storeId:storeId,lookback:7});
+    var d1r=queue_('D1-GAP','d1_gap_watchdog_v310',{storeId:storeId,lookback:14});
     if (d1r) { queued.d1Watchdog=d1r; props.setProperty('SMC_D1_WATCHDOG_AT_MS',String(now)); }
   }
 
@@ -2099,8 +2140,11 @@ function sellmonitorGithubExecuteQueueRow_(ss, q, codeSheet, row) {
     if (file === '__central_inner_catalog__') {
       var centralResult = sellmonitorGithubRefreshInnerCatalog_(ss, String((spec.payload || {}).storeId || ''));
       sellmonitorClientProperties_(ss.getId()).setProperty('SMC_CORE_REFRESH_AT_MS', String(Date.now()));
-      q.getRange(row,5,1,4).setValues([['DONE', data[5] || new Date(), new Date(), sellmonitorGithubJson_(centralResult)]]);
-      sellmonitorGithubLog_(SpreadsheetApp.openById(SMC_GH.CONTROL_CENTER_ID), ss.getId(), file, 'DONE', id, centralResult);
+      var centralStatus = centralResult.skuComplete
+        ? (Number(centralResult.missingMetadataCount || 0) ? 'DONE_PARTIAL_METADATA' : 'DONE')
+        : 'ERROR';
+      q.getRange(row,5,1,4).setValues([[centralStatus, data[5] || new Date(), new Date(), sellmonitorGithubJson_(centralResult)]]);
+      sellmonitorGithubLog_(SpreadsheetApp.openById(SMC_GH.CONTROL_CENTER_ID), ss.getId(), file, centralStatus, id, centralResult);
       return {id:id,file:file,ok:true,result:centralResult};
     }
     if (file === 'k2_inventory_pool_sync_v246') {
