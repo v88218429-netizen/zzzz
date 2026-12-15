@@ -2648,7 +2648,7 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
     template = Path(__file__).with_name("SELLMONITOR_GITHUB_WORKER.gs")
     if template.exists():
         target = "function sellmonitorGithubRefreshInnerCatalog_(ss, storeId) {"
-        end_target = "\\nfunction sellmonitorGithubSyncStocksFromInner_(ss) {"
+        end_target = "\nfunction sellmonitorGithubSyncStocksFromInner_(ss) {"
         template_text = template.read_text(encoding="utf-8")
         live_start, template_start = worker_text.find(target), template_text.find(target)
         live_end = worker_text.find(end_target, live_start)
