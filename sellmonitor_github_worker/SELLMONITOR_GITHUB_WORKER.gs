@@ -3721,23 +3721,45 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
   });
   var replayDate = eligiblePartialDates.length && now - lastPartialReplay >= partialReplayIntervalMs
     ? eligiblePartialDates[0] : '';
+  var pendingPartialDates = partialDates.filter(function(d) { return d !== replayDate; });
   if (replayDate) {
     dateKey = replayDate;
     isPartialReplay = true;
-  } else if (dateKey > cutoff) {
+  } else if (dateKey > cutoff || partialDates.indexOf(dateKey) >= 0) {
     var coverageStart = Utilities.formatDate(new Date(Date.parse(cutoff + 'T00:00:00Z') - 13 * 86400000),'GMT','yyyy-MM-dd');
     var coverageMinimum = Number(cfg.minProductCount || 50);
-    var coverageGaps = sellmonitorGithubInnerFinanceCoverageGaps_(cfg,coverageStart,cutoff,coverageMinimum);
+    var coverageGaps = sellmonitorGithubInnerFinanceCoverageGaps_(cfg,coverageStart,cutoff,coverageMinimum)
+      .filter(function(gap) { return pendingPartialDates.indexOf(String(gap.date || '')) < 0; });
     if (coverageGaps.length) {
       dateKey = coverageGaps[0].date;
       coverageReplay = true;
-    } else {
+    } else if (pendingPartialDates.length) {
+      var pendingSourceDue=Infinity,pendingRetryAt=Infinity;
+      pendingPartialDates.forEach(function(day) {
+        var dueAt=sellmonitorGithubInnerWeeklyReportDueAtMs_(day);
+        pendingSourceDue=Math.min(pendingSourceDue,dueAt);
+        var retryAt=dueAt>now?dueAt:Math.max(now+60000,lastPartialReplay+partialReplayIntervalMs);
+        pendingRetryAt=Math.min(pendingRetryAt,retryAt);
+      });
+      var waitingForSource=pendingSourceDue>now;
+      return {
+        ok:true,attempted:false,deferred:true,partial:true,
+        reason:waitingForSource?'awaiting_monday_report':'partial_replay_cooldown',
+        date:pendingPartialDates[0],
+        next_date:String(props.getProperty('SMC_INNER_FINANCE_NEXT_DATE') || dateKey),
+        source_report_due_at:new Date(pendingSourceDue).toISOString(),
+        next_retry_at:new Date(pendingRetryAt).toISOString(),
+        pending_dates:pendingPartialDates.slice(),
+        source_rows:0,finance_rows:0,coverage_checked:true,
+        coverage_window_start:coverageStart,coverage_window_end:cutoff
+      };
+    } else if (dateKey > cutoff) {
       dateKey = String(props.getProperty('SMC_INNER_FINANCE_BACKFILL_NEXT_DATE') || SMC_INNER_FINANCE.historicalStartDate);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new Error('INNER_FINANCE_BACKFILL_DATE_INVALID');
-    if (dateKey >= SMC_INNER_FINANCE.historicalEndDateExclusive) {
-      return {skipped:true,reason:'caught_up',next_date:String(props.getProperty('SMC_INNER_FINANCE_NEXT_DATE') || SMC_INNER_FINANCE.initialDate),latest_complete_date:cutoff,coverage_checked:true,coverage_window_start:coverageStart,coverage_window_end:cutoff};
-    }
-    isHistorical = true;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new Error('INNER_FINANCE_BACKFILL_DATE_INVALID');
+      if (dateKey >= SMC_INNER_FINANCE.historicalEndDateExclusive) {
+        return {skipped:true,reason:'caught_up',next_date:String(props.getProperty('SMC_INNER_FINANCE_NEXT_DATE') || SMC_INNER_FINANCE.initialDate),latest_complete_date:cutoff,coverage_checked:true,coverage_window_start:coverageStart,coverage_window_end:cutoff};
+      }
+      isHistorical = true;
     }
   }
   now = Date.now();
@@ -8005,9 +8027,10 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
     var axisRebuilt=false,axisArchiveRows=0;
     if(['day','week','month'].indexOf(spec.grain)>=0){
       var metadataLast=sh.getLastRow();
+    var metadataTopValues=heads.length?sh.getRange(1,startCol,1,heads.length).getDisplayValues()[0]:[];
     for(var hm=0;hm<heads.length;hm++){
       var metadataColumn=startCol+hm,metadataHeader=heads[hm],metadataText=String(metadataHeader==null?'':metadataHeader).trim();
-      var metadataTop=String(sh.getRange(1,metadataColumn).getDisplayValue()||'').trim();
+      var metadataTop=String(metadataTopValues[hm]||'').trim();
       var isPresetHelper=metadataText==='__Показывать_по_пресету';
       var isEmptyStatus=metadataText===''&&metadataTop==='⚪ Н/Д';
       if(!isPresetHelper&&!isEmptyStatus)continue;
