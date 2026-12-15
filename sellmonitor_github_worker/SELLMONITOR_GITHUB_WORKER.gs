@@ -1814,6 +1814,7 @@ function sellmonitorGithubHydrateCurrentSnapshot_(ss, storeId) {
 function sellmonitorGithubSyncCoverageBoard_(ss, storeId) {
   var sh=ss.getSheetByName('00_Покрытие_фактов');
   var fin=ss.getSheetByName('84_Финансы_периоды');
+  var cat=ss.getSheetByName('04_Товары');
   var set=ss.getSheetByName('99_Настройки');
   if (!sh || !fin || !set) return {ok:true,skipped:true,reason:'coverage inputs missing'};
 
@@ -1830,7 +1831,7 @@ function sellmonitorGithubSyncCoverageBoard_(ss, storeId) {
   }
   function dateObj(s){ return new Date(s+'T12:00:00'); }
 
-  var byDay={}, n=Math.max(0,fin.getLastRow()-1);
+  var byDay={}, firstSeen={}, n=Math.max(0,fin.getLastRow()-1);
   if (n) {
     var core=fin.getRange(2,1,n,7).getValues();
     var trust=fin.getRange(2,39,n,1).getDisplayValues();
@@ -1841,55 +1842,76 @@ function sellmonitorGithubSyncCoverageBoard_(ss, storeId) {
       var expected=new Date(dateObj(f)); expected.setDate(expected.getDate()+1);
       if (dk(expected)!==t) continue;
       (byDay[f]||(byDay[f]={}))[nm]=1;
+      if (!firstSeen[nm] || f<firstSeen[nm]) firstSeen[nm]=f;
     }
+  }
+
+  var catalogIds={}, catalogRows=cat?Math.max(0,cat.getLastRow()-1):0;
+  if (cat && catalogRows) {
+    // B:T = NM ID through last Sellmonitor refresh; the date is column T.
+    cat.getRange(2,2,catalogRows,19).getDisplayValues().forEach(function(r) {
+      var nm=String(r[0]||'').trim(), seen=dk(r[18]);
+      if (!/^\d+$/.test(nm)) return;
+      catalogIds[nm]=1;
+      if (!firstSeen[nm]) firstSeen[nm]=seen || Utilities.formatDate(new Date(),tz,'yyyy-MM-dd');
+    });
   }
 
   var today=new Date(), end=new Date(today.getFullYear(),today.getMonth(),today.getDate()-1,12);
   var start=new Date(end); start.setDate(start.getDate()-29);
-  var days=[], maxSku=0, lastTrusted='', problem=[];
+  var days=[], maxExpected=0, lastComplete='', problem=[];
   for(var d=new Date(start); d<=end; d.setDate(d.getDate()+1)){
     var key=Utilities.formatDate(d,tz,'yyyy-MM-dd');
-    var cnt=byDay[key]?Object.keys(byDay[key]).length:0;
-    if(cnt>maxSku) maxSku=cnt;
-    if(cnt>0) lastTrusted=key;
-    days.push({key:key,count:cnt});
+    var actual=byDay[key]||{}, expectedIds={};
+    Object.keys(actual).forEach(function(nm){expectedIds[nm]=1;});
+    Object.keys(catalogIds).forEach(function(nm) {
+      if (firstSeen[nm] && firstSeen[nm]<=key) expectedIds[nm]=1;
+    });
+    var expectedCount=Object.keys(expectedIds).length;
+    var actualIds=Object.keys(actual), missingIds=Object.keys(expectedIds).filter(function(nm){return !actual[nm];});
+    var actualCount=actualIds.length, complete=expectedCount>0 && actualCount===expectedCount;
+    if (expectedCount>maxExpected) maxExpected=expectedCount;
+    if (complete) lastComplete=key;
+    if (!complete) problem.push({key:key,count:actualCount,expected:expectedCount});
+    days.push({key:key,count:actualCount,expected:expectedCount,missing:missingIds,complete:complete});
   }
-  days.forEach(function(x){ if(!x.count) problem.push(x.key); });
 
   sh.getRange('B2').setValue(storeName);
-  sh.getRange('E2').setValue(lastTrusted?dateObj(lastTrusted):'');
+  sh.getRange('E2').setValue(lastComplete?dateObj(lastComplete):'');
   sh.getRange('H2').setValue(problem.length);
   sh.getRange('A3').setValue('Окно контроля');
   sh.getRange('B3').setValue('Последние 30 дней');
-  sh.getRange('D3').setValue('Макс. SKU-строк/день');
-  sh.getRange('E3').setValue(maxSku);
-  sh.getRange('G3').setValue('Проблемных дней');
+  sh.getRange('D3').setValue('SKU в каталоге сейчас');
+  sh.getRange('E3').setValue(Object.keys(catalogIds).length);
+  sh.getRange('G3').setValue('Дней неполных');
   sh.getRange('H3').setValue(problem.length);
   sh.getRange('A4').setValue('Проблемные даты · 30 дней');
-  sh.getRange('B4').setValue(problem.length?problem.slice(-12).map(function(x){return x.slice(8,10)+'.'+x.slice(5,7)+' 🔴 НЕТ ФАКТА';}).join('  |  '):'—');
+  sh.getRange('B4').setValue(problem.length?problem.slice(-12).map(function(x){return x.key.slice(8,10)+'.'+x.key.slice(5,7)+' '+x.count+'/'+x.expected;}).join('  |  '):'—');
 
-  var hdr=[['Дата','Магазин','SKU-строк факта','Дневной max','Покрытие SKU','Статус факта','Strict fallback','Комментарий','Что делать','Источник']];
-  sh.getRange(8,1,1,10).setValues(hdr);
+  sh.getRange(8,1,1,10).setValues([['Дата','Магазин','SKU-факты','Ожидаемо SKU','Покрытие SKU','Статус факта','Строгий запасной источник','Комментарий','Что проверить','Источник']]);
   if (sh.getLastRow()>8) sh.getRange(9,1,sh.getLastRow()-8,10).clearContent();
 
   var out=[];
   days.slice().reverse().forEach(function(x){
-    var pct=maxSku?x.count/maxSku:0;
+    var pct=x.expected?x.count/x.expected:0;
+    var status=x.expected===0?'⚪ НЕТ СОСТАВА КАТАЛОГА':
+      (x.count===0?'🔴 НЕТ ФАКТА':(x.complete?'🟢 ПОЛНЫЙ ФАКТ':'🟠 ЧАСТИЧНО'));
+    var missingText=x.missing.length?x.missing.slice(0,12).join(', ')+(x.missing.length>12?' … ещё '+(x.missing.length-12):''):'';
     out.push([
-      dateObj(x.key),storeName,x.count,maxSku,pct,
-      x.count?'🟢 ФАКТ':'🔴 НЕТ ФАКТА','—',
-      x.count?'Trusted daily Sellmonitor Inner':'Нет trusted daily FACTUAL_INNER_ANALYTICS',
-      x.count?'—':'D-1/backfill должен восстановить день',
+      dateObj(x.key),storeName,x.count,x.expected,pct,status,'—',
+      x.expected===0?'Не удалось определить ожидаемый набор артикулов':
+        (x.complete?'Все ожидаемые SKU имеют фактическую строку':
+          (x.count===0?'Нет trusted daily FACTUAL_INNER_ANALYTICS':
+            'Есть факты, но нет строк по '+x.missing.length+' SKU')),
+      x.complete?'—':(missingText||'Проверить даты и состав каталога'),
       'Sellmonitor Inner · FACTUAL_INNER_ANALYTICS'
     ]);
   });
   if(out.length) sh.getRange(9,1,out.length,10).setValues(out);
-  sh.getRange(9,1,out.length,1).setNumberFormat('dd.mm.yyyy');
-  sh.getRange(9,5,out.length,1).setNumberFormat('0.0%');
+  if(out.length) { sh.getRange(9,1,out.length,1).setNumberFormat('dd.mm.yyyy'); sh.getRange(9,5,out.length,1).setNumberFormat('0.0%'); }
   SpreadsheetApp.flush();
-  return {ok:true,storeId:storeId,lastTrusted:lastTrusted,maxSku:maxSku,problemDays:problem.length,windowDays:days.length};
+  return {ok:true,storeId:storeId,lastComplete:lastComplete,maxExpectedSku:maxExpected,catalogSkuCount:Object.keys(catalogIds).length,problemDays:problem.length,windowDays:days.length};
 }
-
 function sellmonitorGithubEnsureOperationalHistory_(ss, q) {
   var set = ss.getSheetByName('99_Настройки');
   if (!set) return {ok:true, skipped:true, reason:'settings missing'};
