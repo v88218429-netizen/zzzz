@@ -128,10 +128,12 @@ def patch_worker_text(source):
         if wb_anchor not in source:
             wb_anchor = "var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),!!(dayMonthMatch||dayRangeMatch));"
         wb_replacement = """var buildRows=allRows;
-       if(dayRangeMatch){
+       var exactRangeStart=dayRangeMatch?dayRangeStart:(exactWeekStart||'');
+       var exactRangeEnd=dayRangeMatch?dayRangeEnd:(exactWeekEnd||'');
+       if(exactRangeStart){
          var sourceDayIx=headers.indexOf('period_from');
          if(sourceDayIx<0)throw new Error('WB_INNER_FACTS_SCHEMA_MISMATCH');
-         buildRows=allRows.filter(function(row){var d=sellmonitorGithubWbInnerDateKey_(row[sourceDayIx],Session.getScriptTimeZone());return d&&d>=dayRangeStart&&d<=dayRangeEnd;});
+         buildRows=allRows.filter(function(row){var d=sellmonitorGithubWbInnerDateKey_(row[sourceDayIx],Session.getScriptTimeZone());return d&&d>=exactRangeStart&&d<=exactRangeEnd;});
        }
        var onlyGrain=summaryGrainMatch?summaryGrainMatch[1]:((dayMonthMatch||dayRangeMatch)?'day':(phase==='rnp_week'?'week':phase==='rnp_month'?'month':''));
        /* WB_INNER_RANGE_FILTER_V1 */
