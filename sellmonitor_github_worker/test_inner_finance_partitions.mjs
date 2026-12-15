@@ -140,7 +140,7 @@ const financeState = new Map([
   ['SMC_INNER_FINANCE_STORE_CURSOR', '0']
 ]);
 let financeStore='';
-context.LockService={getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})};
+context.LockService={getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}}),getUserLock:()=>({tryLock:()=>true,releaseLock:()=>{}})};
 context.PropertiesService={getScriptProperties:()=>({
   getProperty:key=>financeState.has(key)?financeState.get(key):null,
   setProperties:(values)=>Object.entries(values).forEach(([key,value])=>financeState.set(key,String(value))),
