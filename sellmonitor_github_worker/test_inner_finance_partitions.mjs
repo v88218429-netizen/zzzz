@@ -102,4 +102,24 @@ assert.equal(sourceWriteChecksum, safeRetryChecksum,
 const [precisionA, precisionB] = context.__numberChecksums(1.2345670001, 1.2345670002);
 assert.equal(precisionA, precisionB, 'Sheets numeric precision must not make a correct read-back fail');
 
+
+const catalogFunction = source.slice(
+  source.indexOf('function sellmonitorGithubRefreshInnerCatalog_(ss, storeId) {'),
+  source.indexOf('\nfunction sellmonitorGithubSyncStocksFromInner_(ss) {')
+);
+assert.ok(catalogFunction.includes('SMC_WB_INNER_SUMMARY_V1.tabs.day'),
+  'catalog must include central daily factual SKU IDs');
+assert.ok(catalogFunction.includes("'inner_product_list'"),
+  'catalog must include SKUs that have no finance rows');
+assert.ok(catalogFunction.includes('addSku(nm,r[8])'),
+  'product-list data must contribute article metadata and IDs');
+assert.ok(catalogFunction.includes('missingMetadataCount'),
+  'missing card metadata must be visible without dropping the SKU');
+assert.ok(catalogFunction.includes('Inner catalog readback mismatch'),
+  'catalog write must be read back and checked');
+assert.ok(source.includes("lookback:14}"),
+  'D1 recovery must cover 14 days');
+assert.ok(source.includes('DONE_PARTIAL_METADATA'),
+  'queue must distinguish SKU-complete rows with incomplete card metadata');
+
 console.log('INNER_FINANCE_PARTITION_FIXTURE_OK', JSON.stringify({stores:stores.length,columns:context.__headers.length}));
