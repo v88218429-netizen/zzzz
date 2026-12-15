@@ -145,8 +145,60 @@ def patch_worker_text(source):
     fixed_grain = "var onlyGrain=summaryGrainMatch?summaryGrainMatch[1]:((dayMonthMatch||dayRangeMatch)?'day':(phase==='rnp_week'?'week':phase==='rnp_month'?'month':''));"
     if stale_grain in source:
         source = replace_once(source, stale_grain, fixed_grain, "WB_INNER_SUMMARY_GRAIN_FILTER")
-    elif fixed_grain not in source:
-        raise SystemExit("WB_INNER_SUMMARY_GRAIN_FILTER_ANCHOR_MISMATCH")
+    week_upsert_marker = "WB_INNER_TARGETED_WEEK_UPSERT_V1"
+    if week_upsert_marker not in source:
+        week_call = "res.week=sellmonitorGithubWbInnerUpsert_(ss,week,head,summaryWeekRows,cfg.name);"
+        if week_call in source:
+            targeted_call = "res.week=targetWeekStart?sellmonitorGithubWbInnerUpsertWeek_(ss,week,head,summaryWeekRows,cfg.name,targetWeekStart):sellmonitorGithubWbInnerUpsert_(ss,week,head,summaryWeekRows,cfg.name);"
+            source = replace_once(source, week_call, targeted_call, "WB_INNER_TARGETED_WEEK_CALL")
+            helper_anchor = "function sellmonitorGithubWbInnerUpsert_("
+            helper = r"""
+/* WB_INNER_TARGETED_WEEK_UPSERT_V1 */
+function sellmonitorGithubWbInnerUpsertWeek_(ss,sh,headers,rows,storeName,weekStart){
+  var keyCol=headers.length,last=sh.getLastRow(),keyValues=last>1?sh.getRange(2,keyCol,last-1,1).getValues():[],rowByKey={},duplicates=0;
+  keyValues.forEach(function(cell,i){var key=String(cell[0]||'');if(!key)return;if(rowByKey[key])duplicates++;rowByKey[key]=i+2;});
+  if(duplicates)throw new Error('WB_INNER_TARGET_DUPLICATE_KEYS:'+sh.getName()+':'+duplicates);
+  var indexes=[],appendRows=[],oldByKey={};
+  rows.forEach(function(row){var key=String(row[keyCol-1]||''),at=rowByKey[key];if(at)indexes.push(at);else appendRows.push(row);});
+  indexes.sort(function(a,b){return a-b;});
+  var i=0;
+  while(i<indexes.length){var j=i+1;while(j<indexes.length&&indexes[j]===indexes[j-1]+1)j++;var block=sh.getRange(indexes[i],1,j-i,keyCol).getValues();block.forEach(function(row,n){oldByKey[String(row[keyCol-1]||'')]=row;});i=j;}
+  var changedRows=[],archiveRows=[],verifiedByKey={},archived=0,skippedIncomplete=0;
+  rows.forEach(function(row){
+    var key=String(row[keyCol-1]||''),prior=oldByKey[key];
+    if(!prior){verifiedByKey[key]=row;return;}
+    var priorStatus=String(prior[keyCol-4]||''),nextStatus=String(row[keyCol-4]||'');
+    if(/^FACTUAL/.test(priorStatus)&&!/^FACTUAL/.test(nextStatus)){skippedIncomplete++;verifiedByKey[key]=prior;return;}
+    var sameData=prior.slice(0,keyCol-2).concat(prior.slice(keyCol-1)).join('\u001f')===row.slice(0,keyCol-2).concat(row.slice(keyCol-1)).join('\u001f');
+    if(!sameData){archiveRows.push([new Date(),sh.getName(),key,JSON.stringify(prior)]);changedRows.push({row:rowByKey[key],values:row});verifiedByKey[key]=row;}
+    else verifiedByKey[key]=prior;
+  });
+  if(archiveRows.length){var archive=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.archive,['Время архива','Лист','record_key','Старая строка JSON']);var archiveAt=archive.getLastRow()+1;if(archiveAt+archiveRows.length-1>archive.getMaxRows())archive.insertRowsAfter(archive.getMaxRows(),Math.max(100,archiveAt+archiveRows.length-1-archive.getMaxRows()));archive.getRange(archiveAt,1,archiveRows.length,4).setValues(archiveRows);archived=archiveRows.length;}
+  changedRows.sort(function(a,b){return a.row-b.row;});
+  function applyFormats(start,count){var fmts=new Array(keyCol).fill('');fmts[1]='dd.mm.yyyy';fmts[2]='dd.mm.yyyy';headers.forEach(function(h,i){if(/_rub$/.test(String(h)))fmts[i]='#,##0.00';else if(/^(margin|roi|buyout)$/.test(String(h)))fmts[i]='0.0%';else if(/(_qty|_count)$/.test(String(h)))fmts[i]='#,##0.##';});var from=-1,current='';for(var c=0;c<=fmts.length;c++){var fmt=c<fmts.length?fmts[c]:'';if(fmt!==current){if(current)sh.getRange(start,from+1,count,c-from).setNumberFormat(current);current=fmt;from=c;}}}
+  function writeGroups(list){var n=0;while(n<list.length){var m=n+1;while(m<list.length&&list[m].row===list[m-1].row+1)m++;sh.getRange(list[n].row,1,m-n,keyCol).setValues(list.slice(n,m).map(function(x){return x.values;}));applyFormats(list[n].row,m-n);n=m;}}
+  writeGroups(changedRows);
+  var firstAppend=0;
+  if(appendRows.length){firstAppend=sh.getLastRow()+1;var at=firstAppend;for(var a=0;a<appendRows.length;a+=SMC_WB_INNER_SUMMARY_V1.chunk){var part=appendRows.slice(a,a+SMC_WB_INNER_SUMMARY_V1.chunk),need=at+part.length-1;if(need>sh.getMaxRows())sh.insertRowsAfter(sh.getMaxRows(),Math.max(100,need-sh.getMaxRows()));sh.getRange(at,1,part.length,keyCol).setValues(part);applyFormats(at,part.length);at+=part.length;}}
+  SpreadsheetApp.flush();
+  var written=changedRows.map(function(x){return {row:x.row,values:x.values};});
+  appendRows.forEach(function(row,index){written.push({row:firstAppend+index,values:row});});
+  written.sort(function(a,b){return a.row-b.row;});
+  var readbackByRow={},n=0;
+  while(n<written.length){var m=n+1;while(m<written.length&&written[m].row===written[m-1].row+1)m++;var check=sh.getRange(written[n].row,1,m-n,keyCol).getValues();check.forEach(function(row,k){readbackByRow[written[n].row+k]=row;});n=m;}
+  written.forEach(function(item){var check=readbackByRow[item.row];if(!check||check.join('|')!==item.values.join('|'))throw new Error('WB_INNER_READBACK_MISMATCH:'+sh.getName()+':'+weekStart+':'+item.row);});
+  var finalLast=sh.getLastRow();if(finalLast>1&&!sh.getFilter())sh.getRange(1,1,finalLast,keyCol).createFilter();
+  var verifiedRows=rows.map(function(row){return verifiedByKey[String(row[keyCol-1]||'')];});
+  var digestRows=verifiedRows.slice().sort(function(a,b){return String(a[keyCol-1]||'').localeCompare(String(b[keyCol-1]||''));});
+  var digest=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(digestRows),Utilities.Charset.UTF_8).map(function(b){var v=(b<0?b+256:b).toString(16);return v.length===1?'0'+v:v;}).join('');
+  return {sheet:sh.getName(),rows:Math.max(0,finalLast-1),new_rows:appendRows.length,changed_rows:changedRows.length,archived_rows:archived,skipped_incomplete_rows:skippedIncomplete,min:weekStart,max:sellmonitorGithubWbInnerAddDays_(weekStart,6),verified:verifiedRows.length,sha256:digest};
+}
+
+"""
+            if source.count(helper_anchor) != 1:
+                raise SystemExit("WB_INNER_TARGETED_WEEK_HELPER_ANCHOR_MISMATCH")
+            source = source.replace(helper_anchor, helper + helper_anchor, 1)
+            source = source.replace("function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(", "/* " + week_upsert_marker + " */\nfunction sellmonitorGithubPublishWbInnerPeriodsUnlocked_(", 1)
     if source != original:
         versions = re.findall(r"VERSION:\s*'github-worker-1\.3\.(\d+)'", source)
         if len(versions) != 1:
