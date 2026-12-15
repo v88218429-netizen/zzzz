@@ -36,6 +36,7 @@ on:
     branches: [mainggg]
     paths:
       - ".github/workflows/ozon-summary-orders-sync.yml"
+      - "sellmonitor_github_worker/patch_ozon_article_append.py"
   # Обновление кабинетов независимо; каждый кабинет имеет собственную очередь записи.
   # Повторная выгрузка после исправления подсчёта SKU в неделях и месяцах.
   schedule:
@@ -174,12 +175,21 @@ jobs:
                   if name.endswith("sellmonitor_github_worker/patch_ozon_sku_stats.py") and any(k in patch for k in ("OZON_SKU_ITEM_STATS_V1", "sellmonitorGithubOzonSkuCoverageNote_")):
                       phase = "source"
                       touched.append(name)
+                  if name.endswith("sellmonitor_github_worker/patch_ozon_article_append.py") and "OZON_ARTICLE_APPEND_FAST_PATH_V1" in patch:
+                      phase = "source"
+                      touched.append(name)
                   if name.endswith("sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs") and any(k in patch for k in ("SMC_OZON_SUMMARY", "sellmonitorGithubPublishOzon", "publish_ozon_summary_orders", "publish_ozon_api_finance", "sellmonitorGithubOzonChangedRows_")):
                       phase = "source"
                       touched.append(name)
               worker_source_changed = any(
-                  str(item.get("filename") or "").endswith("sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs")
-                  and any(k in str(item.get("patch") or "") for k in ("SMC_OZON_SUMMARY", "sellmonitorGithubPublishOzon", "publish_ozon_summary_orders", "publish_ozon_api_finance", "sellmonitorGithubOzonChangedRows_"))
+                  (
+                      str(item.get("filename") or "").endswith("sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs")
+                      and any(k in str(item.get("patch") or "") for k in ("SMC_OZON_SUMMARY", "sellmonitorGithubPublishOzon", "publish_ozon_summary_orders", "publish_ozon_api_finance", "sellmonitorGithubOzonChangedRows_"))
+                  )
+                  or (
+                      str(item.get("filename") or "").endswith("sellmonitor_github_worker/patch_ozon_article_append.py")
+                      and "OZON_ARTICLE_APPEND_FAST_PATH_V1" in str(item.get("patch") or "")
+                  )
                   for item in files
               )
               finance_patch_changed = any(
