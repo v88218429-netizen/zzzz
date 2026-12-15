@@ -1,0 +1,52 @@
+import unittest
+
+from patch_ozon_article_append import MARKER, patch_worker_text
+
+
+class OzonArticleAppendPatchTests(unittest.TestCase):
+    def test_patch_adds_fast_path_and_short_lease(self):
+        source = """if(active&&Number(active.expiresAt)>now){
+        var retry=Math.max(1,Math.ceil((Number(active.expiresAt)-now)/1000)+2);
+        return busy('OZON_SUMMARY_WRITER_LOCK_BUSY',Math.min(1800,retry));
+      }
+leaseProps.setProperty(leaseKey,JSON.stringify({token:leaseToken,expiresAt:now+30*60*1000,target:targetStore}));
+var oldViewValues=view.getRange(1,1,oldLast,oldWidth).getValues(),oldViewFormulas=view.getRange(1,1,oldLast,oldWidth).getFormulas();
+      var oldView=oldViewValues.map(function(row,rowIndex){return row.map(function(value,columnIndex){return {value:value,formula:oldViewFormulas[rowIndex][columnIndex]};});});
+      var oldBody=oldLast>4?view.getRange(5,1,oldLast-4,12).getValues():[];
+var sameView=datesTyped&&JSON.stringify(oldHeader)===JSON.stringify(viewHeader)&&
+        JSON.stringify(sellmonitorGithubOzonNormalizeRows_(oldBody,true))===JSON.stringify(sellmonitorGithubOzonNormalizeRows_(viewRows,true))&&
+        oldMeta[0]===viewTitle[0]&&oldMeta[1]===viewDescription[0]&&oldMeta[2]===viewCoverage[0];
+if(!sameView){
+        var viewArchiveId=archiveId;
+VERSION: 'github-worker-1.3.156'
+"""
+        patched = patch_worker_text(source)
+        self.assertIn(MARKER, patched)
+        self.assertIn("expiresAt:now+8*60*1000", patched)
+        self.assertIn("startedAt:now", patched)
+        self.assertIn("var appendOnly=oldWidth===12", patched)
+        self.assertIn("if(!sameView&&!appendOnly)", patched)
+        self.assertIn("VERSION: 'github-worker-1.3.157'", patched)
+
+    def test_patch_is_idempotent(self):
+        source = """if(active&&Number(active.expiresAt)>now){
+        var retry=Math.max(1,Math.ceil((Number(active.expiresAt)-now)/1000)+2);
+        return busy('OZON_SUMMARY_WRITER_LOCK_BUSY',Math.min(1800,retry));
+      }
+leaseProps.setProperty(leaseKey,JSON.stringify({token:leaseToken,expiresAt:now+30*60*1000,target:targetStore}));
+var oldViewValues=view.getRange(1,1,oldLast,oldWidth).getValues(),oldViewFormulas=view.getRange(1,1,oldLast,oldWidth).getFormulas();
+      var oldView=oldViewValues.map(function(row,rowIndex){return row.map(function(value,columnIndex){return {value:value,formula:oldViewFormulas[rowIndex][columnIndex]};});});
+      var oldBody=oldLast>4?view.getRange(5,1,oldLast-4,12).getValues():[];
+var sameView=datesTyped&&JSON.stringify(oldHeader)===JSON.stringify(viewHeader)&&
+        JSON.stringify(sellmonitorGithubOzonNormalizeRows_(oldBody,true))===JSON.stringify(sellmonitorGithubOzonNormalizeRows_(viewRows,true))&&
+        oldMeta[0]===viewTitle[0]&&oldMeta[1]===viewDescription[0]&&oldMeta[2]===viewCoverage[0];
+if(!sameView){
+        var viewArchiveId=archiveId;
+VERSION: 'github-worker-1.3.156'
+"""
+        patched = patch_worker_text(source)
+        self.assertEqual(patch_worker_text(patched), patched)
+
+
+if __name__ == "__main__":
+    unittest.main()
