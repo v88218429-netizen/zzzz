@@ -2791,32 +2791,10 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
         var exactWeekDate=new Date(exactWeekStart+'T00:00:00Z');
         if(!isFinite(exactWeekDate.getTime())||exactWeekDate.getUTCDay()!==1||Utilities.formatDate(exactWeekDate,'UTC','yyyy-MM-dd')!==exactWeekStart)throw new Error('WB_INNER_WEEK_PHASE_NOT_MONDAY:'+phase);
       }
-      var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),summaryGrainMatch?summaryGrainMatch[1]:!!(dayMonthMatch||dayRangeMatch),exactWeekStart,exactWeekEnd);"""
+      var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),summaryGrainMatch?summaryGrainMatch[1]:!!(dayMonthMatch||dayRangeMatch));"""
         if worker_text.count(builder_old) != 1:
             raise SystemExit("WB exact-week builder call anchor mismatch")
         worker_text = worker_text.replace(builder_old, builder_new, 1)
-
-        builder_sig_old = "function sellmonitorGithubWbInnerBuildRows_(sourceRows,headers,storeId,tz,onlyGrain){"
-        builder_sig_new = "function sellmonitorGithubWbInnerBuildRows_(sourceRows,headers,storeId,tz,onlyGrain,onlyPeriodStart,onlyPeriodEnd){"
-        if worker_text.count(builder_sig_old) != 1:
-            raise SystemExit("WB exact-week builder signature anchor mismatch")
-        worker_text = worker_text.replace(builder_sig_old, builder_sig_new, 1)
-        row_filter_old = "if(!day||!nm||shop!==storeId)return;"
-        row_filter_new = "if(!day||!nm||shop!==storeId||(onlyPeriodStart&&(day<onlyPeriodStart||day>onlyPeriodEnd)))return;"
-        if worker_text.count(row_filter_old) != 1:
-            raise SystemExit("WB exact-week row filter anchor mismatch")
-        worker_text = worker_text.replace(row_filter_old, row_filter_new, 1)
-
-        versions = re.findall(r"VERSION:\s*'github-worker-(\d+)\.(\d+)\.(\d+)'", worker_text)
-        if len(versions) != 1:
-            raise SystemExit("WB exact-week version anchor mismatch")
-        major, minor, patch = (int(value) for value in versions[0])
-        old_version = ".".join(str(value) for value in (major, minor, patch))
-        new_version = ".".join(str(value) for value in (major, minor, patch + 1))
-        version_anchor = "VERSION: 'github-worker-" + old_version + "'"
-        if worker_text.count(version_anchor) != 1:
-            raise SystemExit("WB exact-week version replacement mismatch")
-        worker_text = worker_text.replace(version_anchor, "VERSION: 'github-worker-" + new_version + "'", 1)
         print("WB_SUMMARY_EXACT_WEEK=patched")
     worker.write_text(worker_text, encoding="utf-8")
     print("WORKER_TRIGGER_REFRESH_V2=patched")
