@@ -947,6 +947,7 @@ jobs:
           grep -Rqs "function sellmonitorGithubEnsureTrigger_()" .
           grep -RqsF "$EXPECTED_WORKER_VERSION" .
           grep -RqsF "function sellmonitorGithubWbInnerUpsertWeekApi_(" .
+          grep -RqsF "WB_INNER_TARGETED_WEEK_SMALL_READ_V1" .
           grep -RqsF "var exactWeekOnly=Boolean(exactWeekStart&&summaryGrainMatch" .
           grep -RqsF "OZON_PERF_TYPED_IDEMPOTENCY_V7" .
           grep -RqsF "OZON_TYPED_NORMALIZER_CALL_SITES_V1" .
