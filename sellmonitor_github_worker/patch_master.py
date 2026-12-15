@@ -2248,6 +2248,7 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
           var startMonth=rangeStart.slice(0,7),endMonth=rangeEnd.slice(0,7),sourceMonth=period.slice(0,7);
           return /^\\d{4}-\\d{2}$/.test(sourceMonth)&&sourceMonth>=startMonth&&sourceMonth<=endMonth;
         }
+        if(summaryPeriodMatch)return period.indexOf(summaryPeriodMatch[2]+'-'+summaryPeriodMatch[3])===0;
         return true;"""
         if worker_text.count(source_anchor) != 1:
             raise SystemExit("WB weekly chunk source-month anchor mismatch")
@@ -2287,7 +2288,7 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
     summary_phase_marker = "WB_SUMMARY_GRAIN_PHASES_V1"
     if summary_phase_marker not in worker_text:
         phase_start = "  var dayMonthMatch=phase.match(/^rnp_day_(\\d{4}_\\d{2})$/);"
-        phase_new = "  /* WB_SUMMARY_GRAIN_PHASES_V1 */\n  var summaryGrainMatch=phase.match(/^summary_(day|week|month)$/);\n" + phase_start
+        phase_new = "  /* WB_SUMMARY_GRAIN_PHASES_V1 */\n  var summaryPeriodMatch=phase.match(/^summary_(day|week|month)_(\\d{4})_(\\d{2})$/);\n  var summaryGrainMatch=summaryPeriodMatch||phase.match(/^summary_(day|week|month)$/);\n" + phase_start
         if worker_text.count(phase_start) != 1:
             raise SystemExit("WB summary phase start anchor mismatch")
         worker_text = worker_text.replace(phase_start, phase_new, 1)
@@ -2307,11 +2308,11 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
         res.day=sellmonitorGithubWbInnerUpsert_(ss,day,head,built.day,cfg.name);
         res.week=sellmonitorGithubWbInnerUpsert_(ss,week,head,built.week,cfg.name);
         res.month=sellmonitorGithubWbInnerUpsert_(ss,month,head,built.month,cfg.name);
-      }else if(phase==='summary_day'){
+      }else if(summaryGrainMatch&&summaryGrainMatch[1]==='day'){
         res.day=sellmonitorGithubWbInnerUpsert_(ss,day,head,built.day,cfg.name);
-      }else if(phase==='summary_week'){
+      }else if(summaryGrainMatch&&summaryGrainMatch[1]==='week'){
         res.week=sellmonitorGithubWbInnerUpsert_(ss,week,head,built.week,cfg.name);
-      }else if(phase==='summary_month'){
+      }else if(summaryGrainMatch&&summaryGrainMatch[1]==='month'){
         res.month=sellmonitorGithubWbInnerUpsert_(ss,month,head,built.month,cfg.name);
       }"""
         if worker_text.count(summary_anchor) != 1:
