@@ -217,6 +217,7 @@ function sellmonitorGithubWbInnerUpsertWeekApi_(spreadsheetId,headers,rows,store
   if(Number(target.gridProperties&&target.gridProperties.columnCount)<width)throw new Error('WB_INNER_TARGET_WIDTH_MISMATCH:'+tab);
   var q="'"+tab.replace(/'/g,"''")+"'",aq="'"+archiveTab.replace(/'/g,"''")+"'";
   var fallbackSheet=null,readFallbacks=0;
+  /* WB_INNER_SHEETS_API_READ_FALLBACK_V1 */
   function readValues_(range,startRow,startColumn,numRows,numColumns,label){
     try{return Sheets.Spreadsheets.Values.get(spreadsheetId,range,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];}
     catch(apiError){
@@ -293,38 +294,6 @@ function sellmonitorGithubWbInnerUpsertWeekApi_(spreadsheetId,headers,rows,store
             if api_marker not in source:
                 source = source.replace(helper_anchor, api_helper + helper + helper_anchor, 1)
             source = source.replace("function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(", "/* " + week_upsert_marker + " */\nfunction sellmonitorGithubPublishWbInnerPeriodsUnlocked_(", 1)
-    fallback_marker = "WB_INNER_SHEETS_API_READ_FALLBACK_V1"
-    if fallback_marker not in source:
-        source = replace_once(source,
-            "  var hr=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!A1:AR1',{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];",
-            """  var fallbackSheet=null,readFallbacks=0;
-  function readValues_(range,startRow,startColumn,numRows,numColumns,label){
-    try{return Sheets.Spreadsheets.Values.get(spreadsheetId,range,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];}
-    catch(apiError){
-      try{
-        if(!fallbackSheet){var fallbackBook=SpreadsheetApp.openById(spreadsheetId);fallbackSheet=fallbackBook.getSheetByName(tab);if(!fallbackSheet)throw new Error('WB_INNER_TARGET_TAB_MISSING:'+tab);}
-        var values=fallbackSheet.getRange(startRow,startColumn,numRows,numColumns).getValues();
-        readFallbacks++;
-        console.log('WB_INNER_SHEETS_API_READ_FALLBACK=tab:'+tab+';label:'+label+';reason:'+String(apiError).slice(0,240));
-        return values;
-      }catch(fallbackError){throw new Error('WB_INNER_READ_FAILED:'+label+';sheets_api='+String(apiError).slice(0,240)+';spreadsheet_app='+String(fallbackError).slice(0,240));}
-    }
-  }
-  /* WB_INNER_SHEETS_API_READ_FALLBACK_V1 */
-  var hr=readValues_(q+'!A1:AR1',1,1,1,width,'HEADER');""",
-            "WB_INNER_API_READ_FALLBACK_HEADER")
-        source = replace_once(source,
-            "  var rawKeys=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!AR2:AR'+rowCount,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];",
-            "  var rawKeys=rowCount>1?readValues_(q+'!AR2:AR'+rowCount,2,width,rowCount-1,1,'KEYS'):[];",
-            "WB_INNER_API_READ_FALLBACK_KEYS")
-        source = replace_once(source,
-            "      var got=Sheets.Spreadsheets.Values.get(spreadsheetId,q+'!A'+firstRow+':AR'+lastRow,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];",
-            "      var got=readValues_(q+'!A'+firstRow+':AR'+lastRow,firstRow,1,lastRow-firstRow+1,width,label);",
-            "WB_INNER_API_READ_FALLBACK_ROWS")
-        source = replace_once(source,
-            "  return {sheet:tab,rows:targetRows,new_rows:appendRows.length,changed_rows:changed.length,archived_rows:archiveRows.length,skipped_incomplete_rows:skipped,verified:rowsForDigest.length,min:weekStart,max:sellmonitorGithubWbInnerAddDays_(weekStart,6),sha256:hash,writer:'Sheets.Values.batchUpdate'};",
-            "  return {sheet:tab,rows:targetRows,new_rows:appendRows.length,changed_rows:changed.length,archived_rows:archiveRows.length,skipped_incomplete_rows:skipped,verified:rowsForDigest.length,min:weekStart,max:sellmonitorGithubWbInnerAddDays_(weekStart,6),sha256:hash,writer:readFallbacks?'SpreadsheetApp.read+Sheets.Values.batchUpdate':'Sheets.Values.batchUpdate',read_fallbacks:readFallbacks};",
-            "WB_INNER_API_READ_FALLBACK_RESULT")
     if source != original:
         versions = re.findall(r"VERSION:\s*'github-worker-1\.3\.(\d+)'", source)
         if len(versions) != 1:
