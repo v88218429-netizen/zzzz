@@ -40,13 +40,15 @@ def patch_worker_text(source):
       var oldView=oldViewValues.map(function(row,rowIndex){return row.map(function(value,columnIndex){return {value:value,formula:oldViewFormulas[rowIndex][columnIndex]};});});
       /* OZON_ARTICLE_APPEND_FAST_PATH_V1 */
       var oldBody=oldLast>4?oldViewValues.slice(4).map(function(row){return row.slice(0,12);}):[];""", "OZON_ARTICLE_BODY_READ")
-    source = replace_once(source, """var sameView=datesTyped&&JSON.stringify(oldHeader)===JSON.stringify(viewHeader)&&
-        JSON.stringify(sellmonitorGithubOzonNormalizeRows_(oldBody,true))===JSON.stringify(sellmonitorGithubOzonNormalizeRows_(viewRows,true))&&
-        oldMeta[0]===viewTitle[0]&&oldMeta[1]===viewDescription[0]&&oldMeta[2]===viewCoverage[0];""", """var bodySame=datesTyped&&JSON.stringify(oldHeader)===JSON.stringify(viewHeader)&&
+    same_view_pattern = re.compile(r"var sameView=datesTyped&&.*?;", re.S)
+    same_view_matches = same_view_pattern.findall(source)
+    if len(same_view_matches) != 1:
+        raise SystemExit("OZON_ARTICLE_PREFIX_ANCHOR_MISMATCH:" + str(len(same_view_matches)))
+    source = same_view_pattern.sub("""var bodySame=datesTyped&&JSON.stringify(oldHeader)===JSON.stringify(viewHeader)&&
         JSON.stringify(sellmonitorGithubOzonNormalizeRows_(oldBody,true))===JSON.stringify(sellmonitorGithubOzonNormalizeRows_(viewRows,true));
       var appendOnly=oldWidth===12&&datesTyped&&JSON.stringify(oldHeader)===JSON.stringify(viewHeader)&&oldBody.length<=viewRows.length&&
         JSON.stringify(sellmonitorGithubOzonNormalizeRows_(oldBody,true))===JSON.stringify(sellmonitorGithubOzonNormalizeRows_(viewRows.slice(0,oldBody.length),true));
-      var sameView=bodySame&&oldMeta[0]===viewTitle[0]&&oldMeta[1]===viewDescription[0]&&oldMeta[2]===viewCoverage[0];""", "OZON_ARTICLE_PREFIX")
+      var sameView=bodySame&&oldMeta[0]===viewTitle[0]&&oldMeta[1]===viewDescription[0]&&oldMeta[2]===viewCoverage[0];""", source, count=1)
     source = replace_once(source, """if(!sameView){
         var viewArchiveId=archiveId;""", """if(!sameView&&appendOnly){
         /* OZON_ARTICLE_APPEND_FAST_PATH_V1 */
