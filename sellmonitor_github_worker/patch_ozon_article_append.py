@@ -73,6 +73,55 @@ def patch_worker_text(source):
           }
           if(!sameView&&!appendOnly){
             var viewArchiveId=archiveId;""", "OZON_ARTICLE_APPEND")
+    ozon_tail_marker = "OZON_ARTICLE_OPEN_PERIOD_REPLACE_V1"
+    if ozon_tail_marker not in source:
+        source = replace_once(source,
+            "var sameView=bodySame&&oldMeta[0]===viewTitle[0]&&oldMeta[1]===viewDescription[0]&&oldMeta[2]===viewCoverage[0];",
+            """function openPeriodIndex_(rows){
+        var periodLabel=target.kind==='week'?'НЕДЕЛЯ':'МЕСЯЦ';
+        for(var i=0;i<rows.length;i++){
+          if(String(rows[i][0]||'')==='ИТОГО МАГАЗИНА · '+periodLabel&&String(rows[i][10]||'').indexOf('Предварительно')===0)return i;
+        }
+        return -1;
+      }
+      var oldOpenPeriod=openPeriodIndex_(oldBody),newOpenPeriod=openPeriodIndex_(viewRows);
+      var replaceOpenPeriod=target.kind!=='day'&&oldWidth===12&&oldOpenPeriod>=0&&newOpenPeriod>=0&&oldOpenPeriod===newOpenPeriod&&
+        JSON.stringify(sellmonitorGithubOzonNormalizeRows_(oldBody.slice(0,oldOpenPeriod),true))===JSON.stringify(sellmonitorGithubOzonNormalizeRows_(viewRows.slice(0,newOpenPeriod),true));
+      var sameView=bodySame&&oldMeta[0]===viewTitle[0]&&oldMeta[1]===viewDescription[0]&&oldMeta[2]===viewCoverage[0];""",
+            "OZON_ARTICLE_OPEN_PERIOD_DETECT")
+        source = replace_once(source, """if(!sameView&&appendOnly){""", """if(!sameView&&replaceOpenPeriod){
+        /* OZON_ARTICLE_OPEN_PERIOD_REPLACE_V1 */
+        var tailFirstRow=5+oldOpenPeriod,oldTail=oldBody.slice(oldOpenPeriod),newTail=storedViewRows.slice(newOpenPeriod);
+        if(oldTail.length){
+          var tailOffsets=oldTail.map(function(row,index){return tailFirstRow+index;});
+          var tailRanges=[],tailStart=null,tailEnd=null;
+          tailOffsets.forEach(function(offset){if(tailStart===null){tailStart=offset;tailEnd=offset;return;}if(offset===tailEnd+1){tailEnd=offset;return;}tailRanges.push(tailStart===tailEnd?String(tailStart):String(tailStart)+'-'+String(tailEnd));tailStart=offset;tailEnd=offset;});
+          if(tailStart!==null)tailRanges.push(tailStart===tailEnd?String(tailStart):String(tailStart)+'-'+String(tailEnd));
+          archived+=sellmonitorGithubOzonArchive_(archive,target.name,'A1:L'+oldLast+';changed_rows='+tailRanges.join(','),oldView.slice(4+oldOpenPeriod),sourceUpdated,archiveId,ozonGridAudit,tailOffsets);
+        }
+        if(oldMeta[0]!==viewTitle[0]||oldMeta[1]!==viewDescription[0]||oldMeta[2]!==viewCoverage[0]){
+          archived+=sellmonitorGithubOzonArchive_(archive,target.name,'A1:A3',oldMeta.map(function(value){return [value];}),sourceUpdated,archiveId,ozonGridAudit,[1,2,3]);
+          view.getRange(1,1,3,1).setValues([[viewTitle[0]],[viewDescription[0]],[viewCoverage[0]]]);
+        }
+        var tailClear=Math.max(oldTail.length,newTail.length);
+        if(tailClear)sellmonitorGithubOzonEnsureRows_(view,tailFirstRow+tailClear-1,{stage:'article_view_open_period',target_range:target.name+'!A'+tailFirstRow+':L'+(tailFirstRow+tailClear-1)},ozonGridAudit);
+        if(tailClear)view.getRange(tailFirstRow,1,tailClear,12).clearContent();
+        if(newTail.length){
+          view.getRange(tailFirstRow,1,newTail.length,12).setValues(newTail);
+          view.getRange(tailFirstRow,2,newTail.length,2).setNumberFormat('dd.mm.yyyy');
+          view.getRange(tailFirstRow,7,newTail.length,2).setNumberFormat('#,##0');
+          view.getRange(tailFirstRow,9,newTail.length,2).setNumberFormat('#,##0.###');
+          var tailGroupRanges=[];
+          newTail.forEach(function(row,index){if(String(row[0]||'').indexOf('ИТОГО МАГАЗИНА ·')===0)tailGroupRanges.push('A'+(tailFirstRow+index)+':L'+(tailFirstRow+index));});
+          if(tailGroupRanges.length)view.getRangeList(tailGroupRanges).setBackground('#D9EAF7').setFontColor('#17365D').setFontWeight('bold');
+        }
+        view.setFrozenRows(4);view.setHiddenGridlines(true);
+        if(view.getFilter())view.getFilter().remove();
+        view.getRange(4,1,viewRows.length+1,12).createFilter();
+      }
+      if(!sameView&&appendOnly){""", "OZON_ARTICLE_OPEN_PERIOD_WRITE")
+        source = replace_once(source, "if(!sameView&&!appendOnly){", "if(!sameView&&!appendOnly&&!replaceOpenPeriod){", "OZON_ARTICLE_OPEN_PERIOD_FULL_REBUILD")
+        source = source.replace("function sellmonitorGithubPublishOzonSummaryOrdersUnlocked_(", "/* " + ozon_tail_marker + " */\nfunction sellmonitorGithubPublishOzonSummaryOrdersUnlocked_(", 1)
     wb_marker = "WB_INNER_RANGE_FILTER_V1"
     if wb_marker not in source:
         wb_anchor = "var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),!!(dayMonthMatch||dayRangeMatch));"
