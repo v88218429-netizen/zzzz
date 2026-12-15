@@ -5,7 +5,8 @@ from patch_ozon_article_append import MARKER, patch_worker_text
 
 class OzonArticleAppendPatchTests(unittest.TestCase):
     def test_patch_adds_fast_path_and_short_lease(self):
-        source = """if(current&&Number(current.expiresAt)>now){
+        source = """function sellmonitorGithubPublishOzonSummaryOrdersUnlocked_(payload){
+if(current&&Number(current.expiresAt)>now){
         var retry=Math.max(1,Math.ceil((Number(current.expiresAt)-now)/1000)+2);
         return busy('OZON_SUMMARY_WRITER_LOCK_BUSY',Math.min(1800,retry));
       }
@@ -18,18 +19,24 @@ var sameView=datesTyped&&JSON.stringify(oldHeader)===JSON.stringify(viewHeader)&
         oldMeta[0]===viewTitle[0]&&oldMeta[1]===viewDescription[0]&&oldMeta[2]===viewCoverage[0];
 if(!sameView){
         var viewArchiveId=archiveId;
+function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhase){
+var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),!!(dayMonthMatch||dayRangeMatch));
 VERSION: 'github-worker-1.3.156'
 """
         patched = patch_worker_text(source)
         self.assertIn(MARKER, patched)
+        self.assertIn('WB_INNER_RANGE_FILTER_V1', patched)
+        self.assertIn('OZON_ARTICLE_OPEN_PERIOD_REPLACE_V1', patched)
+        self.assertIn("row[sourceDayIx]", patched)
         self.assertIn("expiresAt:now+8*60*1000", patched)
         self.assertIn("startedAt:now", patched)
         self.assertIn("var appendOnly=oldWidth===12", patched)
-        self.assertIn("if(!sameView&&!appendOnly)", patched)
+        self.assertIn("if(!sameView&&!appendOnly&&!replaceOpenPeriod)", patched)
         self.assertIn("VERSION: 'github-worker-1.3.157'", patched)
 
     def test_patch_is_idempotent(self):
-        source = """if(current&&Number(current.expiresAt)>now){
+        source = """function sellmonitorGithubPublishOzonSummaryOrdersUnlocked_(payload){
+if(current&&Number(current.expiresAt)>now){
         var retry=Math.max(1,Math.ceil((Number(current.expiresAt)-now)/1000)+2);
         return busy('OZON_SUMMARY_WRITER_LOCK_BUSY',Math.min(1800,retry));
       }
@@ -42,6 +49,8 @@ var sameView=datesTyped&&JSON.stringify(oldHeader)===JSON.stringify(viewHeader)&
         oldMeta[0]===viewTitle[0]&&oldMeta[1]===viewDescription[0]&&oldMeta[2]===viewCoverage[0];
 if(!sameView){
         var viewArchiveId=archiveId;
+function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhase){
+var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),!!(dayMonthMatch||dayRangeMatch));
 VERSION: 'github-worker-1.3.156'
 """
         patched = patch_worker_text(source)
