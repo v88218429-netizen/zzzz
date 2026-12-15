@@ -28,6 +28,12 @@ VERSION: 'github-worker-1.3.156'
         self.assertIn('WB_INNER_RANGE_FILTER_V1', patched)
         self.assertIn('OZON_ARTICLE_OPEN_PERIOD_REPLACE_V1', patched)
         self.assertIn("row[sourceDayIx]", patched)
+        self.assertIn("var onlyGrain=summaryGrainMatch?summaryGrainMatch[1]", patched)
+        stale_grain = "var onlyGrain=(dayMonthMatch||dayRangeMatch)?'day':(phase==='rnp_week'?'week':phase==='rnp_month'?'month':'');"
+        installed = patched.replace("var onlyGrain=summaryGrainMatch?summaryGrainMatch[1]:((dayMonthMatch||dayRangeMatch)?'day':(phase==='rnp_week'?'week':phase==='rnp_month'?'month':''));", stale_grain, 1)
+        repaired = patch_worker_text(installed)
+        self.assertIn("var onlyGrain=summaryGrainMatch?summaryGrainMatch[1]", repaired)
+        self.assertIn("VERSION: 'github-worker-1.3.158'", repaired)
         self.assertIn("expiresAt:now+8*60*1000", patched)
         self.assertIn("startedAt:now", patched)
         self.assertIn("var appendOnly=oldWidth===12", patched)
