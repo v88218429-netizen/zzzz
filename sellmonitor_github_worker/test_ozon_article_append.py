@@ -5,7 +5,8 @@ from patch_ozon_article_append import MARKER, patch_worker_text
 
 class OzonArticleAppendPatchTests(unittest.TestCase):
     def test_patch_adds_fast_path_and_short_lease(self):
-        source = """if(current&&Number(current.expiresAt)>now){
+        source = """function sellmonitorGithubPublishOzonSummaryOrdersUnlocked_(payload){
+if(current&&Number(current.expiresAt)>now){
         var retry=Math.max(1,Math.ceil((Number(current.expiresAt)-now)/1000)+2);
         return busy('OZON_SUMMARY_WRITER_LOCK_BUSY',Math.min(1800,retry));
       }
@@ -34,7 +35,8 @@ VERSION: 'github-worker-1.3.156'
         self.assertIn("VERSION: 'github-worker-1.3.157'", patched)
 
     def test_patch_is_idempotent(self):
-        source = """if(current&&Number(current.expiresAt)>now){
+        source = """function sellmonitorGithubPublishOzonSummaryOrdersUnlocked_(payload){
+if(current&&Number(current.expiresAt)>now){
         var retry=Math.max(1,Math.ceil((Number(current.expiresAt)-now)/1000)+2);
         return busy('OZON_SUMMARY_WRITER_LOCK_BUSY',Math.min(1800,retry));
       }
