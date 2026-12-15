@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('./SELLMONITOR_GITHUB_WORKER.gs', import.meta.url), 'utf8');
+const patcherSource = readFileSync(new URL('./patch_master.py', import.meta.url), 'utf8');
 const context = {};
 vm.runInNewContext(source + `
   globalThis.__innerRows = function(storeId, products, from, to) {
@@ -123,6 +124,12 @@ assert.ok(catalogFunction.includes('Inner catalog readback mismatch'),
   'catalog write must be read back and checked');
 assert.ok(source.includes("lookback:14}"),
   'D1 recovery must cover 14 days');
+assert.ok(source.includes("SKU в каталоге сейчас"),
+  'coverage board must compare daily facts with the current article catalog');
+assert.ok(source.includes('🟠 ЧАСТИЧНО'),
+  'nonzero but incomplete article coverage must not be shown as complete');
+assert.ok(patcherSource.includes('INNER_COVERAGE_BOARD_CATALOG_RECONCILIATION=patched'),
+  'deploy patcher must copy the corrected live coverage board');
 assert.ok(source.includes('DONE_PARTIAL_METADATA'),
   'queue must distinguish SKU-complete rows with incomplete card metadata');
 
