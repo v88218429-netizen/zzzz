@@ -6,7 +6,7 @@
  * the authorized Google adapter. Make is not part of the execution path.
  */
 const SMC_GH = Object.freeze({
-  VERSION: 'github-worker-1.3.103',
+  VERSION: 'github-worker-1.3.130',
   CONTROL_CENTER_ID: '1sW51KKwQIvB7GZKyUhukqHXAL_CxJZKL-mjKWGbZLE0',
   CLIENTS_SHEET: 'Clients',
   LOG_SHEET: 'Log',
@@ -372,7 +372,17 @@ function sellmonitorGithubInnerFinanceTick(requestedStoreId) {
       },false);
       break;
     }
-    if (!storeId) return {ok:true,skipped:true,reason:'all_inner_finance_store_leases_busy'};
+    if (!storeId) {
+      var busyStoreId=requestedStoreId?String(requestedStoreId):'';
+      var busyUntil=busyStoreId?Number(leaseProps.getProperty('SMC_INNER_FINANCE_ACTIVE_UNTIL_MS_'+busyStoreId)||0):0;
+      return {
+        ok:true,skipped:true,
+        reason:busyStoreId?'inner_finance_lease_busy':'all_inner_finance_store_leases_busy',
+        store_id:busyStoreId,
+        lease_until_ms:busyUntil,
+        lease_remaining_ms:Math.max(0,busyUntil-Date.now())
+      };
+    }
     financeLock.releaseLock();
     financeLockHeld=false;
 
@@ -8484,7 +8494,8 @@ function doPost(e) {
     }
 
     if (action === 'inner_finance_tick') {
-      var financeTick = sellmonitorGithubInnerFinanceTick();
+      var requestedStoreId = String(body.store_id || '').trim();
+      var financeTick = sellmonitorGithubInnerFinanceTick(requestedStoreId || undefined);
       return sellmonitorGithubWebJson_({
         ok:financeTick && financeTick.ok === true,
         action:action,

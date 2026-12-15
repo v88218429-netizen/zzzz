@@ -24,7 +24,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
     env:
       SCRIPT_ID: "15tH3jwOa5hKJFahIyPX5AIXO7KRf1O4jusfDfPIdX6KeH_GqMUC71hNT"
       CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
@@ -815,60 +815,62 @@ jobs:
           print("WB_CLIENT_TOKENS_SEEDED=3")
           PY
 
-      - name: Verify finance tick across all WB stores
+      - name: Verify finance tick for each WB store
         if: github.event_name != 'push' || contains(github.event.head_commit.message, '[inner-finance-tick]')
-        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           python - <<'PY'
-          import json, os, time, urllib.error, urllib.request
+          import json, math, os, time, urllib.error, urllib.request
           url="https://script.google.com/macros/s/"+os.environ["WEBAPP_DEPLOYMENT_ID"]+"/exec"
-          body=json.dumps({"token":os.environ["WEBHOOK_SECRET"],"action":"inner_finance_tick"}).encode()
-          expected={"sanych_wb","air_wb","hozyayushka_wb"}
-          seen=set()
-          outcomes=[]
-          for attempt in range(1,10):
-              req=urllib.request.Request(url,data=body,headers={"Content-Type":"application/json"},method="POST")
-              try:
-                  with urllib.request.urlopen(req,timeout=180) as response:
-                      result=json.loads(response.read().decode("utf-8"))
-                  tick=result.get("tick") or {}
-                  if tick.get("skipped") and tick.get("reason") in ("shared_gateway_lock_busy","inner_finance_lease_busy"):
-                      print(f"INNER_FINANCE_TICK_BUSY attempt={attempt}/9 reason={tick.get('reason')}")
-                      if attempt<9:
-                          time.sleep(15)
+          expected=("sanych_wb","air_wb","hozyayushka_wb")
+          results=[]
+          for store_id in expected:
+              started=time.monotonic()
+              attempt=0
+              while True:
+                  attempt+=1
+                  body=json.dumps({"token":os.environ["WEBHOOK_SECRET"],"action":"inner_finance_tick","store_id":store_id}).encode()
+                  req=urllib.request.Request(url,data=body,headers={"Content-Type":"application/json"},method="POST")
+                  try:
+                      with urllib.request.urlopen(req,timeout=180) as response:
+                          result=json.loads(response.read().decode("utf-8"))
+                      tick=result.get("tick") or {}
+                      reason=str(tick.get("reason") or "")
+                      if tick.get("skipped") and reason in ("inner_finance_lease_busy","shared_gateway_lock_busy","all_inner_finance_store_leases_busy"):
+                          remaining=max(0,int(tick.get("lease_remaining_ms") or 0))
+                          delay=max(5,min(45,int(math.ceil(remaining/1000))+2 if remaining else 10))
+                          if time.monotonic()-started+delay>620:
+                              raise TimeoutError("store lease stayed busy: "+store_id)
+                          print("INNER_FINANCE_BUSY store="+store_id+" retry_in="+str(delay))
+                          time.sleep(delay)
                           continue
-                  if not isinstance(tick,dict) or not tick:
-                      outcomes.append({"ok":False,"reason":"tick_result_missing"})
+                      if not isinstance(tick,dict) or not tick:
+                          raise AssertionError("tick_result_missing:"+store_id)
+                      if str(tick.get("store_id") or "")!=store_id:
+                          raise AssertionError("wrong_store_result:"+store_id+":"+str(tick.get("store_id")))
+                      if tick.get("ok") is not True:
+                          raise AssertionError("store_tick_failed:"+store_id+":"+json.dumps(tick,ensure_ascii=False)[:1200])
+                      if tick.get("partial") or tick.get("deferred"):
+                          raise AssertionError("store_source_partial:"+store_id+":"+json.dumps(tick,ensure_ascii=False)[:1200])
+                      if tick.get("attempted") and (int(tick.get("source_rows") or 0)<50 or int(tick.get("finance_rows") or 0)<50):
+                          raise AssertionError("store_fact_rows_below_minimum:"+store_id+":"+json.dumps(tick,ensure_ascii=False)[:1200])
+                      if tick.get("skipped") and not (reason=="caught_up" and tick.get("coverage_checked") is True):
+                          if reason=="retry_cooldown" and time.monotonic()-started<620:
+                              time.sleep(10)
+                              continue
+                          raise AssertionError("store_not_checked:"+store_id+":"+reason)
+                      results.append({"store_id":store_id,"ok":True,"attempted":tick.get("attempted"),"date":tick.get("date"),"source_rows":tick.get("source_rows"),"finance_rows":tick.get("finance_rows"),"coverage":tick.get("coverage_status"),"qc":tick.get("qc_status"),"reason":reason})
                       break
-                  store_id=str(tick.get("store_id") or "")
-                  outcome={
-                      "store_id":store_id,
-                      "ok":tick.get("ok"),
-                      "attempted":tick.get("attempted"),
-                      "date":tick.get("date"),
-                      "next_date":tick.get("next_date"),
-                      "source_rows":tick.get("source_rows"),
-                      "finance_rows":tick.get("finance_rows"),
-                      "partial":tick.get("partial"),
-                      "reason":tick.get("reason"),
-                      "error":str(tick.get("error") or "")[:1200]
-                  }
-                  outcomes.append(outcome)
-                  if store_id in expected:
-                      seen.add(store_id)
-                  if seen==expected:
-                      break
-                  if attempt<9:
-                      time.sleep(2)
-              except (urllib.error.URLError,TimeoutError,json.JSONDecodeError) as exc:
-                  outcomes.append({"ok":False,"reason":type(exc).__name__,"detail":str(exc)[:180]})
-                  if attempt<9:
+                  except (urllib.error.URLError,TimeoutError,json.JSONDecodeError) as exc:
+                      if time.monotonic()-started>=620:
+                          raise
+                      print("INNER_FINANCE_RETRY store="+store_id+" error="+type(exc).__name__)
                       time.sleep(10)
-          print("INNER_FINANCE_TICK_RESULTS="+json.dumps(outcomes,ensure_ascii=False,sort_keys=True))
-          print("INNER_FINANCE_STORES_CHECKED="+json.dumps(sorted(seen)))
-          print("INNER_FINANCE_STORE_COVERAGE="+("COMPLETE" if seen==expected else "PARTIAL"))
+          if {item["store_id"] for item in results}!=set(expected):
+              raise SystemExit("INNER_FINANCE_STORE_COVERAGE_INCOMPLETE")
+          print("INNER_FINANCE_STORE_RESULTS="+json.dumps(results,ensure_ascii=False,sort_keys=True))
+          print("INNER_FINANCE_STORE_COVERAGE=COMPLETE")
           PY
 
       - name: Run one authenticated worker tick
