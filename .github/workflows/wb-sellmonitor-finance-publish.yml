@@ -1,4 +1,5 @@
 # [publish-sellmonitor] [sanych-only] [resume-phase:summary_week_2026_12_07] verify exact-week target writer
+# Повторить только эту неделю после выпуска резервного чтения книги.
 # [publish-sellmonitor] full WB refresh after archive coverage reconciliation 2026-12-15
 # Retry Sanych with header-first, one-call date formatting from worker 1.3.77
 # Re-publish all three WB summaries after Sellmonitor partial refresh (2026-11-13)
