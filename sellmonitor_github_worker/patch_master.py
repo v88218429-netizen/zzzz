@@ -2714,7 +2714,7 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
         print("INNER_FINANCE_ARCHIVE_COVERAGE_RECONCILIATION=patched")
         print("INNER_CATALOG_SKU_UNION_AND_D1_RECOVERY=patched")
         dispatch_old = "var financeTick = sellmonitorGithubInnerFinanceTick();"
-        dispatch_new = "var requestedStoreId = String(body.store_id || '').trim();\\n      var financeTick = sellmonitorGithubInnerFinanceTick(requestedStoreId || undefined);"
+        dispatch_new = "var requestedStoreId = String(body.store_id || '').trim();\n      var financeTick = sellmonitorGithubInnerFinanceTick(requestedStoreId || undefined);"
         if dispatch_old in worker_text:
             worker_text = finance_replace_once(worker_text, dispatch_old, dispatch_new, "inner finance store selector")
         elif "var requestedStoreId = String(body.store_id || '').trim();" not in worker_text:
