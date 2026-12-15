@@ -1,3 +1,4 @@
+# [inner-finance-tick] request one authorized store-scoped archive reconciliation pass
 #!/usr/bin/env python3
 from pathlib import Path
 import re
