@@ -181,6 +181,9 @@ jobs:
                   output_file.write("resume_store=" + str(store_id) + "\n")
                   output_file.write("resume_phase=" + str(phase) + "\n")
 
+          if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+              recent_summary_cutoff = today - timedelta(days=13)
+              summary_week_phases = [p for p in summary_week_phases if date.strptime(p[len("summary_week_"):], "%Y_%m_%d") >= recent_summary_cutoff]
           for store_index, store_id in enumerate(expected):
               daily_phases = hozyayushka_chunks if store_id == "hozyayushka_wb" else sanych_chunks
               summary_phases = [f"summary_{grain}_{month.removeprefix('rnp_day_')}" for grain in ("week", "month", "day") for month in months]
