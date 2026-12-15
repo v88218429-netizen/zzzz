@@ -2668,6 +2668,15 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
             worker_text = worker_text.replace(queue_old, "var centralStatus = centralResult.skuComplete\n        ? (Number(centralResult.missingMetadataCount || 0) ? 'DONE_PARTIAL_METADATA' : 'DONE')\n        : 'ERROR';\n      q.getRange(row,5,1,4).setValues([[centralStatus, data[5] || new Date(), new Date(), sellmonitorGithubJson_(centralResult)]]);", 1)
         elif "DONE_PARTIAL_METADATA" not in worker_text:
             raise SystemExit("INNER_CATALOG_QUEUE_STATUS_ANCHOR_MISSING")
+        finance_target = "function sellmonitorGithubInnerFinanceTick() {"
+        finance_live_start = worker_text.find(finance_target)
+        finance_template_start = template_text.find(finance_target)
+        finance_live_end = worker_text.find("\nfunction ", finance_live_start + len(finance_target))
+        finance_template_end = template_text.find("\nfunction ", finance_template_start + len(finance_target))
+        if min(finance_live_start, finance_template_start, finance_live_end, finance_template_end) < 0:
+            raise SystemExit("INNER_FINANCE_STORE_LEASE_ANCHOR_MISSING")
+        worker_text = worker_text[:finance_live_start] + template_text[finance_template_start:finance_template_end] + worker_text[finance_live_end:]
+        print("INNER_FINANCE_PER_STORE_LEASE=patched")
         print("INNER_CATALOG_SKU_UNION_AND_D1_RECOVERY=patched")
     else:
         raise SystemExit("INNER_CATALOG_REPAIR_TEMPLATE_MISSING")
