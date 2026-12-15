@@ -2643,6 +2643,34 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
         raise SystemExit("Ozon finance source-key publisher missing")
     elif "source_key:sourceKey" not in worker_text:
         raise SystemExit("Ozon finance source-key patch partial")
+    # Apply the audited Sellmonitor worker repair template to the live pulled
+    # adapter source; repository source alone is not what clasp deploys.
+    template = Path(__file__).with_name("SELLMONITOR_GITHUB_WORKER.gs")
+    if template.exists():
+        target = "function sellmonitorGithubRefreshInnerCatalog_(ss, storeId) {"
+        end_target = "\\nfunction sellmonitorGithubSyncStocksFromInner_(ss) {"
+        template_text = template.read_text(encoding="utf-8")
+        live_start, template_start = worker_text.find(target), template_text.find(target)
+        live_end = worker_text.find(end_target, live_start)
+        template_end = template_text.find(end_target, template_start)
+        if min(live_start, template_start, live_end, template_end) < 0:
+            raise SystemExit("INNER_CATALOG_REPAIR_ANCHOR_MISSING")
+        repaired_catalog = template_text[template_start:template_end]
+        worker_text = worker_text[:live_start] + repaired_catalog + worker_text[live_end:]
+        d1_old = "queue_('D1-GAP','d1_gap_watchdog_v310',{storeId:storeId,lookback:7})"
+        d1_new = "queue_('D1-GAP','d1_gap_watchdog_v310',{storeId:storeId,lookback:14})"
+        if d1_old in worker_text:
+            worker_text = worker_text.replace(d1_old, d1_new, 1)
+        elif d1_new not in worker_text:
+            raise SystemExit("D1_LOOKBACK_REPAIR_ANCHOR_MISSING")
+        queue_old = "q.getRange(row,5,1,4).setValues([['DONE', data[5] || new Date(), new Date(), sellmonitorGithubJson_(centralResult)]]);"
+        if queue_old in worker_text:
+            worker_text = worker_text.replace(queue_old, "var centralStatus = centralResult.skuComplete\n        ? (Number(centralResult.missingMetadataCount || 0) ? 'DONE_PARTIAL_METADATA' : 'DONE')\n        : 'ERROR';\n      q.getRange(row,5,1,4).setValues([[centralStatus, data[5] || new Date(), new Date(), sellmonitorGithubJson_(centralResult)]]);", 1)
+        elif "DONE_PARTIAL_METADATA" not in worker_text:
+            raise SystemExit("INNER_CATALOG_QUEUE_STATUS_ANCHOR_MISSING")
+        print("INNER_CATALOG_SKU_UNION_AND_D1_RECOVERY=patched")
+    else:
+        raise SystemExit("INNER_CATALOG_REPAIR_TEMPLATE_MISSING")
     worker.write_text(worker_text, encoding="utf-8")
     print("WORKER_TRIGGER_REFRESH_V2=patched")
 candidates = []
