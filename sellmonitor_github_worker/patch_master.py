@@ -2291,7 +2291,7 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
     elif "weekRangeMatch=phase.match" not in worker_text:
         raise SystemExit("WB weekly chunk marker exists without phase handler")
 
-    # Bounded WB summary-grain phases: keep each write/readback under Apps Script runtime limits.
+    # Bounded WB summary-grain phases: month scope per call, with adjacent source months for complete boundary weeks.
     summary_phase_marker = "WB_SUMMARY_GRAIN_PHASES_V1"
     if summary_phase_marker not in worker_text:
         phase_start = "  var dayMonthMatch=phase.match(/^rnp_day_(\\d{4}_\\d{2})$/);"
