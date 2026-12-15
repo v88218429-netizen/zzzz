@@ -22,6 +22,8 @@ VERSION: 'github-worker-1.3.156'
 """
         patched = patch_worker_text(source)
         self.assertIn(MARKER, patched)
+        self.assertIn('WB_INNER_RANGE_FILTER_V1', patched)
+        self.assertIn("row[sourceDayIx]", patched)
         self.assertIn("expiresAt:now+8*60*1000", patched)
         self.assertIn("startedAt:now", patched)
         self.assertIn("var appendOnly=oldWidth===12", patched)
