@@ -183,20 +183,22 @@ jobs:
 
           for store_index, store_id in enumerate(expected):
               daily_phases = hozyayushka_chunks if store_id == "hozyayushka_wb" else sanych_chunks
-              all_phases = ["summary_week", "summary_month", "summary_day", *daily_phases, *week_phases, "rnp_month", "dashboard"]
+              summary_phases = [f"summary_{grain}_{month.removeprefix('rnp_day_')}" for grain in ("week", "month", "day") for month in months]
+              all_phases = [*summary_phases, *daily_phases, *week_phases, "rnp_month", "dashboard"]
               store_result = {"store_id": store_id}
               candidate_resume_phase = resume_phase
               if store_id in ("air_wb", "sanych_wb", "hozyayushka_wb"):
                   legacy_daily = re.fullmatch(r"rnp_day_(\d{4})_(\d{2})", candidate_resume_phase)
                   if legacy_daily:
                       candidate_resume_phase = f"rnp_day_{legacy_daily.group(1)}_{legacy_daily.group(2)}_01_07"
-              phase_checkpoint = candidate_resume_phase if candidate_resume_phase in all_phases else "summary_week"
+              if candidate_resume_phase in ("summary_week", "summary_month", "summary_day"):
+                  candidate_resume_phase = next((p for p in summary_phases if p.startswith(candidate_resume_phase + "_")), summary_phases[0])
+              phase_checkpoint = candidate_resume_phase if candidate_resume_phase in all_phases else summary_phases[0]
               checkpoint_index = all_phases.index(phase_checkpoint)
               completed_phases = all_phases[:checkpoint_index]
               # Re-read the compact summary, then continue from the last phase whose readback was confirmed.
               # Earlier phases are only trusted when the recovery job derived this checkpoint from the completed log.
-              summary_phases = all_phases[:3]
-              phases = all_phases if checkpoint_index == 0 else (summary_phases + all_phases[max(3, checkpoint_index):])
+              phases = all_phases if checkpoint_index == 0 else (summary_phases + all_phases[max(len(summary_phases), checkpoint_index):])
               prior_rnp = [p for p in completed_phases if p.startswith("rnp_")]
               if prior_rnp:
                   store_result["rnp"] = {}
@@ -308,7 +310,7 @@ jobs:
                           "summary": {p: {"rows": item[p]["rows"], "verified": item[p]["verified"], "sha256": item[p]["sha256"]} for p in ("day", "week", "month")},
                       })
                   elif phase.startswith("summary_"):
-                      grain = phase[len("summary_"):]
+                      grain = phase[len("summary_"):].split("_", 1)[0]
                       data = item.get(grain)
                       if grain not in ("day", "week", "month") or not isinstance(data, dict) or int(data.get("verified", -1)) != int(data.get("rows", -2)) or not data.get("sha256"):
                           last = "WB summary readback mismatch in " + grain + ": " + json.dumps(item, ensure_ascii=False)[:1200]
