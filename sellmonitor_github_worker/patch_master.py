@@ -2372,18 +2372,28 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
     # Report partial source facts as waiting for Sellmonitor's weekly report, not as an error.
     weekly_wait_marker = "INNER_FINANCE_WEEKLY_WAIT_STATUS_V1"
     if weekly_wait_marker not in worker_text:
-        logger_anchor = "      var syncStatus = sync.ok === false ? 'ERROR' : sync.deferred ? 'WAITING_SOURCE' : sync.partial ? 'PARTIAL' : 'DONE';"
-        if worker_text.count(logger_anchor) != 1:
+        logger_anchors = [
+            "      var syncStatus = sync.ok === false ? 'ERROR' : sync.deferred ? 'WAITING_SOURCE' : sync.partial ? 'PARTIAL' : 'DONE';",
+            "      var syncStatus=sync.ok===false?'ERROR':sync.deferred?'WAITING_SOURCE':sync.partial?'PARTIAL':'DONE';"
+        ]
+        logger_anchor = next((anchor for anchor in logger_anchors if worker_text.count(anchor) == 1), "")
+        if not logger_anchor or sum(worker_text.count(anchor) for anchor in logger_anchors) != 1:
             raise SystemExit("INNER_FINANCE_WEEKLY_WAIT_LOG_STATUS_ANCHOR_MISMATCH")
         logger_replacement = """/* INNER_FINANCE_WEEKLY_WAIT_STATUS_V1 */
       var financeReportDueAt = Date.parse(sync.source_report_due_at || '');
       var financeAwaitingMonday = sync.partial === true && isFinite(financeReportDueAt) && Date.now() < financeReportDueAt;
       var syncStatus = sync.ok === false ? 'ERROR' : financeAwaitingMonday ? 'WAITING_WEEKLY_REPORT' : sync.deferred || sync.partial ? 'WAITING_SOURCE' : 'DONE';"""
         worker_text = worker_text.replace(logger_anchor, logger_replacement, 1)
-        message_anchor = """var syncMessage = sync.deferred
+        message_anchors = [
+            """var syncMessage = sync.deferred
         ? String(sync.reason || 'awaiting_monday_report') + '; next_retry_at=' + String(sync.next_retry_at || '')
-        : sync.ok === false ? sync.error : sync.partial ? String(sync.date) + '; report_due=' + String(sync.source_report_due_at || '') : sync.date;"""
-        if worker_text.count(message_anchor) != 1:
+        : sync.ok === false ? sync.error : sync.partial ? String(sync.date) + '; report_due=' + String(sync.source_report_due_at || '') : sync.date;""",
+            """var syncMessage=sync.deferred
+        ? String(sync.reason||'awaiting_monday_report')+'; next_retry_at='+String(sync.next_retry_at||'')
+        : sync.ok===false?sync.error:sync.partial?String(sync.date)+'; report_due='+String(sync.source_report_due_at||''):sync.date;"""
+        ]
+        message_anchor = next((anchor for anchor in message_anchors if worker_text.count(anchor) == 1), "")
+        if not message_anchor or sum(worker_text.count(anchor) for anchor in message_anchors) != 1:
             raise SystemExit("INNER_FINANCE_WEEKLY_WAIT_LOG_MESSAGE_ANCHOR_MISMATCH")
         message_replacement = """var syncMessage = sync.ok === false ? String(sync.error || '') : sync.partial
         ? (financeAwaitingMonday ? 'Ожидается недельный отчёт Sellmonitor' : 'Источник Sellmonitor ещё неполный после срока отчёта')
