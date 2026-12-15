@@ -204,9 +204,8 @@ jobs:
               phase_checkpoint = candidate_resume_phase if candidate_resume_phase in all_phases else summary_phases[0]
               checkpoint_index = all_phases.index(phase_checkpoint)
               completed_phases = all_phases[:checkpoint_index]
-              # Re-read the compact summary, then continue from the last phase whose readback was confirmed.
-              # Earlier phases are only trusted when the recovery job derived this checkpoint from the completed log.
-              phases = all_phases if checkpoint_index == 0 else (summary_phases + all_phases[max(len(summary_phases), checkpoint_index):])
+              # Resume at the exact requested or unverified phase; replaying all summary phases defeats bounded retries.
+              phases = all_phases[checkpoint_index:]
               prior_rnp = [p for p in completed_phases if p.startswith("rnp_")]
               if prior_rnp:
                   store_result["rnp"] = {}
