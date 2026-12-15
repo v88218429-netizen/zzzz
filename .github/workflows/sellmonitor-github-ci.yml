@@ -33,6 +33,12 @@ jobs:
           node-version: "22"
       - name: Deploy patch Python syntax
         run: python -m py_compile sellmonitor_github_worker/patch_master.py
+        shell: bash
+      - name: Ozon article writer patch tests
+        working-directory: sellmonitor_github_worker
+        run: python -m unittest -v test_ozon_article_append.py
+      - name: Ozon patch Python syntax
+        run: python -m py_compile sellmonitor_github_worker/patch_ozon_article_append.py
       - name: Python state-machine tests
         working-directory: sellmonitor_github_worker
         run: python -m unittest -v test_core.py
