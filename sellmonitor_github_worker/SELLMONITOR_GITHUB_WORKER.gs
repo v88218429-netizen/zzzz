@@ -7630,19 +7630,41 @@ function sellmonitorGithubPublishWbInnerPeriods_(onlyStore,requestedPhase){
     }
   }
 }
+function sellmonitorGithubWbInnerSummaryWindow_(phase){
+  var value=String(phase||'');
+  var week=value.match(/^summary_week_(\d{4})_(\d{2})_(\d{2})$/);
+  if(week){
+    var y=Number(week[1]),m=Number(week[2]),d=Number(week[3]),startDate=new Date(Date.UTC(y,m-1,d));
+    if(startDate.getUTCFullYear()!==y||startDate.getUTCMonth()!==m-1||startDate.getUTCDate()!==d||startDate.getUTCDay()!==1)
+      throw new Error('WB_INNER_SUMMARY_WEEK_START_INVALID:'+value);
+    var start=week[1]+'-'+week[2]+'-'+week[3];
+    return {grain:'week',start:start,end:sellmonitorGithubWbInnerAddDays_(start,6)};
+  }
+  var month=value.match(/^summary_(day|month)_(\d{4})_(\d{2})$/);
+  if(month){
+    var year=Number(month[2]),monthNumber=Number(month[3]);
+    if(monthNumber<1||monthNumber>12)throw new Error('WB_INNER_SUMMARY_MONTH_INVALID:'+value);
+    var prefix=month[2]+'-'+month[3];
+    var lastDay=new Date(Date.UTC(year,monthNumber,0)).getUTCDate();
+    return {grain:month[1],prefix:prefix,start:prefix+'-01',end:prefix+'-'+('0'+lastDay).slice(-2)};
+  }
+  return null;
+}
+
 function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhase){
   var phase=String(requestedPhase||'all').trim()||'all';
   var dayMonthMatch=phase.match(/^rnp_day_(\d{4}_\d{2})$/);
   var dayRangeMatch=phase.match(/^rnp_day_(\d{4})_(\d{2})_(\d{2})_(\d{2})$/);
   var summaryWeekMatch=phase.match(/^summary_week_(\d{4})_(\d{2})_(\d{2})$/);
   var summaryMonthMatch=phase.match(/^summary_(day|month)_(\d{4})_(\d{2})$/);
+  var summaryWindow=sellmonitorGithubWbInnerSummaryWindow_(phase);
   if(['all','summary','rnp_day','rnp_week','rnp_month','dashboard'].indexOf(phase)<0&&!dayMonthMatch&&!dayRangeMatch&&!summaryWeekMatch&&!summaryMonthMatch)throw new Error('WB_INNER_UNKNOWN_PHASE:'+phase);
   var dayMonthPrefix=dayMonthMatch?dayMonthMatch[1].replace('_','-'):'';
   var dayRangeStart=dayRangeMatch?dayRangeMatch[1]+'-'+dayRangeMatch[2]+'-'+dayRangeMatch[3]:'';
   var dayRangeEnd=dayRangeMatch?dayRangeMatch[1]+'-'+dayRangeMatch[2]+'-'+dayRangeMatch[4]:'';
-  var summaryWeekStart=summaryWeekMatch?summaryWeekMatch[1]+'-'+summaryWeekMatch[2]+'-'+summaryWeekMatch[3]:'';
-  var summaryWeekEnd=summaryWeekMatch?sellmonitorGithubWbInnerAddDays_(summaryWeekStart,6):'';
-  var summaryMonthPrefix=summaryMonthMatch?summaryMonthMatch[2]+'-'+summaryMonthMatch[3]:'';
+  var summaryWeekStart=summaryWindow&&summaryWindow.grain==='week'?summaryWindow.start:'';
+  var summaryWeekEnd=summaryWindow&&summaryWindow.grain==='week'?summaryWindow.end:'';
+  var summaryMonthPrefix=summaryMonthMatch?summaryWindow.prefix:'';
   var summaryGrain=summaryWeekMatch?'week':(summaryMonthMatch?summaryMonthMatch[1]:'');
   var reg=SpreadsheetApp.openById(SMC_WB_INNER_SUMMARY_V1.registryId).getSheetByName(SMC_WB_INNER_SUMMARY_V1.registrySheet);
   if(!reg)throw new Error('WB_INNER_REGISTRY_MISSING');
