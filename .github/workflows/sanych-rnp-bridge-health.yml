@@ -1,0 +1,33 @@
+name: Sanych RNP bridge deployment health
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Confirm live deployed worker without revealing secrets
+        env:
+          BRIDGE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          BRIDGE_URL: https://script.google.com/macros/s/AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw/exec
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request, urllib.error
+          if not os.environ.get("BRIDGE_SECRET"):
+              raise RuntimeError("BRIDGE_SECRET_MISSING")
+          payload=json.dumps({"token":os.environ["BRIDGE_SECRET"],"action":"health"}).encode("utf-8")
+          req=urllib.request.Request(os.environ["BRIDGE_URL"],data=payload,method="POST",headers={"Content-Type":"application/json"})
+          with urllib.request.urlopen(req,timeout=80) as response:
+              body=response.read()
+              result=json.loads(body)
+          health=result.get("result") or {}
+          print("LIVE_BRIDGE_RESPONSE_OK="+str(result.get("ok")))
+          print("LIVE_BRIDGE_ACTION="+str(result.get("action")))
+          print("LIVE_BRIDGE_WORKER_VERSION="+str(health.get("version") or result.get("version") or "not_reported"))
+          print("LIVE_BRIDGE_HEALTH_FIELDS="+",".join(sorted(health.keys())[:30]))
+          if result.get("ok") is not True:
+              print("LIVE_BRIDGE_ERROR_CLASS="+str(result.get("error") or "response_not_ok")[:120])
+              raise SystemExit(1)
+          PY
