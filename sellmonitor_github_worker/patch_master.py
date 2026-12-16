@@ -2796,6 +2796,43 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
             raise SystemExit("WB exact-week builder call anchor mismatch")
         worker_text = worker_text.replace(builder_old, builder_new, 1)
         print("WB_SUMMARY_EXACT_WEEK=patched")
+
+    # Re-open spreadsheets by URL when Apps Script returns a null handle for a valid ID.
+    # This keeps registry/source/destination failures explicit and lets transient ID-open failures recover.
+    open_helper_marker = "WB_INNER_SPREADSHEET_OPEN_FALLBACK_V1"
+    if open_helper_marker not in worker_text:
+        open_anchor = "function sellmonitorGithubPublishWbInnerPeriods_(onlyStore,requestedPhase){"
+        open_helper = """/* WB_INNER_SPREADSHEET_OPEN_FALLBACK_V1 */
+function sellmonitorGithubWbInnerOpenSpreadsheet_(id,label){
+  var key=String(id||'').trim();
+  if(!key)throw new Error('WB_INNER_SPREADSHEET_ID_EMPTY:'+label);
+  var spreadsheet=null,openByIdError='',openByUrlError='';
+  try{spreadsheet=SpreadsheetApp.openById(key);}catch(e){openByIdError=String(e&&e.message||e);}
+  if(!spreadsheet){
+    try{spreadsheet=SpreadsheetApp.openByUrl('https://docs.google.com/spreadsheets/d/'+encodeURIComponent(key)+'/edit');}
+    catch(e){openByUrlError=String(e&&e.message||e);}
+  }
+  if(!spreadsheet)throw new Error('WB_INNER_SPREADSHEET_OPEN_FAILED:'+label+':'+key+':openById='+(openByIdError||'NULL')+':openByUrl='+(openByUrlError||'NULL'));
+  return spreadsheet;
+}
+"""
+        if worker_text.count(open_anchor) != 1:
+            raise SystemExit("WB spreadsheet-open helper anchor mismatch")
+        worker_text = worker_text.replace(open_anchor, open_helper + open_anchor, 1)
+        replacements = [
+            ("var reg=SpreadsheetApp.openById(SMC_WB_INNER_SUMMARY_V1.registryId).getSheetByName(SMC_WB_INNER_SUMMARY_V1.registrySheet);",
+             "var registrySpreadsheet=sellmonitorGithubWbInnerOpenSpreadsheet_(SMC_WB_INNER_SUMMARY_V1.registryId,'registry');\n  var reg=registrySpreadsheet.getSheetByName(SMC_WB_INNER_SUMMARY_V1.registrySheet);"),
+            ("var part=SpreadsheetApp.openById(p.fileId),facts=part.getSheetByName('facts');",
+             "var part=sellmonitorGithubWbInnerOpenSpreadsheet_(p.fileId,'source_part:'+p.partId),facts=part.getSheetByName('facts');"),
+            ("var ss=SpreadsheetApp.openById(cfg.id);",
+             "var ss=sellmonitorGithubWbInnerOpenSpreadsheet_(cfg.id,'destination:'+shop);")
+        ]
+        for old, new in replacements:
+            if worker_text.count(old) != 1:
+                raise SystemExit("WB spreadsheet-open call anchor mismatch: " + old[:80])
+            worker_text = worker_text.replace(old,new,1)
+        print("WB_INNER_SPREADSHEET_OPEN_FALLBACK=patched")
+
     worker.write_text(worker_text, encoding="utf-8")
     print("WORKER_TRIGGER_REFRESH_V2=patched")
 candidates = []
