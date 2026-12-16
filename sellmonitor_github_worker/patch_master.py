@@ -2835,6 +2835,20 @@ function sellmonitorGithubWbInnerOpenSpreadsheet_(id,label){
             print("WB_SPREADSHEET_OPEN_CALLS=" + str(count) + ";anchor=" + old[:40])
         print("WB_INNER_SPREADSHEET_OPEN_FALLBACK=patched")
 
+    stack_marker = "WB_INNER_ERROR_STACK_DIAGNOSTIC_V1"
+    if stack_marker not in worker_text:
+        error_anchor = "}catch(e){results.push({store:cfg.name,ok:false,error:String(e&&e.message||e)});}"
+        error_replacement = """/* WB_INNER_ERROR_STACK_DIAGNOSTIC_V1 */
+    }catch(e){
+      var errorStack=String(e&&e.stack||'').split(String.fromCharCode(10)).slice(0,8).join(' | ').slice(0,1200);
+      console.log('WB_INNER_PHASE_ERROR_STACK='+errorStack);
+      results.push({store:cfg.name,ok:false,error:String(e&&e.message||e),error_stack:errorStack});
+    }"""
+        if worker_text.count(error_anchor) != 1:
+            raise SystemExit("WB_INNER_ERROR_STACK_ANCHOR_MISMATCH:" + str(worker_text.count(error_anchor)))
+        worker_text = worker_text.replace(error_anchor, error_replacement, 1)
+        print("WB_INNER_ERROR_STACK_DIAGNOSTIC=patched")
+
     worker.write_text(worker_text, encoding="utf-8")
     print("WORKER_TRIGGER_REFRESH_V2=patched")
 candidates = []
