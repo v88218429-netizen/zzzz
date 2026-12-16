@@ -3,21 +3,8 @@
   "request": "IMRAM_20261123_1910_SCHEDULED.json",
   "query": "Имрам как правильно формулировать желание конечный результат",
   "knowledge_tag": "IMRAM",
-  "generated_at": "2026-12-16T07:42:05.312115+00:00",
-  "videos": [
-    {
-      "video_id": "bvSSgUz5KQU",
-      "url": "https://www.youtube.com/watch?v=bvSSgUz5KQU",
-      "title": "КОНЕЦ СТАРОЙ ЖИЗНИ: что нас ждет в 2027 году и как к нему подготовиться? Имрам Крийя",
-      "channel": "HEARYSOUL®",
-      "duration": 3224,
-      "timestamp": null,
-      "query": "Имрам состояние исполненного желания",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-16_IMRAM_video_bvSSgUz5KQU.md",
-      "method": "FreeTranscriptAPI"
-    }
-  ],
+  "generated_at": "2026-12-16T23:02:06.908960+00:00",
+  "videos": [],
   "errors": [
     {
       "video_id": "",
