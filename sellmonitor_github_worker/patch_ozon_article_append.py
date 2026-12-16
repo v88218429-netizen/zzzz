@@ -197,11 +197,33 @@ function sellmonitorGithubWbInnerUpsertWeek_(ss,sh,headers,rows,storeName,weekSt
 """
             if source.count(helper_anchor) != 1:
                 raise SystemExit("WB_INNER_TARGETED_WEEK_HELPER_ANCHOR_MISMATCH")
-            if "var ss=SpreadsheetApp.openById(cfg.id);" in source:
-                source = replace_once(source,
-                    "var ss=SpreadsheetApp.openById(cfg.id);\n      var day=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.day,head);\n      var week=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.week,head);\n      var month=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.month,head);",
-                    "var exactWeekOnly=Boolean(exactWeekStart&&summaryGrainMatch&&summaryGrainMatch[1]==='week');\n      var ss=exactWeekOnly?null:SpreadsheetApp.openById(cfg.id);\n      var day=exactWeekOnly?null:sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.day,head);\n      var week=exactWeekOnly?null:sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.week,head);\n      var month=exactWeekOnly?null:sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.month,head);",
-                    "WB_INNER_TARGETED_WEEK_SKIP_SPREADSHEETAPP_OPEN")
+            legacy_block = """var ss=SpreadsheetApp.openById(cfg.id);
+      var day=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.day,head);
+      var week=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.week,head);
+      var month=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.month,head);"""
+            fallback_block = """var ss=sellmonitorGithubWbInnerOpenSpreadsheet_(cfg.id,'destination:'+shop);
+      var day=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.day,head);
+      var week=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.week,head);
+      var month=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.month,head);"""
+            def targeted_week_block(open_expression):
+                return """var exactWeekOnly=Boolean(exactWeekStart&&summaryGrainMatch&&summaryGrainMatch[1]==='week');
+      var ss=exactWeekOnly?null:""" + open_expression + """;
+      var day=exactWeekOnly?null:sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.day,head);
+      var week=exactWeekOnly?null:sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.week,head);
+      var month=exactWeekOnly?null:sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.month,head);"""
+            replacements = [
+                (legacy_block, "SpreadsheetApp.openById(cfg.id)"),
+                (fallback_block, "sellmonitorGithubWbInnerOpenSpreadsheet_(cfg.id,'destination:'+shop)"),
+            ]
+            patched_open = False
+            for old_block, open_expression in replacements:
+                if old_block in source:
+                    source = replace_once(source, old_block, targeted_week_block(open_expression),
+                                          "WB_INNER_TARGETED_WEEK_SKIP_SPREADSHEETAPP_OPEN")
+                    patched_open = True
+                    break
+            if not patched_open and week_upsert_marker not in source:
+                raise SystemExit("WB_INNER_TARGETED_WEEK_SKIP_SPREADSHEETAPP_OPEN_ANCHOR_MISMATCH")
             api_marker = "WB_INNER_TARGETED_WEEK_SHEETS_API_V1"
             api_helper = r"""
 /* WB_INNER_TARGETED_WEEK_SHEETS_API_V1 */
