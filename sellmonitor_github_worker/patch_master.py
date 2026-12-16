@@ -2853,8 +2853,11 @@ function sellmonitorGithubWbInnerOpenSpreadsheet_(id,label){
     # Do not let the generic summary journal dereference ss=None after the verified week upsert.
     week_log_guard_marker = "WB_INNER_TARGETED_WEEK_SKIP_NULL_LOG_V1"
     if week_log_guard_marker not in worker_text:
-        week_log_anchor = "if(phase==='all'||phase==='summary'||summaryGrainMatch){\\n        var log=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.log,"
-        week_log_guard = "/* " + week_log_guard_marker + " */\\n      if((phase==='all'||phase==='summary'||summaryGrainMatch)&&!exactWeekOnly){\\n        var log=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.log,"
+        week_log_anchor = """if(phase==='all'||phase==='summary'||summaryGrainMatch){
+        var log=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.log,"""
+        week_log_guard = """/* " + week_log_guard_marker + " */
+      if((phase==='all'||phase==='summary'||summaryGrainMatch)&&!exactWeekOnly){
+        var log=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.log,"""
         if worker_text.count(week_log_anchor) != 1:
             raise SystemExit("WB targeted-week null log anchor mismatch:" + str(worker_text.count(week_log_anchor)))
         worker_text = worker_text.replace(week_log_anchor, week_log_guard, 1)
