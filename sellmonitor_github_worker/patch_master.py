@@ -2828,9 +2828,11 @@ function sellmonitorGithubWbInnerOpenSpreadsheet_(id,label){
              "var ss=sellmonitorGithubWbInnerOpenSpreadsheet_(cfg.id,'destination:'+shop);")
         ]
         for old, new in replacements:
-            if worker_text.count(old) != 1:
-                raise SystemExit("WB spreadsheet-open call anchor mismatch: " + old[:80])
-            worker_text = worker_text.replace(old,new,1)
+            count = worker_text.count(old)
+            if count < 1:
+                raise SystemExit("WB spreadsheet-open call anchor missing: " + old[:80])
+            worker_text = worker_text.replace(old,new)
+            print("WB_SPREADSHEET_OPEN_CALLS=" + str(count) + ";anchor=" + old[:40])
         print("WB_INNER_SPREADSHEET_OPEN_FALLBACK=patched")
 
     worker.write_text(worker_text, encoding="utf-8")
