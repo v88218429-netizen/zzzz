@@ -2855,12 +2855,11 @@ function sellmonitorGithubWbInnerOpenSpreadsheet_(id,label){
     if week_log_guard_marker not in worker_text:
         week_log_anchor = """if(phase==='all'||phase==='summary'||summaryGrainMatch){
         var log=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.log,"""
-        week_log_guard = """/* " + week_log_guard_marker + " */
-      if((phase==='all'||phase==='summary'||summaryGrainMatch)&&!exactWeekOnly){
+        week_log_guard = """      if((phase==='all'||phase==='summary'||summaryGrainMatch)&&!exactWeekOnly){
         var log=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.log,"""
         if worker_text.count(week_log_anchor) != 1:
             raise SystemExit("WB targeted-week null log anchor mismatch:" + str(worker_text.count(week_log_anchor)))
-        worker_text = worker_text.replace(week_log_anchor, week_log_guard, 1)
+        worker_text = worker_text.replace(week_log_anchor, "/* " + week_log_guard_marker + " */\n" + week_log_guard, 1)
         print("WB_INNER_TARGETED_WEEK_SKIP_NULL_LOG=patched")
         versions = re.findall(r"VERSION:\\s*'github-worker-1\\.3\\.(\\d+)'", worker_text)
         if len(versions) != 1:
