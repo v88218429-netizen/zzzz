@@ -7630,14 +7630,42 @@ function sellmonitorGithubPublishWbInnerPeriods_(onlyStore,requestedPhase){
     }
   }
 }
+function sellmonitorGithubWbInnerSummaryWindow_(phase){
+  var value=String(phase||'');
+  var week=value.match(/^summary_week_(\d{4})_(\d{2})_(\d{2})$/);
+  if(week){
+    var y=Number(week[1]),m=Number(week[2]),d=Number(week[3]),startDate=new Date(Date.UTC(y,m-1,d));
+    if(startDate.getUTCFullYear()!==y||startDate.getUTCMonth()!==m-1||startDate.getUTCDate()!==d||startDate.getUTCDay()!==1)
+      throw new Error('WB_INNER_SUMMARY_WEEK_START_INVALID:'+value);
+    var start=week[1]+'-'+week[2]+'-'+week[3];
+    return {grain:'week',start:start,end:sellmonitorGithubWbInnerAddDays_(start,6)};
+  }
+  var month=value.match(/^summary_(day|month)_(\d{4})_(\d{2})$/);
+  if(month){
+    var year=Number(month[2]),monthNumber=Number(month[3]);
+    if(monthNumber<1||monthNumber>12)throw new Error('WB_INNER_SUMMARY_MONTH_INVALID:'+value);
+    var prefix=month[2]+'-'+month[3];
+    var lastDay=new Date(Date.UTC(year,monthNumber,0)).getUTCDate();
+    return {grain:month[1],prefix:prefix,start:prefix+'-01',end:prefix+'-'+('0'+lastDay).slice(-2)};
+  }
+  return null;
+}
+
 function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhase){
   var phase=String(requestedPhase||'all').trim()||'all';
   var dayMonthMatch=phase.match(/^rnp_day_(\d{4}_\d{2})$/);
   var dayRangeMatch=phase.match(/^rnp_day_(\d{4})_(\d{2})_(\d{2})_(\d{2})$/);
-  if(['all','summary','rnp_day','rnp_week','rnp_month','dashboard'].indexOf(phase)<0&&!dayMonthMatch&&!dayRangeMatch)throw new Error('WB_INNER_UNKNOWN_PHASE:'+phase);
+  var summaryWeekMatch=phase.match(/^summary_week_(\d{4})_(\d{2})_(\d{2})$/);
+  var summaryMonthMatch=phase.match(/^summary_(day|month)_(\d{4})_(\d{2})$/);
+  var summaryWindow=sellmonitorGithubWbInnerSummaryWindow_(phase);
+  if(['all','summary','rnp_day','rnp_week','rnp_month','dashboard'].indexOf(phase)<0&&!dayMonthMatch&&!dayRangeMatch&&!summaryWeekMatch&&!summaryMonthMatch)throw new Error('WB_INNER_UNKNOWN_PHASE:'+phase);
   var dayMonthPrefix=dayMonthMatch?dayMonthMatch[1].replace('_','-'):'';
   var dayRangeStart=dayRangeMatch?dayRangeMatch[1]+'-'+dayRangeMatch[2]+'-'+dayRangeMatch[3]:'';
   var dayRangeEnd=dayRangeMatch?dayRangeMatch[1]+'-'+dayRangeMatch[2]+'-'+dayRangeMatch[4]:'';
+  var summaryWeekStart=summaryWindow&&summaryWindow.grain==='week'?summaryWindow.start:'';
+  var summaryWeekEnd=summaryWindow&&summaryWindow.grain==='week'?summaryWindow.end:'';
+  var summaryMonthPrefix=summaryMonthMatch?summaryWindow.prefix:'';
+  var summaryGrain=summaryWeekMatch?'week':(summaryMonthMatch?summaryMonthMatch[1]:'');
   var reg=SpreadsheetApp.openById(SMC_WB_INNER_SUMMARY_V1.registryId).getSheetByName(SMC_WB_INNER_SUMMARY_V1.registrySheet);
   if(!reg)throw new Error('WB_INNER_REGISTRY_MISSING');
   var regLast=reg.getLastRow(),registry=regLast>1?reg.getRange(2,1,regLast-1,27).getValues():[];
@@ -7662,10 +7690,13 @@ function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhas
       var chosen=Object.keys(parts).map(function(k){return parts[k];}).filter(function(p){
         if(p.shop!==shop)return false;
         var period=String(p.period||'');
+        if(summaryWeekMatch)return period>=summaryWeekStart&&period<=summaryWeekEnd;
+        if(summaryMonthMatch)return period.indexOf(summaryMonthPrefix)===0;
         if(dayMonthMatch)return period.indexOf(dayMonthPrefix)===0;
         if(dayRangeMatch){var rangeMonth=dayRangeStart.slice(0,7);return (period>=dayRangeStart&&period<=dayRangeEnd)||(rangeMonth===dayRangeEnd.slice(0,7)&&period===rangeMonth+'-01');}
         return true;
       }).sort(function(a,b){return a.period<b.period?-1:1;});
+      if(!chosen.length&&(summaryWeekMatch||summaryMonthMatch))throw new Error('WB_INNER_NO_TRUSTED_PARTS_FOR_SUMMARY_WINDOW:'+shop+':'+(summaryWeekMatch?summaryWeekStart:summaryMonthPrefix));
       if(!chosen.length&&(dayMonthMatch||dayRangeMatch)){
         results.push({store:cfg.name,ok:true,phase:phase,source_parts:0,source_rows:0,no_source_data:true,rnp:{ok:true,readback:true,no_source_data:true,matrices:[{sheet:'01_Дни',rows:0,verified:0,sha256:'',no_source_data:true}]}});
         return;
@@ -7688,7 +7719,8 @@ function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhas
         sourceIds.push(p.fileId);sourceChecks.push({part_id:p.partId,rows:partRows,distinct:Object.keys(partKeys).length,checksum:p.checksum});
       });
       if(!headers||!allRows.length)throw new Error('WB_INNER_SOURCE_FACTS_EMPTY:'+shop);
-      var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),!!(dayMonthMatch||dayRangeMatch));
+      var buildGrain=summaryWeekMatch?'week':(summaryMonthMatch?summaryMonthMatch[1]:(dayMonthMatch||dayRangeMatch?'day':''));
+      var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),buildGrain);
       var metricHeaders=built.metricHeaders,head=['Период','Начало','Конец','Дней с данными','Ожидаемо дней','Магазин ID','nmId','Артикул продавца','Группа','Подгруппа'].concat(metricHeaders,['Статус источника','Источник','Загружено','Ключ']);
       var ss=SpreadsheetApp.openById(cfg.id);
       var day=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.day,head);
@@ -7703,6 +7735,10 @@ function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhas
         res.day=sellmonitorGithubWbInnerUpsert_(ss,day,head,built.day,cfg.name);
         res.week=sellmonitorGithubWbInnerUpsert_(ss,week,head,built.week,cfg.name);
         res.month=sellmonitorGithubWbInnerUpsert_(ss,month,head,built.month,cfg.name);
+      }else if(summaryWeekMatch){
+        res.week=sellmonitorGithubWbInnerUpsert_(ss,week,head,built.week,cfg.name);
+      }else if(summaryMonthMatch){
+        res[summaryGrain]=sellmonitorGithubWbInnerUpsert_(ss,summaryGrain==='day'?day:month,head,summaryGrain==='day'?built.day:built.month,cfg.name);
       }
       if(phase==='all'||phase.indexOf('rnp_')===0){
         var onlyGrain=phase==='all'?'':((dayMonthMatch||dayRangeMatch)?'day':phase.slice(4));
