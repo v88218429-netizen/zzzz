@@ -195,7 +195,7 @@ jobs:
                   return False
               # For Sanych period-specific upserts, rows is the whole archive,
               # while verified counts only that week's/month's/day's checked records.
-              if store_id == "sanych_wb" and re.fullmatch(r"summary_(?:day|week|month)_\\d{4}_\\d{2}(?:_\\d{2})?", phase):
+              if store_id == "sanych_wb" and re.fullmatch(r"summary_(?:day|week|month)_\d{4}_\d{2}(?:_\d{2})?", phase):
                   return rows > 0 and 0 < verified <= rows
               return rows >= 0 and verified == rows
           def checkpoint_resume(store_id, phase):
