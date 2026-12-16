@@ -3,42 +3,54 @@
   "request": "LOCATION_20261122_1948_SCHEDULED.json",
   "query": "лучшие места для жизни с семьей предпринимателю Россия 2026",
   "knowledge_tag": "LOCATION",
-  "generated_at": "2026-12-15T12:39:08.396297+00:00",
+  "generated_at": "2026-12-16T07:42:40.051552+00:00",
   "videos": [
     {
-      "video_id": "MlOV9dmyhGA",
-      "url": "https://www.youtube.com/watch?v=MlOV9dmyhGA",
-      "title": "REAL ESTATE PRICES IN YAROSLAVL / MOVING TO YAROSLAVL",
-      "channel": "Кеша и семья.",
-      "duration": 693,
+      "video_id": "y-nggIvk0HU",
+      "url": "https://www.youtube.com/watch?v=y-nggIvk0HU",
+      "title": "Самый масштабный ЖК в Краснодаре — обзор ЖК «Самолёт» без прикрас",
+      "channel": "Дмитрий Гармат | Честно о недвижимости",
+      "duration": 4901,
       "timestamp": null,
       "query": "лучшие места для жизни с семьей предпринимателю Россия 2026 shorts",
       "kind": "video",
-      "transcript": "transcripts/2026-12-15_LOCATION_video_MlOV9dmyhGA.md",
+      "transcript": "transcripts/2026-12-16_LOCATION_video_y-nggIvk0HU.md",
       "method": "FreeTranscriptAPI"
     },
     {
-      "video_id": "EPZmVcS7OWM",
-      "url": "https://www.youtube.com/watch?v=EPZmVcS7OWM",
-      "title": "29. VLOG | Svetlogorsk, a cozy trip and an entrepreneurs' forum",
-      "channel": "Vladislava Kutilova",
-      "duration": 1620,
+      "video_id": "E1QXaBTYa-k",
+      "url": "https://www.youtube.com/watch?v=E1QXaBTYa-k",
+      "title": "Стильно и гармонично! Обзор нового дома Анфисы Чеховой 120 кв.м. Дизайн интерьера 2026, рум тур",
+      "channel": "GEOMETRIUM — cовременный дизайн интерьера",
+      "duration": 2120,
       "timestamp": null,
       "query": "лучшие места для жизни с семьей предпринимателю Россия 2026 shorts",
       "kind": "video",
-      "transcript": "transcripts/2026-12-15_LOCATION_video_EPZmVcS7OWM.md",
+      "transcript": "transcripts/2026-12-16_LOCATION_video_E1QXaBTYa-k.md",
       "method": "FreeTranscriptAPI"
     },
     {
-      "video_id": "WeOd6wRIEhI",
-      "url": "https://www.youtube.com/watch?v=WeOd6wRIEhI",
-      "title": "Southern Russian cities for living and working",
-      "channel": "Города и переезды",
-      "duration": 695,
+      "video_id": "Kx0pnHBoNsQ",
+      "url": "https://www.youtube.com/watch?v=Kx0pnHBoNsQ",
+      "title": "Новости ИСПАНИИ: Новые правила. Что ждёт иностранцев?",
+      "channel": "MeGustaTV",
+      "duration": 1923,
       "timestamp": null,
-      "query": "лучшие города России для жизни с семьей 2026",
+      "query": "лучшие места для жизни с семьей предпринимателю Россия 2026 shorts",
       "kind": "video",
-      "transcript": "transcripts/2026-12-15_LOCATION_video_WeOd6wRIEhI.md",
+      "transcript": "transcripts/2026-12-16_LOCATION_video_Kx0pnHBoNsQ.md",
+      "method": "FreeTranscriptAPI"
+    },
+    {
+      "video_id": "aUCWQ-ea-hk",
+      "url": "https://www.youtube.com/watch?v=aUCWQ-ea-hk",
+      "title": "Это очень красиво,деревня верхние заходы.Псковская область.#Shorts",
+      "channel": "Жизнь в селе",
+      "duration": 37,
+      "timestamp": null,
+      "query": "город у моря Россия жизнь семья shorts",
+      "kind": "short",
+      "transcript": "transcripts/2026-12-16_LOCATION_short_aUCWQ-ea-hk.md",
       "method": "FreeTranscriptAPI"
     }
   ],
@@ -54,12 +66,6 @@
       "url": "https://www.youtube.com/watch?v=kWRoREpyYFk",
       "title": "Продажа дома в станице Натухаевская",
       "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=kWRoREpyYFk! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
-    },
-    {
-      "video_id": "o3rG8934DgI",
-      "url": "https://www.youtube.com/watch?v=o3rG8934DgI",
-      "title": "Дом от проверенного застройщика в с. Глебовское г. Новороссийск/100м2 на 4 сотках",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=o3rG8934DgI! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     }
   ]
 }

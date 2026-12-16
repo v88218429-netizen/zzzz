@@ -3,18 +3,30 @@
   "request": "HOME_20261122_1948_SCHEDULED.json",
   "query": "современные дома для семьи обзор планировок 150 200 м2",
   "knowledge_tag": "HOME",
-  "generated_at": "2026-12-15T12:38:21.904100+00:00",
+  "generated_at": "2026-12-16T07:41:56.239005+00:00",
   "videos": [
     {
-      "video_id": "vdHXm5nMNek",
-      "url": "https://www.youtube.com/watch?v=vdHXm5nMNek",
-      "title": "Single-story house with a thoughtful layout, 115 m². A detailed tour of a warm ceramic home.",
-      "channel": "ИНБРИГ Строительство домов Казань",
-      "duration": 541,
+      "video_id": "XH73MLc_P_E",
+      "url": "https://www.youtube.com/watch?v=XH73MLc_P_E",
+      "title": "Excellent 3-Bedroom Home with a Study, 150 m². S-239",
+      "channel": "СТРОЙПРОГРЕСС 31 - проекты домов.",
+      "duration": 932,
       "timestamp": null,
       "query": "современные дома для семьи обзор планировок 150 200 м2 shorts",
       "kind": "video",
-      "transcript": "transcripts/2026-12-15_HOME_video_vdHXm5nMNek.md",
+      "transcript": "transcripts/2026-12-16_HOME_video_XH73MLc_P_E.md",
+      "method": "FreeTranscriptAPI"
+    },
+    {
+      "video_id": "TDn0vc2c3l8",
+      "url": "https://www.youtube.com/watch?v=TDn0vc2c3l8",
+      "title": "Красивый ОДНОЭТАЖНЫЙ ДОМ с террасой. ГОД СТРОИТЕЛЬСТВА за 3 минуты!",
+      "channel": "ИНБРИГ Строительство домов Казань",
+      "duration": 157,
+      "timestamp": null,
+      "query": "современный одноэтажный дом обзор shorts",
+      "kind": "short",
+      "transcript": "transcripts/2026-12-16_HOME_short_TDn0vc2c3l8.md",
       "method": "FreeTranscriptAPI"
     }
   ],
@@ -36,12 +48,6 @@
       "url": "https://www.youtube.com/watch?v=DXGS6ejRiSI",
       "title": "Уютный дом 150 кв м во 2-м Иркутске",
       "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=DXGS6ejRiSI! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
-    },
-    {
-      "video_id": "zCco4VNRVMo",
-      "url": "https://www.youtube.com/watch?v=zCco4VNRVMo",
-      "title": "ВИЛЛА ДЛЯ СЕМЕЙ С ДЕТЬМИ! ШКОЛА ИЗ ОКОН - это CLOVER VILLA",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=zCco4VNRVMo! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     },
     {
       "video_id": "KJGUhg6XfOY",

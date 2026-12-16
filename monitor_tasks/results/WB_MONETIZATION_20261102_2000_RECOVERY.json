@@ -3,18 +3,18 @@
   "request": "WB_MONETIZATION_20261102_2000_RECOVERY.json",
   "query": "как монетизировать экспертизу Wildberries кроме ведения кабинетов",
   "knowledge_tag": "WB_MONETIZATION",
-  "generated_at": "2026-12-15T12:39:38.753888+00:00",
+  "generated_at": "2026-12-16T07:43:09.378471+00:00",
   "videos": [
     {
-      "video_id": "ACmVPp6faZE",
-      "url": "https://www.youtube.com/watch?v=ACmVPp6faZE",
-      "title": "Налоги вырастут в ШЕСТЬ раз. Как продавцов Wildberries и Ozon добивает государство",
-      "channel": "Дождь. Истории",
-      "duration": 1226,
+      "video_id": "h9Na3En9bKE",
+      "url": "https://www.youtube.com/watch?v=h9Na3En9bKE",
+      "title": "Ухожу с Wildberries! Почему продавцы массово бегут с ВБ и как я создаю свой маркетплейс без комиссий",
+      "channel": "BAZOSMARKET",
+      "duration": 1173,
       "timestamp": null,
       "query": "SaaS для селлеров Wildberries",
       "kind": "video",
-      "transcript": "transcripts/2026-12-15_WB_MONETIZATION_video_ACmVPp6faZE.md",
+      "transcript": "transcripts/2026-12-16_WB_MONETIZATION_video_h9Na3En9bKE.md",
       "method": "FreeTranscriptAPI"
     }
   ],
