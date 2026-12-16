@@ -186,6 +186,18 @@ jobs:
           errors = []
           failed_phases = []
           summary_header_written = False
+          def summary_readback_matches(data, store_id, phase):
+              if not isinstance(data, dict) or not data.get("sha256"):
+                  return False
+              try:
+                  rows, verified = int(data.get("rows", -1)), int(data.get("verified", -1))
+              except (ValueError, TypeError):
+                  return False
+              # For Sanych period-specific upserts, rows is the whole archive,
+              # while verified counts only that week's/month's/day's checked records.
+              if store_id == "sanych_wb" and re.fullmatch(r"summary_(?:day|week|month)_\\d{4}_\\d{2}(?:_\\d{2})?", phase):
+                  return rows > 0 and 0 < verified <= rows
+              return rows >= 0 and verified == rows
           def checkpoint_resume(store_id, phase):
               with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output_file:
                   output_file.write("resume_store=" + str(store_id) + "\n")
@@ -322,7 +334,7 @@ jobs:
                   elif phase.startswith("summary_"):
                       grain = phase[len("summary_"):].split("_", 1)[0]
                       data = item.get(grain)
-                      if grain not in ("day", "week", "month") or not isinstance(data, dict) or int(data.get("verified", -1)) != int(data.get("rows", -2)) or not data.get("sha256"):
+                      if grain not in ("day", "week", "month") or not summary_readback_matches(data, store_id, phase):
                           last = "WB summary readback mismatch in " + grain + ": " + json.dumps(item, ensure_ascii=False)[:1200]
                           errors.append("WB finance summary readback failed for " + store_id + ": " + last)
                           failed_phases.append((store_id, phase))
