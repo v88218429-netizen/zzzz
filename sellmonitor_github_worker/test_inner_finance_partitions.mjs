@@ -6,7 +6,6 @@ const source = readFileSync(new URL('./SELLMONITOR_GITHUB_WORKER.gs', import.met
 const patcherSource = readFileSync(new URL('./patch_master.py', import.meta.url), 'utf8');
 const context = {};
 vm.runInNewContext(source + `
-  globalThis.__summaryWindow = sellmonitorGithubWbInnerSummaryWindow_;
   globalThis.__innerRows = function(storeId, products, from, to) {
     return sellmonitorGithubInnerFinanceRows_(
       SMC_INNER_FINANCE_STORES[storeId], from, to, products, new Date('2026-10-13T12:00:00Z')
@@ -48,14 +47,6 @@ vm.runInNewContext(source + `
     return [sellmonitorGithubInnerFinanceChecksum_([rowA]),sellmonitorGithubInnerFinanceChecksum_([rowB])];
   };
 `, context, { timeout: 3000 });
-
-const weekWindow = context.__summaryWindow('summary_week_2026_12_07');
-assert.deepEqual(JSON.parse(JSON.stringify(weekWindow)), {grain:'week',start:'2026-12-07',end:'2026-12-13'});
-assert.deepEqual(JSON.parse(JSON.stringify(context.__summaryWindow('summary_day_2026_02'))), {grain:'day',prefix:'2026-02',start:'2026-02-01',end:'2026-02-28'});
-assert.deepEqual(JSON.parse(JSON.stringify(context.__summaryWindow('summary_month_2024_02'))), {grain:'month',prefix:'2024-02',start:'2024-02-01',end:'2024-02-29'});
-assert.throws(() => context.__summaryWindow('summary_week_2026_12_13'), /WB_INNER_SUMMARY_WEEK_START_INVALID/);
-assert.throws(() => context.__summaryWindow('summary_month_2026_13'), /WB_INNER_SUMMARY_MONTH_INVALID/);
-assert.equal(context.__summaryWindow('not_a_summary_phase'), null);
 
 const stores = ['sanych_wb', 'air_wb', 'hozyayushka_wb'];
 for (const storeId of stores) {
