@@ -17,12 +17,13 @@ jobs:
           import json, os, urllib.request, urllib.error
           if not os.environ.get("BRIDGE_SECRET"):
               raise RuntimeError("BRIDGE_SECRET_MISSING")
-          payload=json.dumps({"token":os.environ["BRIDGE_SECRET"],"action":"health"}).encode("utf-8")
+          payload=json.dumps({"token":os.environ["BRIDGE_SECRET"],"action":"sanych_rnp_revision_probe"}).encode("utf-8")
           req=urllib.request.Request(os.environ["BRIDGE_URL"],data=payload,method="POST",headers={"Content-Type":"application/json"})
-          with urllib.request.urlopen(req,timeout=80) as response:
+          with urllib.request.urlopen(req,timeout=35) as response:
               body=response.read()
               result=json.loads(body)
           health=result.get("result") or {}
+          assert health.get("axis_archive_optional") is True and health.get("version") == "github-worker-1.3.160", "ACTIVE_WEBAPP_IS_NOT_EXPECTED_REVISION"
           print("LIVE_BRIDGE_RESPONSE_OK="+str(result.get("ok")))
           print("LIVE_BRIDGE_ACTION="+str(result.get("action")))
           print("LIVE_BRIDGE_WORKER_VERSION="+str(health.get("version") or result.get("version") or "not_reported"))
