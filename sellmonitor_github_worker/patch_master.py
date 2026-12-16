@@ -2859,6 +2859,12 @@ function sellmonitorGithubWbInnerOpenSpreadsheet_(id,label){
             raise SystemExit("WB targeted-week null log anchor mismatch:" + str(worker_text.count(week_log_anchor)))
         worker_text = worker_text.replace(week_log_anchor, week_log_guard, 1)
         print("WB_INNER_TARGETED_WEEK_SKIP_NULL_LOG=patched")
+        versions = re.findall(r"VERSION:\\s*'github-worker-1\\.3\\.(\\d+)'", worker_text)
+        if len(versions) != 1:
+            raise SystemExit("WB targeted-week version mismatch")
+        worker_text = re.sub(r"VERSION:\\s*'github-worker-1\\.3\\.(\\d+)'",
+                             lambda match: "VERSION: 'github-worker-1.3." + str(int(match.group(1)) + 1) + "'",
+                             worker_text, count=1)
     elif "summaryGrainMatch)&&!exactWeekOnly" not in worker_text:
         raise SystemExit("WB targeted-week null log marker exists without guard")
 
