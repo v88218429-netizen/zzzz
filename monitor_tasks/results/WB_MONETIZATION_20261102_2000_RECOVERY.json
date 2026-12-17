@@ -3,18 +3,18 @@
   "request": "WB_MONETIZATION_20261102_2000_RECOVERY.json",
   "query": "как монетизировать экспертизу Wildberries кроме ведения кабинетов",
   "knowledge_tag": "WB_MONETIZATION",
-  "generated_at": "2026-12-16T23:05:04.676890+00:00",
+  "generated_at": "2026-12-17T20:33:11.391004+00:00",
   "videos": [
     {
-      "video_id": "u1DOmKX3G9o",
-      "url": "https://www.youtube.com/watch?v=u1DOmKX3G9o",
-      "title": "ПОЛНЫЙ РАЗБОР ЛИЧНОГО КАБИНЕТА ПОСТАВЩИКА WILDBERRIES. Менеджер маркетплейсов обучение - Урок 6.",
-      "channel": "Васил",
-      "duration": 7806,
+      "video_id": "ikAEu5a71BI",
+      "url": "https://www.youtube.com/watch?v=ikAEu5a71BI",
+      "title": "Как менеджеру с нуля зарабатывать от 150 тысяч на Wildberries? Товарный бизнес на маркетплейсах",
+      "channel": "Точка Развития",
+      "duration": 4071,
       "timestamp": null,
-      "query": "сервис для селлеров Wildberries бизнес",
+      "query": "сервис для селлеров Wildberries бизнес shorts",
       "kind": "video",
-      "transcript": "transcripts/2026-12-16_WB_MONETIZATION_video_u1DOmKX3G9o.md",
+      "transcript": "transcripts/2026-12-17_WB_MONETIZATION_video_ikAEu5a71BI.md",
       "method": "FreeTranscriptAPI"
     }
   ],
