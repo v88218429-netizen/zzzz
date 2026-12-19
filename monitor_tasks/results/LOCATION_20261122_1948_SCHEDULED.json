@@ -3,46 +3,40 @@
   "request": "LOCATION_20261122_1948_SCHEDULED.json",
   "query": "лучшие места для жизни с семьей предпринимателю Россия 2026",
   "knowledge_tag": "LOCATION",
-  "generated_at": "2026-12-18T20:30:26.097656+00:00",
+  "generated_at": "2026-12-19T19:49:16.089354+00:00",
   "videos": [
     {
-      "video_id": "p6naplADsLY",
-      "url": "https://www.youtube.com/watch?v=p6naplADsLY",
-      "title": "Лучший город для жизни на Юге – НЕ у моря. Объясняю почему",
-      "channel": "Лайтхаус",
-      "duration": 1524,
+      "video_id": "thN7NoROX7A",
+      "url": "https://www.youtube.com/watch?v=thN7NoROX7A",
+      "title": "Как НАШИ уезжают из России со 100 000 рублей: Жизнь во Вьетнаме с детьми, работа и бизнес",
+      "channel": "We Team | Путешествия и жизнь за границей",
+      "duration": 4545,
       "timestamp": null,
-      "query": "лучшие города России для жизни с семьей 2026",
+      "query": "лучшие места для жизни с семьей предпринимателю Россия 2026",
       "kind": "video",
-      "transcript": "transcripts/2026-12-18_LOCATION_video_p6naplADsLY.md",
+      "transcript": "transcripts/2026-12-19_LOCATION_video_thN7NoROX7A.md",
       "method": "FreeTranscriptAPI"
     },
     {
-      "video_id": "qg1w7LCNbOA",
-      "url": "https://www.youtube.com/watch?v=qg1w7LCNbOA",
-      "title": "9 Russian cities where it is VERY CHEAP to live",
-      "channel": "Тени городов",
-      "duration": 1191,
+      "video_id": "0WWFLOGo3CA",
+      "url": "https://www.youtube.com/watch?v=0WWFLOGo3CA",
+      "title": "An ordinary apartment building becomes a battlefield between residents and the authorities",
+      "channel": "Люди Байкала",
+      "duration": 1671,
       "timestamp": null,
-      "query": "лучшие города России для жизни с семьей 2026",
+      "query": "лучшие места для жизни с семьей предпринимателю Россия 2026 shorts",
       "kind": "video",
-      "transcript": "transcripts/2026-12-18_LOCATION_video_qg1w7LCNbOA.md",
-      "method": "FreeTranscriptAPI"
-    },
-    {
-      "video_id": "ayjMfvzyn6U",
-      "url": "https://www.youtube.com/watch?v=ayjMfvzyn6U",
-      "title": "Big City or Small Town? Where Is the Best Place to Live in Southern Russia in 2026",
-      "channel": "Южанин",
-      "duration": 3348,
-      "timestamp": null,
-      "query": "лучшие города России для жизни с семьей 2026",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-18_LOCATION_video_ayjMfvzyn6U.md",
+      "transcript": "transcripts/2026-12-19_LOCATION_video_0WWFLOGo3CA.md",
       "method": "FreeTranscriptAPI"
     }
   ],
   "errors": [
+    {
+      "video_id": "3gKlM9F46iM",
+      "url": "https://www.youtube.com/watch?v=3gKlM9F46iM",
+      "title": "7 Russian cities that look like Europe — #1 will surprise you",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=3gKlM9F46iM! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+    },
     {
       "video_id": "prn0K4V6NzQ",
       "url": "https://www.youtube.com/watch?v=prn0K4V6NzQ",
