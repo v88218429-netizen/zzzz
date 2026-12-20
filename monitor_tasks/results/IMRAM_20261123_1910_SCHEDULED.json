@@ -3,8 +3,21 @@
   "request": "IMRAM_20261123_1910_SCHEDULED.json",
   "query": "Имрам как правильно формулировать желание конечный результат",
   "knowledge_tag": "IMRAM",
-  "generated_at": "2026-12-19T19:48:40.027982+00:00",
-  "videos": [],
+  "generated_at": "2026-12-20T19:59:17.880539+00:00",
+  "videos": [
+    {
+      "video_id": "eveaekLD15A",
+      "url": "https://www.youtube.com/watch?v=eveaekLD15A",
+      "title": "Ваш квантовый скачок в новую жизнь /  Учитель и ученик о крийя-йоге",
+      "channel": "Имрам Крийя - Йога",
+      "duration": 4350,
+      "timestamp": null,
+      "query": "Имрам состояние исполненного желания shorts",
+      "kind": "video",
+      "transcript": "transcripts/2026-12-20_IMRAM_video_eveaekLD15A.md",
+      "method": "FreeTranscriptAPI"
+    }
+  ],
   "errors": [
     {
       "video_id": "",
