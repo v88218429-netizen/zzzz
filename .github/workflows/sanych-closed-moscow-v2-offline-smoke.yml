@@ -21,3 +21,5 @@ jobs:
       - run: node --test sellmonitor_github_worker/test_sanych_closed_moscow_replay.cjs
 
 # Revalidate corrected exact title pattern.
+
+# Revalidate pristine branch composition.
