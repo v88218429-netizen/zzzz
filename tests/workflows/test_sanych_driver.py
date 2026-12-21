@@ -91,7 +91,7 @@ function momentallyTestFallback(){
 '''
 
 fixture = (MODULE.MAIN_ANCHOR+"\n    var errors=[];\n    return {\n"+MODULE.TAIL_ANCHOR+
-            MODULE.SCOPED_ANCHOR.removeprefix("function sellmonitorGithubInnerFinanceTickSanych")+"\n  return result;\n}\n")
+            "\n\n/* WB_RNP_VISUAL_FOLLOWUP_V1 (already present in live) */\n"+MODULE.SCOPED_ANCHOR+"\n  return result;\n}\n")
 
 class DriverTests(unittest.TestCase):
     def test_owned_trigger_fenced_and_manual_does_not_count_as_clock(self):
