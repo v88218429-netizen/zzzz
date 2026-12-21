@@ -3777,9 +3777,17 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
     if (stamp) dateBackoff[day] = stamp; else delete dateBackoff[day];
     props.setProperty(dateBackoffKey, JSON.stringify(dateBackoff));
   }
-  var eligiblePartialDates = partialDates.filter(function(d) {
-    return sellmonitorGithubInnerWeeklyReportDueAtMs_(d) <= now;
-  });
+  /* SANYCH_CLOSED_DAY_REPLAY_V1: Monday is informational, never an eligibility gate for a closed Sanych day. */
+  function moscowClosedAt(day) {
+    var midnight = Date.parse(day + 'T00:00:00+03:00');
+    return isFinite(midnight) && new Date(midnight + 3 * 3600000).toISOString().slice(0,10) === day
+      ? midnight + 86400000 : Infinity;
+  }
+  function replayEligibleAt(day) {
+    return sanychPerDate ? moscowClosedAt(day) : sellmonitorGithubInnerWeeklyReportDueAtMs_(day);
+  }
+  if (sanychPerDate) partialDates = partialDates.filter(function(d) { return isFinite(moscowClosedAt(d)); });
+  var eligiblePartialDates = partialDates.filter(function(d) { return replayEligibleAt(d) <= now; });
   function replayIntervalForDay(day) {
     return inheritedReplayFence && lastReplayForDay(day) ? defaultReplayIntervalMs : partialReplayIntervalMs;
   }
@@ -3799,20 +3807,22 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
       dateKey = coverageGaps[0].date;
       coverageReplay = true;
     } else if (pendingPartialDates.length) {
-      var pendingSourceDue=Infinity,pendingRetryAt=Infinity;
+      var pendingSourceDue=Infinity,pendingRetryAt=Infinity,pendingRetryDay=pendingPartialDates[0];
       pendingPartialDates.forEach(function(day) {
-        var dueAt=sellmonitorGithubInnerWeeklyReportDueAtMs_(day);
+        var dueAt=replayEligibleAt(day);
         pendingSourceDue=Math.min(pendingSourceDue,dueAt);
         var retryAt=dueAt>now?dueAt:Math.max(now+60000,lastReplayForDay(day)+replayIntervalForDay(day));
+        if (retryAt < pendingRetryAt) pendingRetryDay=day;
         pendingRetryAt=Math.min(pendingRetryAt,retryAt);
       });
       var waitingForSource=pendingSourceDue>now;
       return {
         ok:true,attempted:false,deferred:true,partial:true,
-        reason:waitingForSource?'awaiting_monday_report':'partial_replay_cooldown',
-        date:pendingPartialDates[0],
+        reason:waitingForSource?(sanychPerDate?'awaiting_closed_moscow_day':'awaiting_monday_report'):'partial_replay_cooldown',
+        date:sanychPerDate?pendingRetryDay:pendingPartialDates[0],
         next_date:String(props.getProperty('SMC_INNER_FINANCE_NEXT_DATE') || dateKey),
-        source_report_due_at:new Date(pendingSourceDue).toISOString(),
+        source_report_due_at:new Date(sanychPerDate?sellmonitorGithubInnerWeeklyReportDueAtMs_(pendingRetryDay):pendingSourceDue).toISOString(),
+        ...(sanychPerDate?{replay_eligible_at:new Date(replayEligibleAt(pendingRetryDay)).toISOString()}:{}),
         next_retry_at:new Date(pendingRetryAt).toISOString(),
         pending_dates:pendingPartialDates.slice(),
         source_rows:0,finance_rows:0,coverage_checked:true,
@@ -3834,6 +3844,9 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
     return {skipped:true,reason:'retry_cooldown',next_date:dateKey};
   }
 
+  if (sanychPerDate && replayEligibleAt(dateKey) > now) {
+    return {skipped:true,reason:'awaiting_closed_moscow_day',next_date:dateKey};
+  }
   props.setProperty(lastAttemptKey,String(now));
   try {
     var nextDay = sellmonitorGithubNextDate_(dateKey);
@@ -3862,7 +3875,7 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
       var reportDueAt = sellmonitorGithubInnerWeeklyReportDueAtMs_(dateKey);
       if (isHistorical) props.setProperty('SMC_INNER_FINANCE_BACKFILL_NEXT_DATE',nextDay);
       else if (!isPartialReplay && !coverageReplay) props.setProperty('SMC_INNER_FINANCE_NEXT_DATE',nextDay);
-      if (isPartialReplay || deferredAt >= reportDueAt) {
+      if (isPartialReplay || deferredAt >= replayEligibleAt(dateKey)) {
         props.setProperty(partialReplayAtKey,String(deferredAt));
         persistReplayForDay(dateKey,deferredAt);
       }
@@ -3871,9 +3884,10 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
       return {
         ok:true,attempted:true,deferred:true,partial:true,date:dateKey,
         next_date:String(props.getProperty('SMC_INNER_FINANCE_NEXT_DATE') || nextDay),
-        reason:deferredAt < reportDueAt ? 'awaiting_monday_report' : 'source_still_partial_after_monday',
+        reason:deferredAt < reportDueAt ? (sanychPerDate?'source_still_partial_before_monday':'awaiting_monday_report') : 'source_still_partial_after_monday',
         source_report_due_at:new Date(reportDueAt).toISOString(),
-        next_retry_at:new Date(deferredAt < reportDueAt ? reportDueAt : deferredAt + partialReplayIntervalMs).toISOString(),
+        ...(sanychPerDate?{replay_eligible_at:new Date(replayEligibleAt(dateKey)).toISOString()}:{}),
+        next_retry_at:new Date(deferredAt < replayEligibleAt(dateKey) ? replayEligibleAt(dateKey) : deferredAt + partialReplayIntervalMs).toISOString(),
         fresh_categories:freshCategories,source_rows:products.length,finance_rows:0
       };
     }
@@ -3889,7 +3903,7 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
     } else {
       props.deleteProperty(partialQueueKey);
     }
-    if (isPartialReplay || (partial && Date.now() >= sellmonitorGithubInnerWeeklyReportDueAtMs_(dateKey))) {
+    if (isPartialReplay || (partial && Date.now() >= replayEligibleAt(dateKey))) {
       var replayStamp = Date.now();
       props.setProperty(partialReplayAtKey,String(replayStamp));
       persistReplayForDay(dateKey, partial ? replayStamp : 0);
@@ -3910,9 +3924,10 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
     return {
       ok:true,attempted:true,date:dateKey,next_date:String(props.getProperty('SMC_INNER_FINANCE_NEXT_DATE') || nextDay),
       historical:isHistorical,partial_replay:isPartialReplay,coverage_replay:coverageReplay,partial:partial,deferred:partial,
-      reason:partial ? (Date.now() < sellmonitorGithubInnerWeeklyReportDueAtMs_(dateKey) ? 'awaiting_monday_report' : 'source_still_partial_after_monday') : '',
+      reason:partial ? (Date.now() < sellmonitorGithubInnerWeeklyReportDueAtMs_(dateKey) ? (sanychPerDate?'source_still_partial_before_monday':'awaiting_monday_report') : 'source_still_partial_after_monday') : '',
       source_report_due_at:partial ? new Date(sellmonitorGithubInnerWeeklyReportDueAtMs_(dateKey)).toISOString() : '',
-      next_retry_at:partial ? new Date(Math.max(sellmonitorGithubInnerWeeklyReportDueAtMs_(dateKey),Date.now() + partialReplayIntervalMs)).toISOString() : '',
+      ...(partial&&sanychPerDate?{replay_eligible_at:new Date(replayEligibleAt(dateKey)).toISOString()}:{}),
+      next_retry_at:partial ? new Date(Math.max(replayEligibleAt(dateKey),Date.now() + partialReplayIntervalMs)).toISOString() : '',
       fresh_categories:freshCategories,source_rows:products.length,finance_rows:rows.length,part:part
     };
   } catch (e) {
