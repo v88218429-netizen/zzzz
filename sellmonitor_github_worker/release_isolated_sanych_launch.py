@@ -20,10 +20,10 @@ def post(deploy, body, timeout=60):
 def safe_run():
     if os.environ.get('GITHUB_REPOSITORY')!='v88218429-netizen/zzzz':
         raise RuntimeError('unexpected_repo')
-    if os.environ.get('GITHUB_REF')!='refs/heads/fix/sanych-source-19-exact-only':
+    if os.environ.get('GITHUB_REF')!='refs/heads/fix/sanych-source-20-exact-only':
         raise RuntimeError('unexpected_scope_branch')
     if os.environ.get('RECREATE_FROZEN')!='1' or os.environ.get('DRY_RUN')=='1' or os.environ.get('RESUME_EXISTING')=='1':
-        raise RuntimeError('exact_19_single_scope_required')
+        raise RuntimeError('exact_20_single_scope_required')
     config=Path('.github/workflows/sellmonitor-github-deploy.yml').read_text()
     script=re.search(r'(?m)^\s+SCRIPT_ID: "([A-Za-z0-9_-]+)"$',config).group(1)
     stable=re.search(r"(?m)^\s+WEBAPP_DEPLOYMENT_ID: ([A-Za-z0-9_-]+)",config).group(1)
@@ -61,7 +61,7 @@ def safe_run():
             if not no_writer() or snapshot(pull('adopt_head_recheck'))!=before or get_version(stable,live)!=stable_version:
                 raise RuntimeError('adopt_race')
             note('SANYCH_ISOLATED_EXISTING_ADOPTED','candidate:644','no_head_write')
-            execute_candidate(live,644,stable,stable_version,secret,release if recreate_frozen else '50819469790-1',not recreate_frozen, (19,) if recreate_frozen else (15,))
+            execute_candidate(live,644,stable,stable_version,secret,release if recreate_frozen else '50819469790-1',not recreate_frozen, (20,) if recreate_frozen else (15,))
             return
         versions=invoke(['clasp','list-versions'],live).decode()
         if not 0<len(re.findall(r'(?m)^\s*\d+\s+-',versions))<198:raise RuntimeError('version_capacity')

@@ -1,7 +1,7 @@
 name: Sanych isolated authenticated launch
 on:
   push:
-    branches: [fix/sanych-source-19-exact-only]
+    branches: [fix/sanych-source-20-exact-only]
     paths:
       - '.github/workflows/sanych-isolated-owner-launch.yml'
       - 'sellmonitor_github_worker/isolated_sanych_launch.py'
@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   launch:
-    if: ${{ github.repository == 'v88218429-netizen/zzzz' && contains(github.event.head_commit.message, '[launch-isolated-sanych]') && contains(github.event.head_commit.message, '[launch-sanych-19-only]') }}
+    if: ${{ github.repository == 'v88218429-netizen/zzzz' && contains(github.event.head_commit.message, '[launch-isolated-sanych]') && contains(github.event.head_commit.message, '[launch-sanych-20-only]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 39
     steps:
@@ -31,7 +31,7 @@ jobs:
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
           GITHUB_ACTIONS_READ_TOKEN: ${{ github.token }}
           RESUME_EXISTING: ${{ contains(github.event.head_commit.message, '[resume-existing-v644]') && '1' || '0' }}
-          RECREATE_FROZEN: ${{ contains(github.event.head_commit.message, '[launch-sanych-19-only]') && '1' || '0' }}
+          RECREATE_FROZEN: ${{ contains(github.event.head_commit.message, '[launch-sanych-20-only]') && '1' || '0' }}
           DRY_RUN: ${{ contains(github.event.head_commit.message, '[launch-isolated-sanych]') && '0' || '1' }}
         run: |
           set -eu
