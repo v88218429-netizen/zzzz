@@ -57,6 +57,48 @@ class Checks(unittest.TestCase):
         fail=dict(name="publish (sanych_wb)",steps=[dict(name="Publish and verify this WB store in bounded phases",conclusion="failure")])
         self.assertEqual(filt([wait]),[])
         self.assertEqual(filt([other,wait,fail]),[other,fail])
+    def test_pending_week_reaches_later_phases_and_stays_unverified(self):
+        import contextlib, datetime, io, json
+        from unittest.mock import patch
+        class FakeDate(date):
+            @classmethod
+            def today(cls): return cls(2026,12,21)
+        today=FakeDate.today(); phase="summary_week_2026_12_21"; calls=[]
+        result=copy.deepcopy(raw); result.update(phase=phase)
+        result["week"].update(min="2026-12-21",max="2026-12-27")
+        def fake_open(req,timeout):
+            body=json.loads(req.data); p=body["phase"]; calls.append(p)
+            assert body["store"]=="sanych_wb"
+            item={"store":"Саныч","phase":p,"ok":True,"source_rows":80,"source_min":"2026-09-01","source_max":"2026-12-14"}
+            if p==phase: item=result
+            elif p.startswith("summary_"):
+                grain=p.split("_")[1]
+                item[grain]=dict(rows=100,verified=80,sha256="c"*64)
+            elif p.startswith("rnp_"):
+                grain=p.split("_")[1]
+                if grain=="day":
+                    q=p.split("_"); start="-".join(q[2:5]); end="-".join([q[2],q[3],q[5]])
+                    f=start<="2026-12-14"
+                    matrix=dict(sheet="01_Дни",min=start if f else None,max=min(end,"2026-12-14") if f else None,coverage_verified=True,source_periods=[start] if f else [],readback_periods=[start] if f else [],target_periods=1 if f else 0)
+                else:
+                    matrix=dict(sheet="02_Недели" if grain=="week" else "03_Месяцы",max="2026-12-14" if grain=="week" else "2026-12-01",coverage_verified=True,source_periods=["fixture"],readback_periods=["fixture"])
+                item["rnp"]=dict(ok=True,readback=True,matrices=[matrix])
+            elif p=="dashboard": item["dashboard"]=dict(ok=True)
+            else: raise AssertionError(p)
+            return io.BytesIO(json.dumps(dict(ok=True,stores=[item])).encode())
+        class Sink(io.StringIO):
+            def close(self): pass
+        out,summary,capture=Sink(),Sink(),Sink()
+        def dummy_open(name,mode,**kw):
+            return out if name=="output" else summary
+        env=dict(GITHUB_EVENT_NAME="schedule",PUBLISH_ONLY_STORE="sanych_wb",RESUME_PHASE=phase,GITHUB_OUTPUT="output",GITHUB_STEP_SUMMARY="summary",WEBHOOK_SECRET="fixture",WEBAPP_DEPLOYMENT_ID="fixture")
+        with patch.dict(os.environ,env),patch("datetime.date",FakeDate),patch("urllib.request.urlopen",fake_open),patch("builtins.open",dummy_open),contextlib.redirect_stdout(capture):
+            with self.assertRaises(SystemExit) as exc: exec(compile(pub,"<publisher>","exec"),{})
+        self.assertEqual(exc.exception.code,0,capture.getvalue()[-1000:])
+        self.assertIn("dashboard",calls);self.assertTrue(any(x.startswith("rnp_day_") for x in calls))
+        self.assertIn("sanych_waiting_source=true",out.getvalue())
+        self.assertIn("NO_SOURCE_DATA",summary.getvalue())
+        self.assertNotIn("WB_FINANCE_PHASED_PUBLICATION_OK",capture.getvalue())
     def test_compatibility_and_workflow_steps(self):
         for script in scripts: compile(script,"<workflow step>","exec")
         self.assertIn("date.fromisoformat(p[len(",pub)
