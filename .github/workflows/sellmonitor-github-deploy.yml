@@ -342,6 +342,9 @@ jobs:
           python sellmonitor_github_worker/patch_ozon_sku_stats.py /tmp/sellmonitor-gh-worker
           python sellmonitor_github_worker/patch_content_manager.py /tmp/sellmonitor-gh-worker
           python sellmonitor_github_worker/patch_ozon_article_append.py /tmp/sellmonitor-gh-worker
+          sanych_patch_dir="$(mktemp -d)"
+          python sellmonitor_github_worker/patch_sanych_visual_rnp.py /tmp/sellmonitor-gh-worker/SELLMONITOR_GITHUB_WORKER.gs "$sanych_patch_dir/SELLMONITOR_GITHUB_WORKER.gs" --include-head-followup
+          mv "$sanych_patch_dir/SELLMONITOR_GITHUB_WORKER.gs" /tmp/sellmonitor-gh-worker/SELLMONITOR_GITHUB_WORKER.gs
           python - <<'PY'
           import os, re
           from pathlib import Path
