@@ -108,7 +108,7 @@ def safe_run():
                     raise RuntimeError('response_scope')
                 note('SANYCH_ISOLATED_DATE','date:'+day,'attempted:'+str(r['attempted']).lower(),
                       'ok:'+str(r['ok']).lower(),'partial:'+str(r['partial']).lower(),
-                      'finance_rows:'+str(r['finance_rows']),'reason:'+r.get('reason','none'))
+                      'wrote_fact_rows:'+str(r['finance_rows']>0).lower(),'reason:'+r.get('reason','none'))
                 if r.get('attempted') and n<20:time.sleep(64)
         finally:
             deploy=deploy or allocated()
