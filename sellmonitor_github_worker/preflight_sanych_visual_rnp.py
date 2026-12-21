@@ -59,7 +59,16 @@ def run():
         head,stable=snapshot(live),snapshot(pinned)
         files_changed={name for name in set(head)|set(stable) if head.get(name)!=stable.get(name)}
         worker_names={str(paths[0].relative_to(live)),str(paths[1].relative_to(pinned))}
-        manifest_semantic=json.loads((live/"appsscript.json").read_text())==json.loads((pinned/"appsscript.json").read_text())
+        manifest_head=json.loads((live/"appsscript.json").read_text())
+        manifest_stable=json.loads((pinned/"appsscript.json").read_text())
+        changed_manifest_keys=sorted(key for key in manifest_head.keys()|manifest_stable.keys()
+                                     if manifest_head.get(key)!=manifest_stable.get(key))
+        manifest_semantic=not changed_manifest_keys
+        safe_manifest_keys={"timeZone","dependencies","exceptionLogging","oauthScopes","executionApi","webapp","runtimeVersion","urlFetchWhitelist","addOns"}
+        harmless_web_config=all(keys in {"executionApi","webapp"} for keys in changed_manifest_keys)
+        web_shape_no_runtime=all(not isinstance(manifest.get(k),dict) or
+                                 set(manifest[k])<={"executeAs","access"}
+                                 for manifest in (manifest_head,manifest_stable) for k in ("executionApi","webapp"))
         other_files=files_changed-worker_names
         if manifest_semantic:
             other_files.discard("appsscript.json")
@@ -73,6 +82,10 @@ def run():
             "changed_functions_public_names":sorted(differing & public_names),
             "changed_functions_other_count":len(differing-public_names),
             "manifest_semantically_equal":manifest_semantic,
+            "manifest_diff_keys_known": [key for key in changed_manifest_keys if key in safe_manifest_keys],
+            "manifest_diff_keys_other_count": sum(key not in safe_manifest_keys for key in changed_manifest_keys),
+            "only_deployment_attributes_differ": harmless_web_config and web_shape_no_runtime,
+            "manifest_is_sole_nonworker_delta": other_files == {"appsscript.json"},
         },sort_keys=True))
     print("SANYCH_VISUAL_BASELINE_READ_ONLY=yes")
 if __name__=="__main__":
