@@ -89,8 +89,9 @@ def run():
         prior_version = get_version(deployment, live)
         pinned = new_pull("prior_version", prior_version)
         before = snapshot(live)
-        if before != snapshot(pinned):
-            raise RuntimeError("HEAD differs from stable version; preserve existing unpublished changes")
+        stable_content = snapshot(pinned)
+        diverged = before != stable_content
+        print(f"SANYCH_INGRESS_STABLE_UNCHANGED={prior_version};head_has_other_changes:{str(diverged).lower()}", flush=True)
         backup = temp / "backup"
         shutil.copytree(live, backup)
         worker = worker_path(live)
@@ -117,30 +118,42 @@ def run():
         version_count = len(re.findall(r"(?m)^\s*\d+\s+-", versions))
         if not version_count or version_count >= 199:
             raise RuntimeError("cannot prove spare Apps Script version capacity")
-        print(f"SANYCH_INGRESS_PRECHECK=ok;rollback_version:{prior_version};versions:{version_count};changed_files:1;changed_functions:1", flush=True)
+        print(f"SANYCH_INGRESS_PRECHECK=ok;stable_version:{prior_version};versions:{version_count};changed_files:1;changed_functions:1", flush=True)
         if os.environ.get("ROLLOUT") != "true":
             return
 
-        # TOCTOU fence before the write; serialize with the ordinary deploy workflow.
+        # Time-driven triggers use HEAD. Keep the stable web deployment at its
+        # exact old version, including any divergence from this trigger source.
         if snapshot(new_pull("before_push")) != before or get_version(deployment, live) != prior_version:
             raise RuntimeError("live state changed while preparing the patch")
+        if diverged:
+            description = "Sanych trigger pre-release rollback"
+            created = invoke(["clasp", "create-version", description], backup).decode()
+            numbers = re.findall(r"(?im)(?:created\s+version|version)\s+([0-9]+)", created)
+            if not numbers:
+                # Match title against version listing without relying on stdout localization.
+                raw = invoke(["clasp", "list-versions"], backup).decode()
+                numbers = re.findall(r"(?m)^\s*(\d+)\s+-\s+" + re.escape(description) + r"\s*$", raw)
+            if not numbers:
+                raise RuntimeError("created HEAD backup version could not be identified")
+            rollback_version = max(map(int, numbers))
+            if snapshot(new_pull("head_backup_version", rollback_version)) != before:
+                raise RuntimeError("immutable HEAD backup differs from live source")
+        else:
+            rollback_version = prior_version
+        print(f"SANYCH_INGRESS_HEAD_BACKUP={rollback_version}", flush=True)
+        if snapshot(new_pull("after_backup")) != before or get_version(deployment, live) != prior_version:
+            raise RuntimeError("live state changed after the verified snapshot")
         try:
             invoke(["clasp", "push", "-f"], live)
             if snapshot(new_pull("after_push")) != after:
                 raise RuntimeError("uploaded HEAD differs from the checked patch")
-            invoke(["clasp", "redeploy", deployment, "-d", "Sellmonitor GitHub Central Worker Web"], live)
-            version = get_version(deployment, live)
-            if version == prior_version or snapshot(new_pull("after_activation", version)) != after:
-                raise RuntimeError("active version does not contain the exact patch")
+            current_version = get_version(deployment, live)
+            if current_version != prior_version or snapshot(new_pull("stable_after_push", current_version)) != stable_content:
+                raise RuntimeError("stable web deployment changed")
             check_bridge(deployment, secret)
         except Exception:
-            # First restore the prior immutable deployment, then restore scheduled-trigger HEAD.
             rollback_ok = True
-            try:
-                if get_version(deployment, backup) != prior_version:
-                    invoke(["clasp", "redeploy", deployment, "-V", str(prior_version), "-d", "Sellmonitor GitHub Central Worker Web"], backup)
-            except Exception:
-                rollback_ok = False
             try:
                 invoke(["clasp", "push", "-f"], backup)
                 if snapshot(new_pull("after_rollback")) != before or get_version(deployment, backup) != prior_version:
@@ -150,7 +163,7 @@ def run():
                 rollback_ok = False
             print(f"SANYCH_INGRESS_ROLLBACK={'verified' if rollback_ok else 'requires_operator'}", flush=True)
             raise
-        print(f"SANYCH_INGRESS_ACTIVE={version};previous:{prior_version};scope:sanych_wb")
+        print(f"SANYCH_INGRESS_HEAD_ACTIVE=yes;rollback:{rollback_version};stable:{prior_version};scope:sanych_wb")
 
 if __name__ == "__main__":
     try:
