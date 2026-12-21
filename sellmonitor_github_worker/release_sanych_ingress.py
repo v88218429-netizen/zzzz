@@ -230,11 +230,90 @@ def probe_process_scope():
     if not found:
         print("SANYCH_TRIGGER_PROCESS_READ_NOT_AUTHORIZED",flush=True)
 
+def manual_tick_after_writer_fence():
+    """Request exactly one new Sanych ingestion tick; never read this as cron proof."""
+    from urllib.parse import urlencode
+    host = os.environ.get("GITHUB_REPOSITORY")
+    auth = os.environ["GITHUB_ACTIONS_READ_TOKEN"]
+    if not host or not auth:
+        raise RuntimeError("publisher writer fence credentials unavailable")
+    url = f"https://api.github.com/repos/{host}/actions/workflows/wb-sellmonitor-finance-publish.yml/runs"
+    active = {"queued", "in_progress", "pending", "requested", "waiting"}
+    statuses = ("in_progress", "queued", "waiting", "pending", "requested")
+    since = time.monotonic()
+    def writer_fence():
+        for state in statuses:
+            endpoint = url + "?" + urlencode(dict(status=state, per_page=20))
+            request = urllib.request.Request(endpoint,headers={
+                "Authorization": "Bearer " + auth,
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            })
+            with urllib.request.urlopen(request,timeout=18) as response:
+                payload=json.loads(response.read())
+            if not isinstance(payload.get("workflow_runs"),list):
+                raise RuntimeError("publisher writer state is unavailable")
+            if any(w.get("status") in active for w in payload["workflow_runs"]):
+                return False
+        return True
+    while not writer_fence():
+        if time.monotonic()-since>1500:
+            raise RuntimeError("publisher remains active; manual ingestion was not invoked")
+        print("SANYCH_MANUAL_INGRESS_WAITING_FOR_PUBLISHER=yes",flush=True)
+        time.sleep(45)
+    config = (ROOT / ".github/workflows/sellmonitor-github-deploy.yml").read_text()
+    script = re.search(r'(?m)^\s+SCRIPT_ID: "([A-Za-z0-9_-]+)"$', config).group(1)
+    with tempfile.TemporaryDirectory(prefix="sanych-manual-tick-") as temp:
+        tmp=Path(temp)
+        (tmp/".clasp.json").write_text(json.dumps({"scriptId":script,"rootDir":"."}))
+        # Fence immediately before the single idempotent invocation.
+        # The worker keeps the same cabinet-specific lease as the installed cron.
+        if not writer_fence():
+            raise RuntimeError("publisher restarted; manual ingestion was not invoked")
+        result = subprocess.run(["clasp","--json","run-function","sellmonitorGithubInnerFinanceTickSanych"],
+                                cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=360)
+        try:
+            doc=json.loads(result.stdout)
+        except (ValueError,TypeError):
+            combined=(result.stdout+result.stderr).decode(errors="replace").lower()
+            reasons={
+                "permission_denied": ["permission_denied","permission denied","permission to call","insufficient authentication scopes","403"],
+                "execution_api_not_available": ["requested entity was not found","not found","404","api executable"],
+                "oauth_not_available": ["invalid_grant","invalid grant","authentication","unauthorized","401"],
+            }
+            known=next((k for k, patterns in reasons.items() if any(p in combined for p in patterns)),"unclassified")
+            print(f"SANYCH_MANUAL_INGRESS_AUTH_RESULT={known};exit:{result.returncode}",flush=True)
+            raise RuntimeError("manual ingestion did not return verifiable structured evidence")
+        if isinstance(doc.get("error"),dict):
+            status=doc["error"].get("code")
+            print(f"SANYCH_MANUAL_INGRESS_API_ERROR={status if type(status) is int else 'unknown'}",flush=True)
+            raise RuntimeError("Apps Script rejected the scoped execution")
+        record=doc.get("response") or {}
+        if result.returncode or not isinstance(record,dict) or record.get("store_id")!="sanych_wb":
+            if isinstance(record,dict) and record.get("skipped") is True and record.get("reason")=="shared_gateway_lock_busy":
+                print("SANYCH_MANUAL_INGRESS_SKIPPED=shared_gateway_lock_busy",flush=True)
+                return
+            raise RuntimeError("manual result did not prove the Sanych cabinet")
+        out = {k: record.get(k) for k in ("ok","attempted","deferred","skipped","partial","source_rows","finance_rows")}
+        datekey = record.get("date")
+        out["date"] = datekey if isinstance(datekey,str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}",datekey) else None
+        reason = record.get("reason")
+        out["reason"] = reason if isinstance(reason,str) and re.fullmatch(r"[a-z_]{0,80}",reason) else None
+        print("SANYCH_MANUAL_INGRESS_RESULT="+json.dumps(out,sort_keys=True),flush=True)
+        if record.get("ok") is not True:
+            raise RuntimeError("Sanych tick returned an operational error")
+
 if __name__ == "__main__":
     try:
-        if os.environ.get("ROLLOUT") != "true":
-            probe_process_scope()
-        run()
+        if os.environ.get("MANUAL_TICK") == "true":
+            if os.environ.get("ROLLOUT") == "true":
+                raise RuntimeError("manual tick only allowed from the isolated runner branch")
+            run()
+            manual_tick_after_writer_fence()
+        else:
+            if os.environ.get("ROLLOUT") != "true":
+                probe_process_scope()
+            run()
     except Exception as error:
         print(f"SANYCH_INGRESS_RELEASE_FAILED={error}" if isinstance(error, (RuntimeError, ValueError)) else f"SANYCH_INGRESS_RELEASE_FAILED={type(error).__name__}")
         raise SystemExit(1) from None
