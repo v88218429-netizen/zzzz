@@ -19,3 +19,5 @@ jobs:
           git cat-file -e '3d77995c6431ad9d2305ae85cdbec195aac64126:sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
       - run: python3 sellmonitor_github_worker/test_sanych_owner_probe_fence.py
       - run: node --test sellmonitor_github_worker/test_sanych_closed_moscow_replay.cjs
+
+# Revalidate corrected exact title pattern.
