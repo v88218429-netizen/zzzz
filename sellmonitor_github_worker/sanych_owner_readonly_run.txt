@@ -1,0 +1,1 @@
+Authorized read-only exact Sanych clock, lease and owner heartbeat diagnosis. Never fetch, publish or change triggers.
