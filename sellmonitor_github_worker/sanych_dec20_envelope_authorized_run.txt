@@ -1,0 +1,1 @@
+One explicitly authorized Dec20 Sellmonitor envelope diagnostic; E2E dry fence passed; no Dec19; no data write; no retry.

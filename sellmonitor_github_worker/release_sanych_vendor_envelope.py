@@ -2,6 +2,7 @@
 import base64, json, os, re, shutil, subprocess, tempfile, time
 from pathlib import Path
 from urllib.request import Request, urlopen
+from urllib.parse import urlencode
 from sanych_vendor_readonly_envelope_patch import patch
 from release_sanych_ingress import invoke, get_version, snapshot, worker_path, check_bridge
 from release_sanych_driver_head import make_version, no_writer, wait_for_writer
@@ -17,6 +18,28 @@ def post(deploy, body, timeout=60):
     if len(raw)>32768: raise RuntimeError('invalid_response_size')
     return json.loads(raw)
 
+def all_scope_idle():
+    if not no_writer():
+        return False
+    repo=os.environ['GITHUB_REPOSITORY']
+    own=int(os.environ['GITHUB_RUN_ID'])
+    auth=os.environ['GITHUB_ACTIONS_READ_TOKEN']
+    states={'queued','in_progress','waiting','pending','requested'}
+    for status in sorted(states):
+        url=f'https://api.github.com/repos/{repo}/actions/runs?'+urlencode({'status':status,'per_page':100})
+        req=Request(url,headers={'Authorization':'Bearer '+auth,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'})
+        with urlopen(req,timeout=18) as res: data=json.loads(res.read())
+        runs=data.get('workflow_runs')
+        if not isinstance(runs,list) or not isinstance(data.get('total_count'),int) or data['total_count']>100:
+            raise RuntimeError('scope_writer_fence_unverified')
+        for run in runs:
+            if run.get('id')==own or run.get('status') not in states:
+                continue
+            label=' '.join(str(run.get(k,'')).lower() for k in ('name','path','head_branch'))
+            if re.search(r'sanych|sellmonitor|wb[- ]finance',label):
+                return False
+    return True
+
 def safe_run():
     if os.environ.get('GITHUB_REPOSITORY')!='v88218429-netizen/zzzz' or os.environ.get('GITHUB_REF')!='refs/heads/fix/sanych-dec20-vendor-live-guarded':
         raise RuntimeError('unexpected_repo')
@@ -25,7 +48,7 @@ def safe_run():
     stable=re.search(r"(?m)^\s+WEBAPP_DEPLOYMENT_ID: ([A-Za-z0-9_-]+)",config).group(1)
     secret=os.environ['WEBHOOK_SECRET']
     if not secret:raise RuntimeError('missing_auth')
-    wait_for_writer()
+    if not all_scope_idle():raise RuntimeError('scope_writer_active')
     with tempfile.TemporaryDirectory(prefix='isolated-sanych-') as name:
         base=Path(name)
         def pull(label,version=None):
@@ -55,14 +78,14 @@ def safe_run():
             raise RuntimeError('scope_diff')
         versions=invoke(['clasp','list-versions'],live).decode()
         if not 0<len(re.findall(r'(?m)^\s*\d+\s+-',versions))<198:raise RuntimeError('version_capacity')
-        if not no_writer() or get_version(stable,live)!=stable_version or snapshot(pull('pre_backup'))!=before:
+        if not all_scope_idle() or get_version(stable,live)!=stable_version or snapshot(pull('pre_backup'))!=before:
             raise RuntimeError('preflight_race')
         if os.environ.get('DRY_RUN','1')=='1':
             note('SANYCH_READONLY_PREFLIGHT','tested','stable:'+str(stable_version),'no_write')
             return
         backup=make_version(live,'Sanych exact vendor OAuth diagnostic HEAD backup '+release)
         if snapshot(pull('backup',backup))!=before:raise RuntimeError('backup_readback')
-        if not no_writer() or get_version(stable,live)!=stable_version or snapshot(pull('pre_candidate'))!=before:
+        if not all_scope_idle() or get_version(stable,live)!=stable_version or snapshot(pull('pre_candidate'))!=before:
             raise RuntimeError('candidate_race')
         try:
             invoke(['clasp','push','-f'],stage)
@@ -79,7 +102,7 @@ def safe_run():
             if snapshot(pull('protected_source_after',644))!=source_frozen:raise RuntimeError('overnight_source_version_mismatch')
             check_bridge(stable,secret)
             note('SANYCH_READONLY_HEAD_RESTORED','stable:'+str(stable_version),'backup:'+str(backup))
-        if not no_writer():raise RuntimeError('publisher_active_before_dispatch')
+        if not all_scope_idle():raise RuntimeError('publisher_active_before_dispatch')
         if stable_version!=639:raise RuntimeError('stable_version_changed')
         diagnose_candidate(live,candidate,stable,stable_version,secret,release)
 
@@ -111,7 +134,7 @@ def diagnose_candidate(live,candidate,stable,stable_version,secret,release):
             raise RuntimeError('authorized_guard')
         if post(deploy,{'action':'sanych_isolated_tick','token':secret})!={'ok':False,'error':'invalid_scope'}:
             raise RuntimeError('mutating_scope_exposed')
-        if not no_writer():raise RuntimeError('publisher_active_before_probe')
+        if not all_scope_idle():raise RuntimeError('publisher_active_before_probe')
         reply=post(deploy,{'action':'sanych_vendor_envelope_once','token':secret},timeout=175)
         result=reply.get('result',{}) if reply.get('ok') is True and reply.get('read_only') is True else {}
         if result:
