@@ -29,6 +29,72 @@ def stripped_worker(raw):
     function=source_function(raw)
     return raw.replace(function,b"\nfunction sellmonitorGithubMaybeSyncInnerFinance_(...){/* ignored for comparison */}\n",1)
 
+def cli_capabilities():
+    """Inspect installed CLI help and existing OAuth scope; run no Apps Script function."""
+    import subprocess
+    from urllib.request import Request, urlopen
+    from urllib.parse import urlencode
+    from urllib.error import HTTPError
+    attempts={
+        "base":["clasp","--help"],
+        "run":["clasp","run-function","--help"],
+        "json_before":["clasp","--json","run-function","--help"],
+        "json_after":["clasp","run-function","--json","--help"],
+    }
+    out={}
+    for name,args in attempts.items():
+        p=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
+        value=(p.stdout+p.stderr).decode(errors="replace").lower()
+        out[name+"_exit"]=p.returncode
+        if name=="base":
+            out["global_json_listed"]="--json" in value
+        elif name=="run":
+            out["params_listed"]="--params" in value
+            out["nondev_listed"]="--nondev" in value
+        else:
+            out[name+"_unknown_option"]="unknown option" in value
+    print("SANYCH_CLASP_READ_ONLY_HELP="+json.dumps(out,sort_keys=True),flush=True)
+    obj=json.loads((Path.home()/".clasprc.json").read_text())
+    def find(obj, names):
+        if isinstance(obj,dict):
+            keys={k.lower().replace("_",""):v for k,v in obj.items()}
+            for n in names:
+                if isinstance(keys.get(n),str) and keys[n]:
+                    return keys[n]
+            for v in obj.values():
+                hit=find(v,names)
+                if hit:return hit
+        if isinstance(obj,list):
+            for v in obj:
+                hit=find(v,names)
+                if hit:return hit
+        return ""
+    def form(url, params):
+        request=Request(url,urlencode(params).encode(),method="POST")
+        try:
+            with urlopen(request,timeout=15) as result:return json.loads(result.read())
+        except HTTPError as error:
+            return {"status":error.code}
+    token=find(obj,{"accesstoken"})
+    report=form("https://oauth2.googleapis.com/tokeninfo",{"access_token":token}) if token else {}
+    if not report.get("scope"):
+        refresh=find(obj,{"refreshtoken"})
+        client_id=find(obj,{"clientid"})
+        client_secret=find(obj,{"clientsecret"})
+        if refresh and client_id and client_secret:
+            fresh=form("https://oauth2.googleapis.com/token",dict(refresh_token=refresh,client_id=client_id,client_secret=client_secret,grant_type="refresh_token"))
+            token=fresh.get("access_token")
+            if token:
+                report=form("https://oauth2.googleapis.com/tokeninfo",{"access_token":token})
+    scopes=set(str(report.get("scope") or find(obj,{"scope"})).split())
+    say={k:any(s.endswith("/"+v) for s in scopes) for k,v in {
+        "script_projects":"script.projects","sheet_values":"spreadsheets",
+        "script_external_http":"script.external_request","script_processes":"script.processes",
+        "script_trigger_admin":"script.scriptapp","drive_full":"drive"
+    }.items()}
+    say["fresh_tokeninfo_scope_verified"]=bool(report.get("scope"))
+    print("SANYCH_CLASP_READ_ONLY_SCOPE="+json.dumps(say,sort_keys=True),flush=True)
+
 def run():
     config=(ROOT/".github/workflows/sellmonitor-github-deploy.yml").read_text()
     script=re.search(r'(?m)^\s+SCRIPT_ID: "([A-Za-z0-9_-]+)"$',config).group(1)
@@ -113,6 +179,7 @@ def run():
     print("SANYCH_VISUAL_BASELINE_READ_ONLY=yes")
 if __name__=="__main__":
     try:
+        cli_capabilities()
         run()
     except Exception as e:
         print("SANYCH_VISUAL_BASELINE_FAILED="+type(e).__name__)
