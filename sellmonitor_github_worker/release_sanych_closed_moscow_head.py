@@ -29,6 +29,20 @@ def post(alias,action,key=None):
     if key: body['token']=key
     req=Request(f'https://script.google.com/macros/s/{alias}/exec',headers={'Content-Type':'application/json'},data=json.dumps(body).encode())
     with urlopen(req,timeout=35) as r: return json.loads(r.read(16384))
+def owner_source_is_idle(receipt):
+    if not isinstance(receipt,dict) or receipt.get('ok') is not True or receipt.get('read_only') is not True:
+        return False
+    f=receipt.get('result')
+    if not isinstance(f,dict) or f.get('scope')!='sanych_wb':
+        return False
+    clocks=f.get('owner_sanych_clock_count')
+    if type(clocks) is not int or clocks!=1 or f.get('sanych_source_lease_active') is not False:
+        return False
+    if 'sanych_source_lease_remaining_ms' not in f:
+        return False
+    remaining=f['sanych_source_lease_remaining_ms']
+    return remaining is None or (type(remaining) is int and remaining==0)
+
 def run():
     require(os.environ.get('GITHUB_REPOSITORY')==REPO and os.environ.get('GITHUB_REF')==BRANCH
             and os.environ.get('GITHUB_RUN_ATTEMPT')=='1' and os.environ.get('ROLLOUT')=='yes','not_authorized')
@@ -110,10 +124,7 @@ def run():
             state('before_push',before); idle()
             def source_idle():
                 receipt=post(alias,'sanych_readonly_clock_status',secret)
-                f=receipt.get('result',{})
-                require(receipt.get('ok') is True and receipt.get('read_only') is True and f.get('scope')=='sanych_wb'
-                  and f.get('owner_sanych_clock_count')==1 and f.get('sanych_source_lease_active') is False
-                  and f.get('sanych_source_lease_remaining_ms')==0,'owner_or_source_lease_fence')
+                require(owner_source_is_idle(receipt),'owner_or_source_lease_fence')
             source_idle()
             require(len(re.findall(r"(?m)^\s*\d+\s+-",invoke(['clasp','list-versions'],head).decode()))<199,'version_capacity')
             backup=make_version(head,'Sanych closed replay rollback '+uid)
