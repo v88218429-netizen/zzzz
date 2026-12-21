@@ -72,6 +72,22 @@ def run():
         other_files=files_changed-worker_names
         if manifest_semantic:
             other_files.discard("appsscript.json")
+        d1=manifest_head.get("dependencies") or {}
+        d2=manifest_stable.get("dependencies") or {}
+        def normalized_deps(d):
+            out={}
+            for key, value in d.items():
+                if isinstance(value,list):
+                    if value:out[key]=sorted(json.dumps(item,sort_keys=True) for item in value)
+                elif value:
+                    out[key]=value
+            return out
+        diff_dep_keys=sorted(key for key in d1.keys()|d2.keys()
+                             if normalized_deps(d1).get(key)!=normalized_deps(d2).get(key))
+        allowed_service_ids={"sheets","drive","calendar","gmail","script","analytics","bigquery"}
+        def safe_advanced(d):
+            return sorted((str(rec.get("serviceId")),str(rec.get("version")))
+                          for rec in d.get("enabledAdvancedServices",[]) if rec.get("serviceId") in allowed_service_ids)
         a,b=(spans(stripped_worker(v).decode()) for v in content)
         differing={key for key in set(a)|set(b) if a.get(key)!=b.get(key)}
         public_names=set(spans((ROOT/"sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs").read_text()))
@@ -86,6 +102,13 @@ def run():
             "manifest_diff_keys_other_count": sum(key not in safe_manifest_keys for key in changed_manifest_keys),
             "only_deployment_attributes_differ": harmless_web_config and web_shape_no_runtime,
             "manifest_is_sole_nonworker_delta": other_files == {"appsscript.json"},
+            "dependency_deltas_known_keys": [key for key in diff_dep_keys if key in {"enabledAdvancedServices","libraries"}],
+            "dependency_deltas_other_count": sum(key not in {"enabledAdvancedServices","libraries"} for key in diff_dep_keys),
+            "dependencies_equal_after_canonicalizing": normalized_deps(d1)==normalized_deps(d2),
+            "head_advanced_google_services":safe_advanced(d1),
+            "stable_advanced_google_services":safe_advanced(d2),
+            "head_library_count":len(d1.get("libraries") or []),
+            "stable_library_count":len(d2.get("libraries") or []),
         },sort_keys=True))
     print("SANYCH_VISUAL_BASELINE_READ_ONLY=yes")
 if __name__=="__main__":
