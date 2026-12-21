@@ -1,0 +1,1 @@
+Closed December 18–20 only. Reuse verified immutable candidate after all writer fences; no HEAD change.
