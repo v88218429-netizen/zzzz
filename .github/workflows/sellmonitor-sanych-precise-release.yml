@@ -2,7 +2,7 @@ name: Sanych Sellmonitor precise worker release
 
 on:
   push:
-    branches: [mainggg, fix/sanych-per-date-finance-replay]
+    branches: [fix/sanych-closed-moscow-preflight]
     paths:
       - "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
       - "sellmonitor_github_worker/release_sanych_ingress.py"
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   release:
-    if: ${{ (github.ref == 'refs/heads/mainggg' && contains(github.event.head_commit.message, '[sanych-ingress-only]')) || (github.ref == 'refs/heads/fix/sanych-per-date-finance-replay' && contains(github.event.head_commit.message, '[sanych-precise-preflight]')) }}
+    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.ref == 'refs/heads/fix/sanych-closed-moscow-preflight' && contains(github.event.head_commit.message, '[sanych-precise-preflight]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -29,18 +29,19 @@ jobs:
         with:
           node-version: "22"
       - name: Prove scoped worker logic
-        run: node --test tests/workflows/test_sanych_partial_replay.cjs
+        run: node --test tests/workflows/test_sanych_partial_replay.cjs sellmonitor_github_worker/test_sanych_closed_moscow_replay.cjs
       - name: Install existing clasp tooling
-        run: npm install -g @google/clasp
+        run: npm install -g @google/clasp@3.3.0
       - name: Prepare or release only the Sanych replay function
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
-          ROLLOUT: ${{ github.ref == 'refs/heads/mainggg' }}
+          ROLLOUT: "false"
         run: |
           set -euo pipefail
           test -n "$CLASPRC_JSON"
           umask 077
           printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
           unset CLASPRC_JSON
+          trap 'rm -f "$HOME/.clasprc.json"' EXIT
           python sellmonitor_github_worker/release_sanych_ingress.py
