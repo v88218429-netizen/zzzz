@@ -56,7 +56,8 @@ assert.equal(f.run().deferred,true);f.advance(61000);
 assert.equal(f.run().date,days[1]);f.advance(61000);assert.equal(f.run().date,days[2]);
 f.advance(61000);assert.equal(f.run().reason,'partial_replay_cooldown');
 assert.deepEqual(f.calls,days);assert.deepEqual(f.writes,days.slice(1));
-f.advance(6*H);assert.equal(f.run().date,days[0]);assert.equal(f.calls.length,4);
+f.advance(30*60000-3*61000-1);assert.equal(f.run().reason,'partial_replay_cooldown');assert.equal(f.calls.length,3);
+f.advance(1);assert.equal(f.run().date,days[0]);assert.equal(f.calls.length,4);
 for(const shop of ['air_wb','hozyayushka_wb']){
   f=fixture(shop,'exact');assert.equal(f.run().reason,'partial_replay_cooldown');assert.deepEqual(f.calls,[]);
   f.advance(6*H);assert.equal(f.run().date,days[0]);f.advance(61000);
@@ -65,4 +66,8 @@ for(const shop of ['air_wb','hozyayushka_wb']){
 for (const [history,corrupt] of [['uncertain',false],['exact',true]]){
   f=fixture('sanych_wb',history,corrupt);assert.equal(f.run().reason,'partial_replay_cooldown');assert.deepEqual(f.calls,[]);
 }
-console.log('PASS: independent Sanych replay; store rate limit; exact completion; partial-date 6h backoff; conservative migration; corrupted state; both other stores unchanged.');
+f=fixture('sanych_wb','exact');
+f.props.setProperty('SMC_INNER_FINANCE_PARTIAL_DATE_BACKOFF_V1',JSON.stringify({[days[0]]:base-H,[days[1]]:base-2*H}));
+assert.equal(f.run().date,days[2]);  // First try for another date before repeatedly replaying known gaps.
+f.advance(61000);assert.equal(f.run().date,days[1]); // Oldest attempted date next.
+console.log('PASS: independent Sanych replay; store rate limit; exact completion; 30-minute Sanych retry with the 6-hour migration fence; conservative migration; corrupted state; both other stores unchanged.');
