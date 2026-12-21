@@ -50,6 +50,14 @@ def safe_run():
         after=snapshot(stage)
         if {p for p in set(before)|set(after) if before.get(p)!=after.get(p)}!={str(w.relative_to(stage))}:
             raise RuntimeError('scope_diff')
+        if os.environ.get('RESUME_EXISTING')=='1':
+            if stable_version!=639 or snapshot(pull('adopt_version',644))!=after:
+                raise RuntimeError('adopt_candidate_mismatch')
+            if not no_writer() or snapshot(pull('adopt_head_recheck'))!=before or get_version(stable,live)!=stable_version:
+                raise RuntimeError('adopt_race')
+            note('SANYCH_ISOLATED_EXISTING_ADOPTED','candidate:644','no_head_write')
+            execute_candidate(live,644,stable,stable_version,secret,'50819469790-1',True)
+            return
         versions=invoke(['clasp','list-versions'],live).decode()
         if not 0<len(re.findall(r'(?m)^\s*\d+\s+-',versions))<198:raise RuntimeError('version_capacity')
         if not no_writer() or get_version(stable,live)!=stable_version or snapshot(pull('pre_backup'))!=before:
@@ -76,45 +84,54 @@ def safe_run():
             check_bridge(stable,secret)
             note('SANYCH_ISOLATED_HEAD_RESTORED','stable:'+str(stable_version),'backup:'+str(backup))
         if not no_writer():raise RuntimeError('publisher_active_before_dispatch')
-        title='Temporary Sanych one-store '+release
-        def allocated():
-            matches=[]
-            for line in invoke(['clasp','list-deployments'],live).decode().splitlines():
-                if not line.rstrip().endswith(' - '+title):continue
-                match=re.match(r'^\s*-\s*(AKfy[A-Za-z0-9_-]+)\s*@\s*(\d+)\b',line)
-                if match and int(match.group(2))==candidate and match.group(1)!=stable:matches.append(match.group(1))
-            if len(matches)>1:raise RuntimeError('duplicate_dedicated_deployment')
-            return matches[0] if matches else None
-        deploy=None
-        if allocated():raise RuntimeError('prior_same_release_exists')
-        try:
-            invoke(['clasp','deploy','-V',str(candidate),'-d',title],live)
+        execute_candidate(live,candidate,stable,stable_version,secret,release,False)
+
+def execute_candidate(live,candidate,stable,stable_version,secret,release,adopt_existing):
+    title='Temporary Sanych one-store '+release
+    def allocated():
+        matches=[]
+        for line in invoke(['clasp','list-deployments'],live).decode().splitlines():
+            if not line.rstrip().endswith(' - '+title):continue
+            match=re.match(r'^\s*-\s*(AKfy[A-Za-z0-9_-]+)\s*@\s*(\d+)\b',line)
+            if match and int(match.group(2))==candidate and match.group(1)!=stable:matches.append(match.group(1))
+        if len(matches)>1:raise RuntimeError('duplicate_dedicated_deployment')
+        return matches[0] if matches else None
+    deploy=None
+    if not adopt_existing and allocated():raise RuntimeError('prior_same_release_exists')
+    try:
+        if adopt_existing:
             deploy=allocated()
-            if not deploy:raise RuntimeError('dedicated_deployment_identity')
-            if post(deploy,{'action':'sanych_isolated_ping'})!={'ok':False,'error':'request_refused'}:
-                raise RuntimeError('anonymous_guard')
-            if post(deploy,{'action':'sanych_isolated_ping','token':secret}).get('scope')!='sanych_wb':
-                raise RuntimeError('authorized_guard')
-            note('SANYCH_ISOLATED_BRIDGE_VERIFIED','version:'+str(candidate),'only_fixed_scope')
-            for n in (15,):
-                if not no_writer():raise RuntimeError('publisher_active_before_date')
-                day=f'2026-12-{n}'
-                try:
-                    r=post(deploy,{'action':'sanych_isolated_tick','token':secret,'date':day},150)
-                except Exception:
-                    note('SANYCH_ISOLATED_TRANSPORT','date:'+day,'outcome_unknown','no_retry')
-                    raise RuntimeError('execution_outcome_unknown')
-                if r.get('requested_date')!=day or r.get('store')!='sanych_wb':
-                    raise RuntimeError('response_scope')
-                note('SANYCH_ISOLATED_DATE','date:'+day,'attempted:'+str(r['attempted']).lower(),
-                      'ok:'+str(r['ok']).lower(),'partial:'+str(r['partial']).lower(),
-                      'wrote_fact_rows:'+str(r['finance_rows']>0).lower(),'reason:'+r.get('reason','none'))
-        finally:
-            deploy=deploy or allocated()
-            if deploy:
-                invoke(['clasp','undeploy',deploy],live)
-                if allocated() or get_version(stable,live)!=stable_version:raise RuntimeError('endpoint_revocation_readback')
-                note('SANYCH_ISOLATED_BRIDGE_REVOKED','verified')
+        else:
+            invoke(['clasp','deploy','-V',str(candidate),'-d',title],live)
+            for _ in range(8):
+                deploy=allocated()
+                if deploy:break
+                time.sleep(5)
+        if not deploy:raise RuntimeError('dedicated_deployment_identity')
+        if post(deploy,{'action':'sanych_isolated_ping'})!={'ok':False,'error':'request_refused'}:
+            raise RuntimeError('anonymous_guard')
+        if post(deploy,{'action':'sanych_isolated_ping','token':secret}).get('scope')!='sanych_wb':
+            raise RuntimeError('authorized_guard')
+        note('SANYCH_ISOLATED_BRIDGE_VERIFIED','version:'+str(candidate),'only_fixed_scope')
+        for n in (15,):
+            if not no_writer():raise RuntimeError('publisher_active_before_date')
+            day=f'2026-12-{n}'
+            try:
+                r=post(deploy,{'action':'sanych_isolated_tick','token':secret,'date':day},150)
+            except Exception:
+                note('SANYCH_ISOLATED_TRANSPORT','date:'+day,'outcome_unknown','no_retry')
+                raise RuntimeError('execution_outcome_unknown')
+            if r.get('requested_date')!=day or r.get('store')!='sanych_wb':
+                raise RuntimeError('response_scope')
+            note('SANYCH_ISOLATED_DATE','date:'+day,'attempted:'+str(r['attempted']).lower(),
+                  'ok:'+str(r['ok']).lower(),'partial:'+str(r['partial']).lower(),
+                  'wrote_fact_rows:'+str(r['finance_rows']>0).lower(),'reason:'+r.get('reason','none'))
+    finally:
+        deploy=deploy or allocated()
+        if deploy:
+            invoke(['clasp','undeploy',deploy],live)
+            if allocated() or get_version(stable,live)!=stable_version:raise RuntimeError('endpoint_revocation_readback')
+            note('SANYCH_ISOLATED_BRIDGE_REVOKED','verified')
 
 if __name__=='__main__':
     try:safe_run()
