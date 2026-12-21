@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Read daily report metadata only
+      - name: Read and seal daily report evidence
         env:
           WB_READ_TOKEN: ${{ secrets.WB_API_TOKEN_AP }}
         shell: bash
@@ -27,7 +27,7 @@ jobs:
           if not token:
               print('PROBE=missing_permission', flush=True); sys.exit(1)
           dates = ('2026-12-18','2026-12-19','2026-12-20')
-          body = dict(dateFrom=dates[0],dateTo=dates[-1],period='daily',limit=100000,rrdId=0,fields=['dateFrom','dateTo','rrdId','docTypeName','retailAmount','forPay'])
+          body = dict(dateFrom=dates[0],dateTo=dates[-1],period='daily',limit=100000,rrdId=0,fields=['dateFrom','dateTo','rrdId','docTypeName','sellerOperName','quantity','retailAmount','forPay','deliveryService','paidStorage','paidAcceptance','penalty','deduction','additionalPayment','acquiringFee'])
           request = urllib.request.Request('https://finance-api.wildberries.ru/api/finance/v1/sales-reports/detailed',data=json.dumps(body).encode(),headers={'Authorization':token,'Content-Type':'application/json'},method='POST')
           try:
               with urllib.request.build_opener(NoRedirect()).open(request,timeout=45) as response:
@@ -46,10 +46,38 @@ jobs:
                   return False
           def present(rows, key):
               return str(any(money(row,key) for row in rows)).lower()
-          status = []
+          import base64, subprocess, tempfile
+          from pathlib import Path
+          PUBLIC = 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQ0lqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FnOEFNSUlDQ2dLQ0FnRUF1Nk5xN2ZTSVhLaUpzSnU4M3QwRgp4TmV5Y2tlQng3a3A4Z3FFZkpTanJyUk9Ja25zUGlLdU1lQ2NBdU1XQWRMUGtzTStFcXBUSjR0TEdNZWdPN09xCllHS2ptMmZjT0dkemY4dUNwRDExdXJ1WkNkRGZqQlBLWlljMzBreElBYXRqbXgrMHNYS0tKbGZKTjFCRlRoYmMKa2RyRVhtQkd4bitmbHRuOVVidUNZcnJUeWQ0eHphSXFyVHhaalRMcUszWTFoRkRWalltWjFGdVRIcDZYc0ttRwpXOWQrTDlpR21pcUpHZ3BXVWRMNlRNRVByeHAxSGNaN1BKT09QdFVxdGErNmZUblNGbU9FVEZPSUZzMHRGTGhZCmMzUStoalBIMVBEVTYrL2U2MDdxT3VYWkx5bjBEb05QTDJ2azZCcFBvNStrcXo4M0o2eElncTZ5QUh1NjhmeEQKS3dhZjNsV1MzMFYyZ2RIZkYxbUppMnZLb0RnMnNBblM1TnpnMkJkM2RKdDUrOEFpUWU2UkdxajZXMkZWNEZpTgprMTk2S0ZMUEZ1eURMWXdkSTVyZDVPeTJKT0QyMEZTRnkwZmIySUNnQUwwbTdRRXE1VTNOTC83dFIyVENocnR1ClpzQi9ITkN5ZC9KeTJYSnNwMG1rcnZReWtvRTEyVFpJVnp4ZmgxNVdoK3k3QzQ3aDM4ZjhwS2NzVFBIaE1wZSsKajVoS09JdkpOZ2d5ck5CczBYUW5vSU4xdXFidDJRR3FsUG9CTmNQYlZtQmJCSjVBa2dJU0d3aEhWZjRPUDM3YwpPNmdES1N6elorblZaTHJlMmZYRzlmcEtNUUdDUGdLZjVHbnRGeVpsSW54Z0VEbVk1WC82UXBEQzVCUER0cUtDCm9DeGx0eDgyODF4Mmd2bGd0dk13NWhFQ0F3RUFBUT09Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo='
+          def number(row, field):
+              try:
+                  value = Decimal(str(row.get(field)))
+                  return value if value.is_finite() else Decimal(0)
+              except (ValueError, InvalidOperation):
+                  return Decimal(0)
+          results = {}
           for day in dates:
-              rows = [row for row in page if str(row.get('dateFrom',''))[:10] == day == str(row.get('dateTo',''))[:10] and row.get('rrdId')]
-              sales = [row for row in rows if row.get('docTypeName') == 'Продажа']
-              status.append(f'{day}:report={str(bool(rows)).lower()};sales_value={present(sales,"retailAmount")};seller_payment={present(sales,"forPay")}')
-          print('PROBE=read_only_ok ' + '|'.join(status), flush=True)
+              rows = [r for r in page if str(r.get('dateFrom',''))[:10] == day == str(r.get('dateTo',''))[:10] and r.get('rrdId')]
+              if len({r.get('rrdId') for r in rows}) != len(rows):
+                  print('WB_PRIVATE_AGGREGATE=duplicate_keys',flush=True); sys.exit(1)
+              grouped = {}
+              for row in rows:
+                  dc = row.get('docTypeName')
+                  op = str(row.get('sellerOperName') or '')[:128]
+                  bucket = grouped.setdefault((dc or '',op), {'n':0})
+                  bucket['n'] += 1
+                  for field in ('quantity','retailAmount','forPay','deliveryService','paidStorage','paidAcceptance','penalty','deduction','additionalPayment','acquiringFee'):
+                      value = number(row,field)
+                      if value: bucket[field] = bucket.get(field,Decimal(0)) + value
+              results[day] = [[key, value] for key,value in grouped.items()]
+          payload = json.dumps(results, ensure_ascii=False, default=str, separators=(',',':')).encode()
+          with tempfile.TemporaryDirectory() as tr:
+              key_file = Path(tr) / 'audit-public.pem'
+              key_file.write_bytes(base64.b64decode(PUBLIC,validate=True))
+              sealed = []
+              for i in range(0,len(payload),350):
+                  p = subprocess.run(['openssl','pkeyutl','-encrypt','-pubin','-inkey',str(key_file),'-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256','-pkeyopt','rsa_mgf1_md:sha256'],input=payload[i:i+350],capture_output=True,check=True)
+                  sealed.append(base64.b64encode(p.stdout).decode())
+          for i, block in enumerate(sealed):
+              print(f'WB_AUDIT_SEALED {i} {len(sealed)} {block}',flush=True)
           PY
