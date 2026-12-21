@@ -57,7 +57,7 @@ def safe_run():
         if not 0<len(re.findall(r'(?m)^\s*\d+\s+-',versions))<198:raise RuntimeError('version_capacity')
         if not no_writer() or get_version(stable,live)!=stable_version or snapshot(pull('pre_backup'))!=before:
             raise RuntimeError('preflight_race')
-        if os.environ.get('DRY_RUN')=='1':
+        if os.environ.get('DRY_RUN','1')=='1':
             note('SANYCH_READONLY_PREFLIGHT','tested','stable:'+str(stable_version),'no_write')
             return
         backup=make_version(live,'Sanych exact vendor OAuth diagnostic HEAD backup '+release)
@@ -116,13 +116,18 @@ def diagnose_candidate(live,candidate,stable,stable_version,secret,release):
         result=reply.get('result',{}) if reply.get('ok') is True and reply.get('read_only') is True else {}
         if result:
             def vector(x):
-                return x is None or (isinstance(x,list) and len(x)==6 and x[0] in (-1,0,1)
-                    and all(type(x[i]) is int and 0<=x[i]<=255 for i in [1,2])
-                    and type(x[3]) is int and 0<=x[3]<=7
-                    and all(isinstance(z,str) and (z=='' or re.fullmatch(r'\d{4}-\d{2}-\d{2}',z)) for z in x[4:]))
-            if (set(result)!={'d','t','s','c','a'} or type(result['a']) is not int or result['a'] not in (0,1) or not all(vector(result[k]) for k in ('d','t','s'))
-                    or type(result['c']) is not int or not 0<=result['c']<=4):
+                return x is None or (isinstance(x,list) and len(x)==7
+                    and all(type(v) is int for v in x)
+                    and x[0] in (-1,0,1) and x[1] in (-1,0,1)
+                    and all(-1<=x[i]<=2001 for i in [2,3])
+                    and 0<=x[4]<=511 and all(0<=x[i]<=255 for i in [5,6]))
+            if (set(result)!={'d','t','b','s','a','c','w','n','e'}
+                    or not all(vector(result[k]) for k in ('d','t','b','s'))
+                    or not all(type(result[k]) is int for k in ('a','c','w','n','e'))
+                    or result['a'] not in (0,1) or not 0<=result['c']<=12 or result['w'] not in (1,2)
+                    or not 0<=result['n']<=12 or result['e'] not in (0,1)):
                 raise RuntimeError('diagnostic_reply_schema')
+
         else:
             code=reply.get('error')
             result={'e':code if isinstance(code,str) and re.fullmatch(r'(?:PROJECT|SCOPE|BUSY|BUSY_AFTER_REFRESH|AUTH|AUTH_REFRESH|OWNER|INITIALIZE|RPC|HTTP\d{3}|request_refused)',code) else 'unknown'}
