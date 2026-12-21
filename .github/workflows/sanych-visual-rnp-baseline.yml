@@ -1,0 +1,39 @@
+name: Sanych visual RNP baseline read-only
+
+on:
+  push:
+    branches: [fix/sanych-rnp-verified-store-totals]
+    paths:
+      - ".github/workflows/sanych-visual-rnp-baseline.yml"
+      - "sellmonitor_github_worker/preflight_sanych_visual_rnp.py"
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: ${{ github.actor == 'v88218429-netizen' && contains(github.event.head_commit.message, '[sanych-rnp-baseline-readonly]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run renderer regression tests
+        run: python tests/workflows/test_sanych_visual_rnp.py
+      - name: Install existing clasp tooling
+        run: npm install -g @google/clasp
+      - name: Read and compare existing Apps Script versions without any writes
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$CLASPRC_JSON"
+          umask 077
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          unset CLASPRC_JSON
+          python sellmonitor_github_worker/preflight_sanych_visual_rnp.py
