@@ -91,14 +91,27 @@ class Checks(unittest.TestCase):
         out,summary,capture=Sink(),Sink(),Sink()
         def dummy_open(name,mode,**kw):
             return out if name=="output" else summary
-        env=dict(GITHUB_EVENT_NAME="schedule",PUBLISH_ONLY_STORE="sanych_wb",RESUME_PHASE=phase,GITHUB_OUTPUT="output",GITHUB_STEP_SUMMARY="summary",WEBHOOK_SECRET="fixture",WEBAPP_DEPLOYMENT_ID="fixture")
-        with patch.dict(os.environ,env),patch("datetime.date",FakeDate),patch("urllib.request.urlopen",fake_open),patch("builtins.open",dummy_open),contextlib.redirect_stdout(capture):
-            with self.assertRaises(SystemExit) as exc: exec(compile(pub,"<publisher>","exec"),{})
-        self.assertEqual(exc.exception.code,0,capture.getvalue()[-1000:])
-        self.assertIn("dashboard",calls);self.assertTrue(any(x.startswith("rnp_day_") for x in calls))
-        self.assertIn("sanych_waiting_source=true",out.getvalue())
-        self.assertIn("NO_SOURCE_DATA",summary.getvalue())
-        self.assertNotIn("WB_FINANCE_PHASED_PUBLICATION_OK",capture.getvalue())
+        for event, resume in (
+            ("schedule", phase),
+            ("push", "push:[sanych-only] [recent-window] [resume-phase:summary_week_2026_12_14]"),
+        ):
+            with self.subTest(event=event):
+                calls.clear()
+                for sink in (out, summary, capture):
+                    sink.seek(0)
+                    sink.truncate(0)
+                env=dict(GITHUB_EVENT_NAME=event,PUBLISH_ONLY_STORE="sanych_wb",RESUME_PHASE=resume,GITHUB_OUTPUT="output",GITHUB_STEP_SUMMARY="summary",WEBHOOK_SECRET="fixture",WEBAPP_DEPLOYMENT_ID="fixture")
+                with patch.dict(os.environ,env),patch("datetime.date",FakeDate),patch("urllib.request.urlopen",fake_open),patch("builtins.open",dummy_open),contextlib.redirect_stdout(capture):
+                    with self.assertRaises(SystemExit) as exc: exec(compile(pub,"<publisher>","exec"),{})
+                self.assertEqual(exc.exception.code,0,capture.getvalue()[-1000:])
+                self.assertIn("dashboard",calls);self.assertTrue(any(x.startswith("rnp_day_") for x in calls))
+                self.assertIn("sanych_waiting_source=true",out.getvalue())
+                self.assertIn("NO_SOURCE_DATA",summary.getvalue())
+                self.assertNotIn("WB_FINANCE_PHASED_PUBLICATION_OK",capture.getvalue())
+                if event == "push":
+                    self.assertEqual(calls[0], "summary_week_2026_12_14")
+                    self.assertTrue(all(not re.search(r"2026_(09|10|11)",p) for p in calls), calls)
+                    self.assertTrue(all(int(p[16:18]) >= 8 for p in calls if p.startswith("rnp_day_")), calls)
     def test_compatibility_and_workflow_steps(self):
         for script in scripts: compile(script,"<workflow step>","exec")
         self.assertIn("date.fromisoformat(p[len(",pub)
