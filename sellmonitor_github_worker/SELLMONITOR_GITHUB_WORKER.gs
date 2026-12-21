@@ -3738,11 +3738,45 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
   var coverageReplay = false;
   var lastPartialReplay = Number(props.getProperty(partialReplayAtKey) || 0);
   var partialReplayIntervalMs = 6 * 60 * 60 * 1000;
+  // Per-date replay prevents one successful report from blocking unrelated due dates.
+  // Existing store-level rate limit and lease remain authoritative.
+  var sanychPerDate = cfg.storeId === 'sanych_wb';
+  var dateBackoffKey = 'SMC_INNER_FINANCE_PARTIAL_DATE_BACKOFF_V1';
+  var dateBackoff = {};
+  if (sanychPerDate) {
+    var savedBackoff = props.getProperty(dateBackoffKey);
+    if (savedBackoff) {
+      try {
+        var parsedBackoff = JSON.parse(savedBackoff);
+        if (!parsedBackoff || typeof parsedBackoff !== 'object' || Array.isArray(parsedBackoff)) throw new Error('shape');
+        partialDates.forEach(function(day) {
+          var stamp = Number(parsedBackoff[day] || 0);
+          if (!isFinite(stamp) || stamp < 0) throw new Error('stamp');
+          if (stamp) dateBackoff[day] = stamp;
+        });
+      } catch (ignoredBackoff) {
+        partialDates.forEach(function(day) { dateBackoff[day] = lastPartialReplay; });
+      }
+    } else {
+      var lastGood = Date.parse(String(props.getProperty('SMC_INNER_FINANCE_LAST_SUCCESS_AT') || ''));
+      var lastDefer = Date.parse(String(props.getProperty('SMC_INNER_FINANCE_LAST_DEFERRED_AT') || ''));
+      // The old writer records last-success beside the last replay and clears last-deferred.
+      // If that evidence is absent, preserve the pre-existing cooldown on migration.
+      if (!(isFinite(lastGood) && !isFinite(lastDefer) && lastGood >= lastPartialReplay && lastGood - lastPartialReplay < 60000)) {
+        partialDates.forEach(function(day) { dateBackoff[day] = lastPartialReplay; });
+      }
+    }
+  }
+  function lastReplayForDay(day) { return sanychPerDate ? Number(dateBackoff[day] || 0) : lastPartialReplay; }
+  function persistReplayForDay(day, stamp) {
+    if (!sanychPerDate) return;
+    if (stamp) dateBackoff[day] = stamp; else delete dateBackoff[day];
+    props.setProperty(dateBackoffKey, JSON.stringify(dateBackoff));
+  }
   var eligiblePartialDates = partialDates.filter(function(d) {
     return sellmonitorGithubInnerWeeklyReportDueAtMs_(d) <= now;
   });
-  var replayDate = eligiblePartialDates.length && now - lastPartialReplay >= partialReplayIntervalMs
-    ? eligiblePartialDates[0] : '';
+  var replayDate = eligiblePartialDates.filter(function(day) { return now - lastReplayForDay(day) >= partialReplayIntervalMs; })[0] || '';
   var pendingPartialDates = partialDates.filter(function(d) { return d !== replayDate; });
   if (replayDate) {
     dateKey = replayDate;
@@ -3760,7 +3794,7 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
       pendingPartialDates.forEach(function(day) {
         var dueAt=sellmonitorGithubInnerWeeklyReportDueAtMs_(day);
         pendingSourceDue=Math.min(pendingSourceDue,dueAt);
-        var retryAt=dueAt>now?dueAt:Math.max(now+60000,lastPartialReplay+partialReplayIntervalMs);
+        var retryAt=dueAt>now?dueAt:Math.max(now+60000,lastReplayForDay(day)+partialReplayIntervalMs);
         pendingRetryAt=Math.min(pendingRetryAt,retryAt);
       });
       var waitingForSource=pendingSourceDue>now;
@@ -3819,7 +3853,10 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
       var reportDueAt = sellmonitorGithubInnerWeeklyReportDueAtMs_(dateKey);
       if (isHistorical) props.setProperty('SMC_INNER_FINANCE_BACKFILL_NEXT_DATE',nextDay);
       else if (!isPartialReplay && !coverageReplay) props.setProperty('SMC_INNER_FINANCE_NEXT_DATE',nextDay);
-      if (isPartialReplay || deferredAt >= reportDueAt) props.setProperty(partialReplayAtKey,String(deferredAt));
+      if (isPartialReplay || deferredAt >= reportDueAt) {
+        props.setProperty(partialReplayAtKey,String(deferredAt));
+        persistReplayForDay(dateKey,deferredAt);
+      }
       props.setProperty('SMC_INNER_FINANCE_LAST_ERROR','');
       props.setProperty('SMC_INNER_FINANCE_LAST_DEFERRED_AT',new Date(deferredAt).toISOString());
       return {
@@ -3844,7 +3881,9 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
       props.deleteProperty(partialQueueKey);
     }
     if (isPartialReplay || (partial && Date.now() >= sellmonitorGithubInnerWeeklyReportDueAtMs_(dateKey))) {
-      props.setProperty(partialReplayAtKey,String(Date.now()));
+      var replayStamp = Date.now();
+      props.setProperty(partialReplayAtKey,String(replayStamp));
+      persistReplayForDay(dateKey, partial ? replayStamp : 0);
     }
 
     if (!isPartialReplay && !coverageReplay) {
