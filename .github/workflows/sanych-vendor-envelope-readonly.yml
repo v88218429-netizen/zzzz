@@ -1,11 +1,11 @@
-name: Sanych exact vendor routine OAuth probe
+name: Sanych Dec20 envelope dry preflight
 on:
   push:
-    branches: [fix/sanych-vendor-envelope-routine-auth]
+    branches: [fix/sanych-dec20-vendor-dry-only]
     paths:
       - '.github/workflows/sanych-vendor-envelope-readonly.yml'
       - 'sellmonitor_github_worker/sanych_vendor_readonly_envelope_patch.py'
-      - 'sellmonitor_github_worker/release_sanych_vendor_envelope.py'
+      - 'sellmonitor_github_worker/preflight_sanych_dec20_only.py'
       - 'sellmonitor_github_worker/sanych_owner_readonly_run.txt'
 permissions:
   contents: read
@@ -15,9 +15,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   launch:
-    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[probe-sanych-vendor-with-existing-oauth]') }}
+    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[preflight-dec20-envelope-dry]') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 39
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,7 +28,6 @@ jobs:
       - name: Guarded exact vendor envelope diagnostic
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
-          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
           GITHUB_ACTIONS_READ_TOKEN: ${{ github.token }}
         run: |
           set -eu
@@ -37,4 +36,4 @@ jobs:
           printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
           unset CLASPRC_JSON
           trap 'rm -f "$HOME/.clasprc.json"' EXIT
-          python3 sellmonitor_github_worker/release_sanych_vendor_envelope.py
+          python3 sellmonitor_github_worker/preflight_sanych_dec20_only.py
