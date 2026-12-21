@@ -57,7 +57,7 @@ def safe_run():
             if not no_writer() or snapshot(pull('adopt_head_recheck'))!=before or get_version(stable,live)!=stable_version:
                 raise RuntimeError('adopt_race')
             note('SANYCH_ISOLATED_EXISTING_ADOPTED','candidate:644','no_head_write')
-            execute_candidate(live,644,stable,stable_version,secret,release if recreate_frozen else '50819469790-1',not recreate_frozen, (16,17,18,19,20) if recreate_frozen else (15,))
+            execute_candidate(live,644,stable,stable_version,secret,release if recreate_frozen else '50819469790-1',not recreate_frozen, (18,19,20) if recreate_frozen else (15,))
             return
         versions=invoke(['clasp','list-versions'],live).decode()
         if not 0<len(re.findall(r'(?m)^\s*\d+\s+-',versions))<198:raise RuntimeError('version_capacity')
@@ -117,13 +117,25 @@ def execute_candidate(live,candidate,stable,stable_version,secret,release,adopt_
         for n in days:
             if not no_writer():raise RuntimeError('publisher_active_before_date')
             day=f'2026-12-{n}'
-            try:
-                r=post(deploy,{'action':'sanych_isolated_tick','token':secret,'date':day},150)
-            except Exception:
-                note('SANYCH_ISOLATED_TRANSPORT','date:'+day,'outcome_unknown','no_retry')
-                raise RuntimeError('execution_outcome_unknown')
-            if r.get('requested_date')!=day or r.get('store')!='sanych_wb':
-                raise RuntimeError('response_scope')
+            def one_request():
+                if not no_writer():raise RuntimeError('publisher_active_before_date')
+                try:
+                    rr=post(deploy,{'action':'sanych_isolated_tick','token':secret,'date':day},150)
+                except Exception:
+                    note('SANYCH_ISOLATED_TRANSPORT','date:'+day,'outcome_unknown','no_retry')
+                    raise RuntimeError('execution_outcome_unknown')
+                if rr.get('requested_date')!=day or rr.get('store')!='sanych_wb':
+                    raise RuntimeError('response_scope')
+                return rr
+            r=one_request()
+            # Retry a known unattempted lease rejection once, never an ambiguous request.
+            if r.get('reason')=='inner_finance_lease_busy' and r.get('attempted') is False:
+                remaining=r.get('lease_remaining_ms')
+                if not isinstance(remaining,int) or not 1<=remaining<=8*60000:raise RuntimeError('unverified_lease_expiry')
+                delay=(remaining+999)//1000+12
+                note('SANYCH_ISOLATED_LEASE_WAIT','date:'+day,'bounded_wait_seconds:'+str(delay))
+                time.sleep(delay)
+                r=one_request()
             note('SANYCH_ISOLATED_DATE','date:'+day,'attempted:'+str(r['attempted']).lower(),
                   'ok:'+str(r['ok']).lower(),'partial:'+str(r['partial']).lower(),
                   'wrote_fact_rows:'+str(r['finance_rows']>0).lower(),'reason:'+r.get('reason','none'))
