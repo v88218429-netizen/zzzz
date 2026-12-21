@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: sellmonitor-github-worker-deploy
@@ -19,7 +20,7 @@ jobs:
   release:
     if: ${{ (github.ref == 'refs/heads/mainggg' && contains(github.event.head_commit.message, '[sanych-ingress-only]')) || (github.ref == 'refs/heads/fix/sanych-per-date-finance-replay' && contains(github.event.head_commit.message, '[sanych-precise-preflight]')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 42
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,6 +37,8 @@ jobs:
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          MANUAL_TICK: ${{ contains(github.event.head_commit.message, '[sanych-manual-tick]') }}
+          GITHUB_ACTIONS_READ_TOKEN: ${{ github.token }}
           ROLLOUT: ${{ github.ref == 'refs/heads/mainggg' }}
         run: |
           set -euo pipefail
