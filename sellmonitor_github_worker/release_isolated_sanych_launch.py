@@ -50,13 +50,14 @@ def safe_run():
         after=snapshot(stage)
         if {p for p in set(before)|set(after) if before.get(p)!=after.get(p)}!={str(w.relative_to(stage))}:
             raise RuntimeError('scope_diff')
-        if os.environ.get('RESUME_EXISTING')=='1':
+        recreate_frozen=os.environ.get('RECREATE_FROZEN')=='1'
+        if os.environ.get('RESUME_EXISTING')=='1' or recreate_frozen:
             if stable_version!=639 or snapshot(pull('adopt_version',644))!=after:
                 raise RuntimeError('adopt_candidate_mismatch')
             if not no_writer() or snapshot(pull('adopt_head_recheck'))!=before or get_version(stable,live)!=stable_version:
                 raise RuntimeError('adopt_race')
             note('SANYCH_ISOLATED_EXISTING_ADOPTED','candidate:644','no_head_write')
-            execute_candidate(live,644,stable,stable_version,secret,'50819469790-1',True)
+            execute_candidate(live,644,stable,stable_version,secret,release if recreate_frozen else '50819469790-1',not recreate_frozen, (16,17,18,19,20) if recreate_frozen else (15,))
             return
         versions=invoke(['clasp','list-versions'],live).decode()
         if not 0<len(re.findall(r'(?m)^\s*\d+\s+-',versions))<198:raise RuntimeError('version_capacity')
@@ -84,9 +85,9 @@ def safe_run():
             check_bridge(stable,secret)
             note('SANYCH_ISOLATED_HEAD_RESTORED','stable:'+str(stable_version),'backup:'+str(backup))
         if not no_writer():raise RuntimeError('publisher_active_before_dispatch')
-        execute_candidate(live,candidate,stable,stable_version,secret,release,False)
+        execute_candidate(live,candidate,stable,stable_version,secret,release,False,(15,))
 
-def execute_candidate(live,candidate,stable,stable_version,secret,release,adopt_existing):
+def execute_candidate(live,candidate,stable,stable_version,secret,release,adopt_existing,days):
     title='Temporary Sanych one-store '+release
     def allocated():
         matches=[]
@@ -113,7 +114,7 @@ def execute_candidate(live,candidate,stable,stable_version,secret,release,adopt_
         if post(deploy,{'action':'sanych_isolated_ping','token':secret}).get('scope')!='sanych_wb':
             raise RuntimeError('authorized_guard')
         note('SANYCH_ISOLATED_BRIDGE_VERIFIED','version:'+str(candidate),'only_fixed_scope')
-        for n in (15,):
+        for n in days:
             if not no_writer():raise RuntimeError('publisher_active_before_date')
             day=f'2026-12-{n}'
             try:
@@ -126,10 +127,16 @@ def execute_candidate(live,candidate,stable,stable_version,secret,release,adopt_
             note('SANYCH_ISOLATED_DATE','date:'+day,'attempted:'+str(r['attempted']).lower(),
                   'ok:'+str(r['ok']).lower(),'partial:'+str(r['partial']).lower(),
                   'wrote_fact_rows:'+str(r['finance_rows']>0).lower(),'reason:'+r.get('reason','none'))
+            if r.get('attempted') and n!=days[-1]:time.sleep(64)
+            if r.get('reason') in ('inner_finance_lease_busy','shared_gateway_lock_busy'):
+                raise RuntimeError('existing_source_lease_stop')
     finally:
         deploy=deploy or allocated()
         if deploy:
             invoke(['clasp','undeploy',deploy],live)
+            for _ in range(8):
+                if not allocated():break
+                time.sleep(5)
             if allocated() or get_version(stable,live)!=stable_version:raise RuntimeError('endpoint_revocation_readback')
             note('SANYCH_ISOLATED_BRIDGE_REVOKED','verified')
 

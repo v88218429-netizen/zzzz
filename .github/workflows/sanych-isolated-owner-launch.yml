@@ -31,6 +31,7 @@ jobs:
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
           GITHUB_ACTIONS_READ_TOKEN: ${{ github.token }}
           RESUME_EXISTING: ${{ contains(github.event.head_commit.message, '[resume-existing-v644]') && '1' || '0' }}
+          RECREATE_FROZEN: ${{ contains(github.event.head_commit.message, '[launch-sanych-16-20]') && '1' || '0' }}
           DRY_RUN: ${{ contains(github.event.head_commit.message, '[launch-isolated-sanych]') && '0' || '1' }}
         run: |
           set -eu
