@@ -1,0 +1,40 @@
+name: Sanych exact owner read-only clock probe
+on:
+  push:
+    branches: [fix/sanych-owner-diagnostic-only]
+    paths:
+      - '.github/workflows/sanych-owner-diagnostic-only.yml'
+      - 'sellmonitor_github_worker/sanych_readonly_probe_patch.py'
+      - 'sellmonitor_github_worker/release_sanych_owner_diagnostic.py'
+      - 'sellmonitor_github_worker/sanych_owner_readonly_run.txt'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: sellmonitor-github-worker-deploy
+  cancel-in-progress: false
+jobs:
+  launch:
+    if: ${{ github.repository == 'v88218429-netizen/zzzz' && contains(github.event.head_commit.message, '[launch-sanych-owner-readonly]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 39
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install existing Apps Script CLI
+        run: npm install -g @google/clasp@3.3.0
+      - name: Guarded owner clock read-only diagnostic
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          GITHUB_ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          umask 077
+          test -n "$CLASPRC_JSON"
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          unset CLASPRC_JSON
+          trap 'rm -f "$HOME/.clasprc.json"' EXIT
+          python3 sellmonitor_github_worker/release_sanych_owner_diagnostic.py
