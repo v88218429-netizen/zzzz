@@ -96,7 +96,7 @@ def safe_run():
             if post(deploy,{'action':'sanych_isolated_ping','token':secret}).get('scope')!='sanych_wb':
                 raise RuntimeError('authorized_guard')
             note('SANYCH_ISOLATED_BRIDGE_VERIFIED','version:'+str(candidate),'only_fixed_scope')
-            for n in range(15,21):
+            for n in (15,):
                 if not no_writer():raise RuntimeError('publisher_active_before_date')
                 day=f'2026-12-{n}'
                 try:
@@ -109,7 +109,6 @@ def safe_run():
                 note('SANYCH_ISOLATED_DATE','date:'+day,'attempted:'+str(r['attempted']).lower(),
                       'ok:'+str(r['ok']).lower(),'partial:'+str(r['partial']).lower(),
                       'wrote_fact_rows:'+str(r['finance_rows']>0).lower(),'reason:'+r.get('reason','none'))
-                if r.get('attempted') and n<20:time.sleep(64)
         finally:
             deploy=deploy or allocated()
             if deploy:
