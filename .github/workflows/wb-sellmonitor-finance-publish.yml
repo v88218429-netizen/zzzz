@@ -39,7 +39,7 @@ on:
     types: [completed]
     branches: [mainggg]
   push:
-    branches: [fix/sanych-rnp-exact-closed-window]
+    branches: [fix/sanych-rnp-summary-only]
     paths:
       - ".github/workflows/wb-sellmonitor-finance-publish.yml"
       - "sellmonitor_github_worker/patch_typed_values.py"
@@ -60,7 +60,7 @@ jobs:
       group: wb-summary-${{ matrix.store }}
       queue: max
       cancel-in-progress: false
-    if: ${{ github.ref == 'refs/heads/fix/sanych-rnp-exact-closed-window' && github.event_name == 'push' && contains(github.event.head_commit.message, '[sanych-exact-closed-launch]') && contains(github.event.head_commit.message, '[sanych-only]') && contains(github.event.head_commit.message, '[recent-window]') && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[publish-sellmonitor]'))) && !(github.event_name == 'workflow_dispatch' && (inputs.resume_attempt == '2' || inputs.resume_attempt == '3')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-finance-publish]')) }}
+    if: ${{ github.ref == 'refs/heads/fix/sanych-rnp-summary-only' && github.event_name == 'push' && contains(github.event.head_commit.message, '[sanych-exact-summary-launch]') && contains(github.event.head_commit.message, '[sanych-only]') && contains(github.event.head_commit.message, '[recent-window]') && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[publish-sellmonitor]'))) && !(github.event_name == 'workflow_dispatch' && (inputs.resume_attempt == '2' || inputs.resume_attempt == '3')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-finance-publish]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -125,7 +125,7 @@ jobs:
           scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
           targeted_recent = selected_store == "sanych_wb" and resume_phase_input.startswith("push:") and "[sanych-only]" in resume_phase_input and "[recent-window]" in resume_phase_input
           recent_window = scheduled or targeted_recent
-          exact_wb_window = targeted_recent and "[sanych-exact-closed-launch]" in resume_phase_input
+          exact_wb_window = targeted_recent and "[sanych-exact-summary-launch]" in resume_phase_input
           if not exact_wb_window:
               raise SystemExit("SANYCH_EXACT_WINDOW_SCOPE_REQUIRED")
           if scheduled:
@@ -184,10 +184,10 @@ jobs:
               summary_cutoff = today - timedelta(days=13)
               summary_week_phases = [p for p in summary_week_phases if date.fromisoformat(p[len("summary_week_"):].replace("_", "-")) >= summary_cutoff]
           if exact_wb_window:
-              sanych_chunks = [f"rnp_day_2026_12_{d:02d}_{d:02d}" for d in range(15,20)]
+              sanych_chunks = []  # summary-only; matrix deliberately excluded
               summary_week_phases = ["summary_week_2026_12_14"]
               months = ["rnp_day_2026_12"]
-              print("SANYCH_EXACT_CLOSED_WINDOW=2026-12-15..2026-12-19", flush=True)
+              print("SANYCH_EXACT_SUMMARY_ONLY=2026-12-14..2026-12-20;matrices_not_run", flush=True)
           week_phases = ["rnp_week"]
           # Convert checkpoints written by the earlier per-week runner to the current grain-level phase.
           if resume_phase.startswith("rnp_week_"):
@@ -238,7 +238,7 @@ jobs:
               daily_phases = hozyayushka_chunks if store_id == "hozyayushka_wb" else sanych_chunks
               monthly_summary_phases = [f"summary_{grain}_{month.removeprefix('rnp_day_')}" for grain in ("month", "day") for month in months]
               summary_phases = [*summary_week_phases, *monthly_summary_phases]
-              all_phases = [*summary_phases, *daily_phases, *week_phases, "rnp_month", "dashboard"]
+              all_phases = list(summary_phases)  # intentionally no heavy storefront matrix or dashboard calls
               store_result = {"store_id": store_id}
               candidate_resume_phase = resume_phase
               if store_id in ("air_wb", "sanych_wb", "hozyayushka_wb"):
@@ -485,6 +485,13 @@ jobs:
               missing_summary = [grain for grain in ("day", "week", "month") if grain not in summary_state]
               if missing_summary:
                   missing_state.extend("summary." + grain for grain in missing_summary)
+              if exact_wb_window:
+                  if not missing_summary and not errors and not waiting_phases:
+                      verified.append(store_result)
+                      print("SANYCH_SUMMARY_ONLY_VERIFIED=day,week,month;matrix_not_run",flush=True)
+                  elif not errors:
+                      errors.append("SANYCH_SUMMARY_ONLY_INCOMPLETE:" + ",".join(missing_summary))
+                  continue
               if "rnp" not in store_result:
                   missing_state.extend(("rnp.day", "rnp.week", "rnp.month"))
               else:
