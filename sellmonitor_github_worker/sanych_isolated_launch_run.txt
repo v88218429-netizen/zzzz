@@ -1,1 +1,1 @@
-Closed December 18–20 only. Reuse verified immutable candidate after all writer fences; no HEAD change.
+Authorized single Dec20 source run after exact report writer and ambiguous execution fences.
