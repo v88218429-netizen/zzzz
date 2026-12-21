@@ -22,6 +22,7 @@ jobs:
         with:
           node-version: '22'
       - run: node --test sellmonitor_github_worker/test_sanych_closed_moscow_replay.cjs
+      - run: python3 sellmonitor_github_worker/test_sanych_owner_probe_fence.py
       - run: npm install -g @google/clasp@3.3.0
       - name: Guard authorized Sanych-only owner HEAD patch
         env:
