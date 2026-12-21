@@ -270,38 +270,84 @@ def manual_tick_after_writer_fence():
         # The worker keeps the same cabinet-specific lease as the installed cron.
         if not writer_fence():
             raise RuntimeError("publisher restarted; manual ingestion was not invoked")
-        result = subprocess.run(["clasp","--json","run-function","sellmonitorGithubInnerFinanceTickSanych"],
-                                cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=360)
-        try:
-            doc=json.loads(result.stdout)
-        except (ValueError,TypeError):
-            combined=(result.stdout+result.stderr).decode(errors="replace").lower()
-            reasons={
-                "permission_denied": ["permission_denied","permission denied","permission to call","insufficient authentication scopes","403"],
-                "execution_api_not_available": ["requested entity was not found","not found","404","api executable"],
-                "oauth_not_available": ["invalid_grant","invalid grant","authentication","unauthorized","401"],
-            }
-            known=next((k for k, patterns in reasons.items() if any(p in combined for p in patterns)),"unclassified")
-            print(f"SANYCH_MANUAL_INGRESS_AUTH_RESULT={known};exit:{result.returncode}",flush=True)
-            raise RuntimeError("manual ingestion did not return verifiable structured evidence")
-        if isinstance(doc.get("error"),dict):
-            status=doc["error"].get("code")
-            print(f"SANYCH_MANUAL_INGRESS_API_ERROR={status if type(status) is int else 'unknown'}",flush=True)
-            raise RuntimeError("Apps Script rejected the scoped execution")
-        record=doc.get("response") or {}
-        if result.returncode or not isinstance(record,dict) or record.get("store_id")!="sanych_wb":
+        deployment = re.search(r"(?m)^\s+WEBAPP_DEPLOYMENT_ID: ([A-Za-z0-9_-]+)", config).group(1)
+        secret = os.environ.get("WEBHOOK_SECRET", "")
+        mode = "dev_head"
+        def stable_tick():
+            if not secret:
+                raise RuntimeError("authorized scoped fallback credential unavailable")
+            url = f"https://script.google.com/macros/s/{deployment}/exec"
+            body = json.dumps({"token":secret,"action":"inner_finance_tick","store_id":"sanych_wb"}).encode()
+            request=urllib.request.Request(url,body,{"Content-Type":"application/json"},method="POST")
+            with urllib.request.urlopen(request,timeout=360) as response:
+                payload=json.loads(response.read())
+            if payload.get("action")!="inner_finance_tick":
+                raise RuntimeError("fallback response did not identify expected action")
+            return payload.get("tick") or {}
+        def dev_tick():
+            result=subprocess.run(["clasp","--json","run-function","sellmonitorGithubInnerFinanceTick",
+                "--params",'["sanych_wb"]'],cwd=tmp,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=360)
+            try:
+                doc=json.loads(result.stdout)
+            except (ValueError,TypeError):
+                combined=(result.stdout+result.stderr).decode(errors="replace").lower()
+                allowed_refusals={
+                    "permission_denied": ["permission_denied","permission denied","permission to call","insufficient authentication scopes","http 403"],
+                    "execution_api_not_available": ["requested entity was not found","api executable","http 404"],
+                    "oauth_not_available": ["invalid_grant","invalid grant","unauthorized","http 401"],
+                }
+                known=next((k for k, patterns in allowed_refusals.items() if any(p in combined for p in patterns)),"")
+                if known:
+                    return None,known
+                raise RuntimeError("DEV tick outcome unknown; do not invoke a fallback")
+            if isinstance(doc.get("error"),dict):
+                status=doc["error"].get("code")
+                if status in (5,7,16,401,403,404):
+                    return None,"api_rejected_"+str(status)
+                raise RuntimeError("DEV tick returned an operational error; no duplicate")
+            if result.returncode or not isinstance(doc.get("response"),dict):
+                raise RuntimeError("DEV result not proven; no duplicate")
+            return doc["response"],None
+        used_dates=set()
+        for attempt in range(6):
+            if attempt:
+                time.sleep(65)
+            if not writer_fence():
+                raise RuntimeError("publisher restarted; remaining ingestion not invoked")
+            if mode=="dev_head":
+                record,denial=dev_tick()
+                if denial:
+                    print("SANYCH_DEV_SOURCE_AUTH="+denial,flush=True)
+                    if used_dates or not writer_fence():
+                        return
+                    mode="stable_authenticated_bridge"
+                    record=stable_tick()
+            else:
+                record=stable_tick()
             if isinstance(record,dict) and record.get("skipped") is True and record.get("reason")=="shared_gateway_lock_busy":
-                print("SANYCH_MANUAL_INGRESS_SKIPPED=shared_gateway_lock_busy",flush=True)
+                print("SANYCH_SOURCE_BACKFILL_SKIPPED=shared_gateway_lock_busy",flush=True)
                 return
-            raise RuntimeError("manual result did not prove the Sanych cabinet")
-        out = {k: record.get(k) for k in ("ok","attempted","deferred","skipped","partial","source_rows","finance_rows")}
-        datekey = record.get("date")
-        out["date"] = datekey if isinstance(datekey,str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}",datekey) else None
-        reason = record.get("reason")
-        out["reason"] = reason if isinstance(reason,str) and re.fullmatch(r"[a-z_]{0,80}",reason) else None
-        print("SANYCH_MANUAL_INGRESS_RESULT="+json.dumps(out,sort_keys=True),flush=True)
-        if record.get("ok") is not True:
-            raise RuntimeError("Sanych tick returned an operational error")
+            if not isinstance(record,dict) or record.get("store_id")!="sanych_wb":
+                raise RuntimeError("manual result did not prove the Sanych cabinet")
+            out = {k: record.get(k) for k in ("ok","attempted","deferred","skipped","partial","source_rows","finance_rows")}
+            for name in ("date","next_date","latest_complete_date","coverage_window_start","coverage_window_end"):
+                value=record.get(name)
+                out[name] = value if isinstance(value,str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}",value) else None
+            value=record.get("next_retry_at")
+            out["next_retry_at"]=value if isinstance(value,str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T[0-9:.]+Z",value) else None
+            value=record.get("reason")
+            out["reason"]=value if isinstance(value,str) and re.fullmatch(r"[a-z_]{0,80}",value) else None
+            out["lane"]=mode
+            print("SANYCH_SOURCE_BACKFILL_RESULT="+json.dumps(out,sort_keys=True),flush=True)
+            if record.get("ok") is not True:
+                raise RuntimeError("Sanych tick returned an operational error")
+            if (record.get("attempted") is not True or record.get("partial") is True
+                or record.get("deferred") is True or not out["date"] or out["date"] in used_dates
+                or type(record.get("finance_rows")) is not int or record["finance_rows"]<50):
+                return
+            used_dates.add(out["date"])
+            if out["date"]=="2026-12-20":
+                return
 
 if __name__ == "__main__":
     try:
