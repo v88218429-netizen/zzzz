@@ -184,10 +184,10 @@ jobs:
               summary_cutoff = today - timedelta(days=13)
               summary_week_phases = [p for p in summary_week_phases if date.fromisoformat(p[len("summary_week_"):].replace("_", "-")) >= summary_cutoff]
           if exact_wb_window:
-              sanych_chunks = [f"rnp_day_2026_12_{d:02d}_{d:02d}" for d in range(15,21)]
+              sanych_chunks = [f"rnp_day_2026_12_{d:02d}_{d:02d}" for d in range(15,20)]
               summary_week_phases = ["summary_week_2026_12_14"]
               months = ["rnp_day_2026_12"]
-              print("SANYCH_EXACT_CLOSED_WINDOW=2026-12-15..2026-12-20", flush=True)
+              print("SANYCH_EXACT_CLOSED_WINDOW=2026-12-15..2026-12-19", flush=True)
           week_phases = ["rnp_week"]
           # Convert checkpoints written by the earlier per-week runner to the current grain-level phase.
           if resume_phase.startswith("rnp_week_"):
