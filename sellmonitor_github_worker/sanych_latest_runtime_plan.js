@@ -30,6 +30,9 @@ function sanychLatestRuntimePlanV1(input) {
     throw Error('SANYCH_LATEST_TRUST');
   if(trust==='PARTIAL_INNER_ANALYTICS'&&(rendered.values[0]!=='🟡 ЧАСТИЧНО'||!['',null].includes(rendered.values[2])||!['',null].includes(rendered.values[9])))
     throw Error('SANYCH_LATEST_PARTIAL_FINANCE_MUST_STAY_BLANK');
+  const watermark=Number(input.currentExactSerial);
+  if(!Number.isInteger(watermark)||watermark<1||watermark>today||!seen.has(watermark))
+    throw Error('SANYCH_LATEST_WATERMARK_NOT_IN_AXIS');
   const found=axisDates.indexOf(day), before=found>=0?found:axisDates.findIndex(x=>x<day);
   if(found>=0){
     if(!Array.isArray(input.existingValues)||!Array.isArray(input.existingFormulas)||input.existingValues[1]!==day+0.5)
@@ -57,5 +60,5 @@ function sanychLatestRuntimePlanV1(input) {
     requests.push({copyPaste:{source:{sheetId:id,startRowIndex:0,endRowIndex:n,startColumnIndex:styleCol,endColumnIndex:styleCol+1},destination:{sheetId:id,startRowIndex:0,endRowIndex:n,startColumnIndex:col,endColumnIndex:col+1},pasteType:'PASTE_FORMAT',pasteOrientation:'NORMAL'}});
   }
   requests.push({updateCells:{start:{sheetId:id,rowIndex:0,columnIndex:col},rows:rows,fields:'userEnteredValue'}});
-  return {state:found>=0?'replace_exact_date_only':'insert_exact_date_only',zeroBasedColumn:col,verifyDay:day,canAdvanceWatermark:trust==='FACTUAL_INNER_ANALYTICS'&&rendered.values[0]==='🟢 ФАКТ',requests};
+  return {state:found>=0?'replace_exact_date_only':'insert_exact_date_only',zeroBasedColumn:col,verifyDay:day,canAdvanceWatermark:day>watermark&&trust==='FACTUAL_INNER_ANALYTICS'&&rendered.values[0]==='🟢 ФАКТ',requests};
 }
