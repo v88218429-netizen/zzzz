@@ -1,12 +1,12 @@
-name: Sanych exact vendor routine OAuth probe
+name: Sanych Dec20 exact envelope guarded
 on:
   push:
-    branches: [fix/sanych-vendor-envelope-routine-auth]
+    branches: [fix/sanych-dec20-vendor-live-guarded]
     paths:
       - '.github/workflows/sanych-vendor-envelope-readonly.yml'
       - 'sellmonitor_github_worker/sanych_vendor_readonly_envelope_patch.py'
       - 'sellmonitor_github_worker/release_sanych_vendor_envelope.py'
-      - 'sellmonitor_github_worker/sanych_owner_readonly_run.txt'
+      - 'sellmonitor_github_worker/sanych_dec20_envelope_authorized_run.txt'
 permissions:
   contents: read
   actions: read
@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   launch:
-    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[probe-sanych-vendor-with-existing-oauth]') }}
+    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[authorize-once-dec20-envelope]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 39
     steps:
@@ -30,6 +30,7 @@ jobs:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
           GITHUB_ACTIONS_READ_TOKEN: ${{ github.token }}
+          DRY_RUN: '0'
         run: |
           set -eu
           umask 077

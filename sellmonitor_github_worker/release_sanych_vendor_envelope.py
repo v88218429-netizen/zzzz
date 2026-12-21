@@ -18,7 +18,7 @@ def post(deploy, body, timeout=60):
     return json.loads(raw)
 
 def safe_run():
-    if os.environ.get('GITHUB_REPOSITORY')!='v88218429-netizen/zzzz' or os.environ.get('GITHUB_REF')!='refs/heads/fix/sanych-vendor-envelope-routine-auth':
+    if os.environ.get('GITHUB_REPOSITORY')!='v88218429-netizen/zzzz' or os.environ.get('GITHUB_REF')!='refs/heads/fix/sanych-dec20-vendor-live-guarded':
         raise RuntimeError('unexpected_repo')
     config=Path('.github/workflows/sellmonitor-github-deploy.yml').read_text()
     script=re.search(r'(?m)^\s+SCRIPT_ID: "([A-Za-z0-9_-]+)"$',config).group(1)
@@ -40,7 +40,7 @@ def safe_run():
         stable_version=get_version(stable,live)
         if stable_version!=639:raise RuntimeError('stable_version_changed')
         source_frozen=snapshot(pull('protected_source_version',644))
-        if snapshot(pull('prior_restored_head',645))!=before:raise RuntimeError('overnight_source_head_mismatch')
+        if snapshot(pull('prior_restored_head',649))!=before:raise RuntimeError('overnight_source_head_mismatch')
         of_stable=snapshot(pull('stable',stable_version))
         check_bridge(stable,secret)
         stage=base/'candidate'
@@ -134,7 +134,7 @@ def diagnose_candidate(live,candidate,stable,stable_version,secret,release):
         payload=json.dumps(result,sort_keys=True,separators=(',',':')).encode()
         with tempfile.TemporaryDirectory(prefix='vendor-envelope-pubkey-') as name:
             path=Path(name)/'public.pem'
-            path.write_text("-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAuJlbyhNg27aRFEGd7hwv\nAD0+IZmZxeWpQIXpbFMscbG0xJ5gYCtHZmS1JezRaqMST8pcGxXPOklEijpcrwci\n65K//7KVEz3m/a33Cuocw835LJR0FEoNCptMP4FHDUR1nU7RvtdKmRhi2y31fB4x\n+Bvk9t2KPHs9uuUUTZoMRwrv2cyaYaen85hPcGmumeOHVRvsi0gPaaeuT9L4r0uJ\nuPoSUEYQpKm2Px7+wYqiFTk1gCCVXxIQSotuqEC3XSf/0uxxpeXlqVGjYUaQA92k\nTGxL9sjkT/R8jTcNARFDpQl3rWUTEdeHMNmB0LoIgkkmpBcKzXnsNmvNhKplEqx3\ntiyLMaWbNqgAP9dTgBulFcY157fU5k9Pn2RqBptqW6EV0NdgtblPTFBz/IAS0kZf\n39xrxKmUTanEDPVHSa4jIp11HVT+6HChlHd/ZRldKqm0cHIgkmQH5Hl18WJmRUBI\nVa2Iw0Wp5ys7D5pC6+rvzI6EjcnYJZ1IjwkFuSmvG/91AgMBAAE=\n-----END PUBLIC KEY-----\n")
+            path.write_text("-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAx79pJccpWVRjcS9LiaE1\nrNGBRKdQfLx0Bb3XGC7gu417O1d1Okv6wIXkHSQ4dy1zNMDqQUwexl+uNRRWkNhm\nZfdwaVy9W23gVnAHf0lr9mKRUQ2iGBNdGrBBX4GKVl43I8CgK9v6GSeNgrvJoM7X\nfzl3fd8mVz9hUu1+AlMX9u3dqkvfO0eQY0D5FkUvNZWF90euxOqMzhhNgJUzaUuN\n6/K6FF2ww10V+RdIH35MN2Ixof5IOSccEDnAHI94N2AJW86SeRC+urzq2rw8OkZD\nUXVm0n1n3MHVa8n3ygLledP/X76MzSidu/SnXAS5SuqA/+MAlcXjTQhJSz9z85Lv\nmPGfMJFn39ca+WHQZ4tUcYc2fiuY1nfvYu/T5+IU72Ad6We+igXiOX4a33nbfXRT\nyhtihoxcMimh03XjirotWTlEoQD/ggDWS0kk5yiP+29NnKu/2h+q8BwZWx5SgeNA\nggTaYtoYyI++1dCLOG9rMZJCCetjlU4QcKrP1QNx41uBAgMBAAE=\n-----END PUBLIC KEY-----\n")
             encrypted=subprocess.run(['openssl','pkeyutl','-encrypt','-pubin','-inkey',str(path),'-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256'],
                 input=payload,capture_output=True,check=True)
             note('SANYCH_VENDOR_ENVELOPE_CIPHERTEXT',base64.b64encode(encrypted.stdout).decode())
