@@ -1,0 +1,47 @@
+name: Sanych finance owner-clock recovery release
+
+on:
+  push:
+    branches: [fix/sanych-rnp-verified-store-totals]
+    paths:
+      - ".github/workflows/sanych-source-clock-trigger-release.yml"
+      - "sellmonitor_github_worker/release_sanych_driver_head.py"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: sellmonitor-github-worker-deploy
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: ${{ github.actor == 'v88218429-netizen' && contains(github.event.head_commit.message, '[sanych-driver-trigger-rollout]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run renderer and owner-clock scope tests
+        run: |
+          python tests/workflows/test_sanych_visual_rnp.py
+          python tests/workflows/test_sanych_driver.py
+      - name: Install existing clasp tooling
+        run: npm install -g @google/clasp
+      - name: Wait for publishers and patch only the Sanych trigger HEAD
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          GITHUB_ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -n "$CLASPRC_JSON"
+          umask 077
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          unset CLASPRC_JSON
+          python sellmonitor_github_worker/release_sanych_driver_head.py
