@@ -1,3 +1,11 @@
+/* Local expiry schedules routine OAuth renewal; it is not proof of provider acceptance.
+ * Inputs contain only booleans. Never return credentials or retry a 401 in this probe.
+ */
+function sanychVendorAuthCompatibilityV1_(s) {
+  if(s.renewalAttempted===true) return s.normalAccessOk===true&&s.hasAccess===true?'one_provider_read':'no_credential';
+  if(s.needsRenewal===true&&s.allowedRenewalConfig===true)return 'invoke_routine_once';
+  return s.hasAccess===true?'one_provider_read':'no_credential';
+}
 function sanychVendorEnvelopeMetadataV1_(envelope, date, accountId) {
   var item=Array.isArray(envelope)?envelope.filter(function(x){return x&&x.id===2;})[0]:envelope;
   if(!item||item.id!==2||item.error||!item.result||item.result.isError===true)throw new Error('RPC');
@@ -56,16 +64,21 @@ function sanychVendorEnvelopeReadV1_(){
     function has(k){return userKeys.indexOf(prefix+k)>=0||scriptKeys.indexOf(prefix+k)>=0||scriptKeys.indexOf(k)>=0;}
     token=String(lookup('SM_INNER_MCP_ACCESS_TOKEN')||'');
     var expires=Number(lookup('SM_INNER_MCP_EXPIRES_AT')||0);
-    if(!token||!Number.isFinite(expires)||expires<=Date.now()+120000){
-      if(!has('SM_INNER_MCP_REFRESH_TOKEN')||!has('SM_INNER_MCP_CLIENT_ID')||
-         lookup('SM_INNER_MCP_TOKEN_ENDPOINT')!=='https://sellmonitor.com/mcp/inner-analytics/oauth/token')throw new Error('AUTH');
-      var refreshed=sanychScopedExistingOAuthRefreshV1_(cfg.spreadsheetId);
-      if(!refreshed||refreshed.ok!==true||refreshed.refreshed!==true)throw new Error('AUTH_REFRESH');
-      authWrite=1;
+    var next=sanychVendorAuthCompatibilityV1_({
+      hasAccess:!!token, needsRenewal:!token||!Number.isFinite(expires)||expires<=Date.now()+120000,
+      allowedRenewalConfig:has('SM_INNER_MCP_REFRESH_TOKEN')&&has('SM_INNER_MCP_CLIENT_ID')&&
+        lookup('SM_INNER_MCP_TOKEN_ENDPOINT')==='https://sellmonitor.com/mcp/inner-analytics/oauth/token'
+    });
+    if(next==='invoke_routine_once'){
+      var normal=sanychScopedExistingOAuthRefreshV1_(cfg.spreadsheetId);
+      authWrite=normal&&normal.refreshed===true?1:0;
       token=String(lookup('SM_INNER_MCP_ACCESS_TOKEN')||'');
-      expires=Number(lookup('SM_INNER_MCP_EXPIRES_AT')||0);
-      if(!token||!Number.isFinite(expires)||expires<=Date.now()+120000)throw new Error('AUTH_REFRESH');
+      next=sanychVendorAuthCompatibilityV1_({
+        renewalAttempted:true, normalAccessOk:!!normal&&normal.ok===true, hasAccess:!!token
+      });
     }
+    if(next!=='one_provider_read')throw new Error('AUTH');
+
   }finally{lock.releaseLock();}
   if(Number(p.getProperty('SMC_INNER_FINANCE_ACTIVE_UNTIL_MS_sanych_wb')||0)>Date.now())throw new Error(authWrite?'BUSY_AFTER_REFRESH':'BUSY');
   var endpoint='https://sellmonitor.com/mcp/inner-analytics';
@@ -90,3 +103,5 @@ function sanychVendorEnvelopeReadV1_(){
   verified.a=authWrite;
   return verified;
 }
+
+if(typeof module!=='undefined')module.exports={sanychVendorAuthCompatibilityV1_};
