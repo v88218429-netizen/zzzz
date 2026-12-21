@@ -15,7 +15,12 @@ def make_version(cwd,label):
     nums=re.findall(r'(?im)(?:created\s+version|version)\s+(\d+)',raw)
     if not nums:
         raw=invoke(['clasp','list-versions'],cwd).decode()
-        nums=re.findall(r'(?m)^\s*(\d+)\s+-\s+'+re.escape(label)+r'\s* print(k+'='+v,flush=True)
+        nums=re.findall(r'(?m)^\s*(\d+)\s+-\s+'+re.escape(label)+r'\s*$',raw)
+    if len(set(nums))!=1:
+        raise RuntimeError('immutable_backup_version_unverified')
+    return int(nums[0])
+
+def tell(k,v): print(k+'='+v,flush=True)
 def require(cond,code):
     if not cond: raise RuntimeError(code)
 def idle():
