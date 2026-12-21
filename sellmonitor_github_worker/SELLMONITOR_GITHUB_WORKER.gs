@@ -3737,10 +3737,12 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
   var now = Date.now();
   var coverageReplay = false;
   var lastPartialReplay = Number(props.getProperty(partialReplayAtKey) || 0);
-  var partialReplayIntervalMs = 6 * 60 * 60 * 1000;
   // Per-date replay prevents one successful report from blocking unrelated due dates.
   // Existing store-level rate limit and lease remain authoritative.
   var sanychPerDate = cfg.storeId === 'sanych_wb';
+  var defaultReplayIntervalMs = 6 * 60 * 60 * 1000;
+  var partialReplayIntervalMs = sanychPerDate ? 30 * 60 * 1000 : defaultReplayIntervalMs;
+  var inheritedReplayFence = false;
   var dateBackoffKey = 'SMC_INNER_FINANCE_PARTIAL_DATE_BACKOFF_V1';
   var dateBackoff = {};
   if (sanychPerDate) {
@@ -3755,6 +3757,7 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
           if (stamp) dateBackoff[day] = stamp;
         });
       } catch (ignoredBackoff) {
+        inheritedReplayFence = true;
         partialDates.forEach(function(day) { dateBackoff[day] = lastPartialReplay; });
       }
     } else {
@@ -3763,6 +3766,7 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
       // The old writer records last-success beside the last replay and clears last-deferred.
       // If that evidence is absent, preserve the pre-existing cooldown on migration.
       if (!(isFinite(lastGood) && !isFinite(lastDefer) && lastGood >= lastPartialReplay && lastGood - lastPartialReplay < 60000)) {
+        inheritedReplayFence = true;
         partialDates.forEach(function(day) { dateBackoff[day] = lastPartialReplay; });
       }
     }
@@ -3776,7 +3780,12 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
   var eligiblePartialDates = partialDates.filter(function(d) {
     return sellmonitorGithubInnerWeeklyReportDueAtMs_(d) <= now;
   });
-  var replayDate = eligiblePartialDates.filter(function(day) { return now - lastReplayForDay(day) >= partialReplayIntervalMs; })[0] || '';
+  function replayIntervalForDay(day) {
+    return inheritedReplayFence && lastReplayForDay(day) ? defaultReplayIntervalMs : partialReplayIntervalMs;
+  }
+  var dueReplayDates = eligiblePartialDates.filter(function(day) { return now - lastReplayForDay(day) >= replayIntervalForDay(day); });
+  if (sanychPerDate) dueReplayDates.sort(function(a,b) { return lastReplayForDay(a) - lastReplayForDay(b) || a.localeCompare(b); });
+  var replayDate = dueReplayDates[0] || '';
   var pendingPartialDates = partialDates.filter(function(d) { return d !== replayDate; });
   if (replayDate) {
     dateKey = replayDate;
@@ -3794,7 +3803,7 @@ function sellmonitorGithubMaybeSyncInnerFinance_(cfg,cc) {
       pendingPartialDates.forEach(function(day) {
         var dueAt=sellmonitorGithubInnerWeeklyReportDueAtMs_(day);
         pendingSourceDue=Math.min(pendingSourceDue,dueAt);
-        var retryAt=dueAt>now?dueAt:Math.max(now+60000,lastReplayForDay(day)+partialReplayIntervalMs);
+        var retryAt=dueAt>now?dueAt:Math.max(now+60000,lastReplayForDay(day)+replayIntervalForDay(day));
         pendingRetryAt=Math.min(pendingRetryAt,retryAt);
       });
       var waitingForSource=pendingSourceDue>now;
