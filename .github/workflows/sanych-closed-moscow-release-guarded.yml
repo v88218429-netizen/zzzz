@@ -1,0 +1,39 @@
+name: Sanych closed Moscow owner HEAD guarded
+on:
+  push:
+    branches: [fix/sanych-closed-moscow-release-guarded]
+    paths: ['sellmonitor_github_worker/sanych_closed_moscow_authorized_run.txt']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: sellmonitor-github-worker-deploy
+  cancel-in-progress: false
+jobs:
+  release:
+    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[authorize-sanych-closed-moscow-head]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test sellmonitor_github_worker/test_sanych_closed_moscow_replay.cjs
+      - run: npm install -g @google/clasp@3.3.0
+      - name: Guard authorized Sanych-only owner HEAD patch
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          GITHUB_ACTIONS_READ_TOKEN: ${{ github.token }}
+          ROLLOUT: 'yes'
+        run: |
+          set -eu
+          umask 077
+          test -n "$CLASPRC_JSON"
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          unset CLASPRC_JSON
+          trap 'rm -f "$HOME/.clasprc.json"' EXIT
+          python3 sellmonitor_github_worker/release_sanych_closed_moscow_head.py
