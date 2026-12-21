@@ -272,7 +272,7 @@ def manual_tick_after_writer_fence():
             raise RuntimeError("publisher restarted; manual ingestion was not invoked")
         deployment = re.search(r"(?m)^\s+WEBAPP_DEPLOYMENT_ID: ([A-Za-z0-9_-]+)", config).group(1)
         secret = os.environ.get("WEBHOOK_SECRET", "")
-        mode = "dev_head"
+        mode = "stable_authenticated_bridge"  # DEV credential scope was verified insufficient
         def stable_tick():
             if not secret:
                 raise RuntimeError("authorized scoped fallback credential unavailable")
