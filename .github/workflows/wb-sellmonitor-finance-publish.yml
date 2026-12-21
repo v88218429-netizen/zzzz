@@ -122,7 +122,10 @@ jobs:
           selected_store = os.environ.get("PUBLISH_ONLY_STORE", "").strip()
           # Recovery markers are read from the complete commit message so one store and one phase can be retried.
           resume_phase_input = os.environ.get("RESUME_PHASE", "summary").strip() or "summary"
-          if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+          scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+          targeted_recent = selected_store == "sanych_wb" and resume_phase_input.startswith("push:") and "[sanych-only]" in resume_phase_input and "[recent-window]" in resume_phase_input
+          recent_window = scheduled or targeted_recent
+          if scheduled:
               print("WB_SCHEDULE_SCOPE=store:" + selected_store + ";resume=recent_window_incremental", flush=True)
           if resume_phase_input.startswith("push:"):
               marker_prefix = "[resume-phase:"
@@ -156,7 +159,7 @@ jobs:
               month += 1
               if month == 13:
                   year, month = year + 1, 1
-          if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+          if recent_window:
               # Routine sync replays only the recent window; a full backfill remains an explicit dispatch.
               schedule_cutoff = today - timedelta(days=13)
               def phase_end(phase):
@@ -165,7 +168,7 @@ jobs:
               sanych_chunks = [p for p in sanych_chunks if phase_end(p) and phase_end(p) >= schedule_cutoff]
               hozyayushka_chunks = [p for p in hozyayushka_chunks if phase_end(p) and phase_end(p) >= schedule_cutoff]
               previous_month = today.replace(day=1) - timedelta(days=1)
-              recent_months = {today.strftime("%Y_%m"), previous_month.strftime("%Y_%m")}
+              recent_months = {today.strftime("%Y_%m")} if targeted_recent else {today.strftime("%Y_%m"), previous_month.strftime("%Y_%m")}
               months = [p for p in months if p.removeprefix("rnp_day_") in recent_months]
               print("WB_SCHEDULE_INCREMENTAL=lookback_days:14;from:" + schedule_cutoff.isoformat() + ";air_months:" + ",".join(sorted(recent_months)), flush=True)
           # Publish each Monday-Sunday summary separately; the worker reads only those seven dates.
@@ -174,7 +177,7 @@ jobs:
           while summary_week_cursor <= today:
               summary_week_phases.append("summary_week_" + summary_week_cursor.strftime("%Y_%m_%d"))
               summary_week_cursor += timedelta(days=7)
-          if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+          if recent_window:
               summary_cutoff = today - timedelta(days=13)
               summary_week_phases = [p for p in summary_week_phases if date.fromisoformat(p[len("summary_week_"):].replace("_", "-")) >= summary_cutoff]
           week_phases = ["rnp_week"]
