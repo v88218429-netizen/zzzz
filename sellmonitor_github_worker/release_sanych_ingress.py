@@ -165,8 +165,75 @@ def run():
             raise
         print(f"SANYCH_INGRESS_HEAD_ACTIVE=yes;rollback:{rollback_version};stable:{prior_version};scope:sanych_wb")
 
+def probe_process_scope():
+    from urllib.error import HTTPError
+    from urllib.parse import urlencode
+    import datetime
+    config = (ROOT / ".github/workflows/sellmonitor-github-deploy.yml").read_text()
+    script = re.search(r'(?m)^\s+SCRIPT_ID: "([A-Za-z0-9_-]+)"$', config).group(1)
+    credentials = json.loads((Path.home()/".clasprc.json").read_text())
+    def find(obj, names):
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                kn = k.lower().replace("_", "")
+                if kn in names and isinstance(v, str) and v:
+                    return v
+                z = find(v,names)
+                if z:
+                    return z
+        elif isinstance(obj, list):
+            for v in obj:
+                z = find(v,names)
+                if z:
+                    return z
+        return ""
+    def fetch(token):
+        if not token:
+            return None
+        now = datetime.datetime.now(datetime.timezone.utc)
+        params = dict(scriptId=script, pageSize=20)
+        params["scriptProcessFilter.functionName"] = "sellmonitorGithubInnerFinanceTickSanych"
+        params["scriptProcessFilter.startTime"] = (now-datetime.timedelta(minutes=35)).isoformat().replace("+00:00","Z")
+        request = urllib.request.Request("https://script.googleapis.com/v1/processes:listScriptProcesses?"+urlencode(params),
+                                         headers={"Authorization":"Bearer "+token})
+        try:
+            with urllib.request.urlopen(request,timeout=15) as response:
+                return json.loads(response.read())
+        except HTTPError as e:
+            return e.code
+    found = False
+    tokens = credentials.get("tokens") or {}
+    profiles = list(tokens.values()) if isinstance(tokens,dict) and tokens else [credentials]
+    for cred in profiles:
+        if not isinstance(cred,dict):
+            continue
+        token = find(cred,{"accesstoken"})
+        result = fetch(token)
+        if result is None or result==401:
+            refresh = find(cred,{"refreshtoken"})
+            client_id = find(cred,{"clientid"}) or find(credentials,{"clientid"})
+            client_secret = find(cred,{"clientsecret"}) or find(credentials,{"clientsecret"})
+            if refresh and client_id and client_secret:
+                form = urlencode(dict(client_id=client_id, client_secret=client_secret,refresh_token=refresh,grant_type="refresh_token")).encode()
+                try:
+                    with urllib.request.urlopen("https://oauth2.googleapis.com/token",form,timeout=20) as response:
+                        result = fetch(json.loads(response.read())["access_token"])
+                except HTTPError as e:
+                    result = e.code
+        if isinstance(result,dict):
+            answer = [{k: p.get(k) for k in ("processType","processStatus","startTime","duration")} for p in (result.get("processes") or [])]
+            print("SANYCH_TRIGGER_PROCESSES="+json.dumps(answer),flush=True)
+            found=True
+            break
+        if isinstance(result,int):
+            print("SANYCH_TRIGGER_PROCESS_STATUS="+str(result),flush=True)
+    if not found:
+        print("SANYCH_TRIGGER_PROCESS_READ_NOT_AUTHORIZED",flush=True)
+
 if __name__ == "__main__":
     try:
+        if os.environ.get("ROLLOUT") != "true":
+            probe_process_scope()
         run()
     except Exception as error:
         print(f"SANYCH_INGRESS_RELEASE_FAILED={error}" if isinstance(error, (RuntimeError, ValueError)) else f"SANYCH_INGRESS_RELEASE_FAILED={type(error).__name__}")
