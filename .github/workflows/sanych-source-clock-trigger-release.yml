@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/sanych-source-clock-trigger-release.yml"
       - "sellmonitor_github_worker/release_sanych_driver_head.py"
+      - "sellmonitor_github_worker/patch_sanych_driver.py"
 
 permissions:
   contents: read
