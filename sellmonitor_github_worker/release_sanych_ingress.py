@@ -11,7 +11,7 @@ import time
 import urllib.request
 
 WORKER = "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
-OLD_COMMIT = "3c6445c28fa146e17329bc262c573e10605b8d4c"
+OLD_COMMIT = "3d77995c6431ad9d2305ae85cdbec195aac64126"
 FUNCTION = re.compile(rb"(?m)^function sellmonitorGithubMaybeSyncInnerFinance_\([\s\S]*?(?=^function )")
 ROOT = Path.cwd()
 
