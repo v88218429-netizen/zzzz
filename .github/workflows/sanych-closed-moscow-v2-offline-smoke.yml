@@ -1,0 +1,21 @@
+name: Sanych HEAD v2 offline import smoke
+on:
+  push:
+    branches: [fix/sanych-closed-moscow-release-v2-smoke]
+    paths: ['.github/workflows/sanych-closed-moscow-v2-offline-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          PYTHONPATH=sellmonitor_github_worker python3 -c "import release_sanych_closed_moscow_head as m; assert callable(m.run) and callable(m.make_version) and m.BRANCH == 'refs/heads/fix/sanych-closed-moscow-release-v2'"
+          test -r .github/workflows/sellmonitor-github-deploy.yml
+          git cat-file -e '3d77995c6431ad9d2305ae85cdbec195aac64126:sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
+      - run: python3 sellmonitor_github_worker/test_sanych_owner_probe_fence.py
+      - run: node --test sellmonitor_github_worker/test_sanych_closed_moscow_replay.cjs
