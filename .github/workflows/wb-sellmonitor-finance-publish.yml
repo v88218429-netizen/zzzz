@@ -176,12 +176,13 @@ jobs:
               summary_week_cursor += timedelta(days=7)
           if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
               summary_cutoff = today - timedelta(days=13)
-              summary_week_phases = [p for p in summary_week_phases if date.strptime(p[len("summary_week_"):], "%Y_%m_%d") >= summary_cutoff]
+              summary_week_phases = [p for p in summary_week_phases if date.fromisoformat(p[len("summary_week_"):].replace("_", "-")) >= summary_cutoff]
           week_phases = ["rnp_week"]
           # Convert checkpoints written by the earlier per-week runner to the current grain-level phase.
           if resume_phase.startswith("rnp_week_"):
               resume_phase = "rnp_week"
           print("PUBLISH_SCOPE=" + (selected_store or "all_stores"), flush=True)
+          waiting_phases = []
           verified = []
           errors = []
           failed_phases = []
@@ -198,6 +199,25 @@ jobs:
               if store_id == "sanych_wb" and re.fullmatch(r"summary_(?:day|week|month)_\d{4}_\d{2}(?:_\d{2})?", phase):
                   return rows > 0 and 0 < verified <= rows
               return rows >= 0 and verified == rows
+          def sanych_waiting_week(item, store_id, phase, today):
+              """Recognize only a proven empty *current* weekly input; never mark it verified."""
+              if store_id != "sanych_wb" or item.get("store") != "Саныч" or item.get("phase") != phase or item.get("ok") is not True:
+                  return False
+              monday = today - timedelta(days=today.weekday())
+              if phase != "summary_week_" + monday.strftime("%Y_%m_%d"):
+                  return False
+              checks = item.get("source_checks")
+              ids = item.get("source_ids")
+              if not isinstance(checks, list) or not checks or not isinstance(ids, list) or len(set(str(v) for v in ids)) != len(checks) or len(ids) != len(checks) or not all(isinstance(v, str) and v for v in ids) or item.get("source_parts") != len(checks):
+                  return False
+              if not all(isinstance(v, dict) and str(v.get("part_id", "")).startswith("WB-sanych_wb-inner_finance-") and type(v.get("rows")) is int and v["rows"] > 0 and v.get("distinct") == v["rows"] and re.fullmatch(r"[a-fA-F0-9]{64}", str(v.get("checksum", ""))) for v in checks):
+                  return False
+              if any(type(item.get(k)) is not int or item[k] != 0 for k in ("source_rows", "factual_days", "partial_days")) or item.get("source_min") != "" or item.get("source_max") != "":
+                  return False
+              w = item.get("week")
+              if not isinstance(w, dict) or w.get("sheet") != "91_SM_Факт_Недели" or w.get("min") != monday.isoformat() or w.get("max") != (monday + timedelta(days=6)).isoformat() or type(w.get("rows")) is not int or w["rows"] < 0:
+                  return False
+              return w.get("sha256") == hashlib.sha256(b"[]").hexdigest() and all(type(w.get(k)) is int and w[k] == 0 for k in ("verified", "new_rows", "changed_rows", "archived_rows", "skipped_incomplete_rows"))
           def checkpoint_resume(store_id, phase):
               with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output_file:
                   output_file.write("resume_store=" + str(store_id) + "\n")
@@ -334,15 +354,19 @@ jobs:
                   elif phase.startswith("summary_"):
                       grain = phase[len("summary_"):].split("_", 1)[0]
                       data = item.get(grain)
-                      if grain not in ("day", "week", "month") or not summary_readback_matches(data, store_id, phase):
+                      no_source_expected = sanych_waiting_week(item, store_id, phase, today)
+                      if no_source_expected:
+                          waiting_phases.append(phase)
+                      if not no_source_expected and (grain not in ("day", "week", "month") or not summary_readback_matches(data, store_id, phase)):
                           last = "WB summary readback mismatch in " + grain + ": " + json.dumps(item, ensure_ascii=False)[:1200]
                           errors.append("WB finance summary readback failed for " + store_id + ": " + last)
                           failed_phases.append((store_id, phase))
                           print("STORE=" + store_id + " PHASE=" + phase + " OK=no ERROR=" + last, flush=True)
                           break
-                      store_result["source_rows"] = item.get("source_rows", store_result.get("source_rows"))
-                      store_result["source_min"] = item.get("source_min", store_result.get("source_min"))
-                      store_result["source_max"] = item.get("source_max", store_result.get("source_max"))
+                      if not no_source_expected:
+                          store_result["source_rows"] = item.get("source_rows", store_result.get("source_rows"))
+                          store_result["source_min"] = item.get("source_min", store_result.get("source_min"))
+                          store_result["source_max"] = item.get("source_max", store_result.get("source_max"))
                       store_result.setdefault("summary", {})[grain] = {"rows": data["rows"], "verified": data["verified"], "sha256": data["sha256"]}
                   elif phase.startswith("rnp_"):
                       rnp = item.get("rnp") or {}
@@ -425,7 +449,7 @@ jobs:
                   if phase == "summary":
                       verification = "day=" + str(item["day"].get("verified")) + "/" + str(item["day"].get("rows")) + ";week=" + str(item["week"].get("verified")) + "/" + str(item["week"].get("rows")) + ";month=" + str(item["month"].get("verified")) + "/" + str(item["month"].get("rows"))
                   elif phase.startswith("summary_"):
-                      grain = phase[len("summary_"):]
+                      grain = phase[len("summary_"):].split("_", 1)[0]
                       data = (item.get(grain) or {})
                       verification = grain + "=" + str(data.get("verified")) + "/" + str(data.get("rows")) + ";sha256=" + str(bool(data.get("sha256")))
                   elif phase.startswith("rnp_"):
@@ -487,12 +511,20 @@ jobs:
                   print("STORE=" + store_id + " STATUS=RETRY_REQUIRED MISSING=" + ",".join(missing_state) + ";RESUME=" + incomplete_phase, flush=True)
               if store_id in expected and not any(e.startswith("WB finance phase failed for " + store_id) or e.startswith("WB finance summary readback failed for " + store_id) or e.startswith("WB finance RNP readback failed for " + store_id) or e.startswith("WB finance dashboard failed for " + store_id) for e in errors):
                   if all(k in store_result for k in ("summary", "rnp", "dashboard")) and all(k in store_result["summary"] for k in ("day", "week", "month")) and all(k in store_result["rnp"] for k in ("day", "week", "month")):
+                      if waiting_phases and store_id == "sanych_wb":
+                          continue
                       verified.append(store_result)
                       print("STORE=" + store_id + " OK=yes SOURCE_ROWS=" + str(store_result["source_rows"]) + " SOURCE_PERIOD=" + str(store_result["source_min"]) + ".." + str(store_result["source_max"]) + " DASHBOARD_OK=yes", flush=True)
                       if store_index + 1 < len(expected):
                           checkpoint_resume(expected[store_index + 1], "summary_day")
                       else:
                           checkpoint_resume(store_id, "complete")
+          if waiting_phases and not errors and list(expected) == ["sanych_wb"] and not verified and not missing_state:
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output_file:
+                  output_file.write("sanych_waiting_source=true\n")
+              checkpoint_resume("sanych_wb", waiting_phases[0])
+              print("SANYCH_WAITING_SOURCE: " + ",".join(waiting_phases) + "; historical phases checked; current period is not verified", flush=True)
+              raise SystemExit(0)
           if errors or len(verified) != len(expected):
               retry_phase = failed_phases[0][1] if failed_phases else "summary_day"
               retry_store = failed_phases[0][0] if failed_phases else (expected[0] if expected else "all")
@@ -516,6 +548,12 @@ jobs:
               raise SystemExit("WB finance phased publication incomplete: " + json.dumps({"verified": len(verified), "expected": len(expected), "errors": errors}, ensure_ascii=False))
           print("WB_FINANCE_PHASED_PUBLICATION_OK stores=" + str(len(verified)), flush=True)
           PY
+
+      - name: Current Sanych source is pending (not a verified publication)
+        if: steps.publish.outputs.sanych_waiting_source == 'true'
+        run: |
+          echo "::warning::Current Sanych weekly source is not available; next scheduled run will recheck. No manual replay needed."
+          exit 1
 
   recover:
     needs: publish
@@ -596,6 +634,11 @@ jobs:
                   if (j.get("name") == "publish" or str(j.get("name", "")).startswith("publish ("))
                   and j.get("conclusion") in ("failure", "cancelled", "timed_out")
               ]
+              actionable = [j for j in publish_jobs if not (j.get("name") == "publish (sanych_wb)" and any(s.get("name") == "Current Sanych source is pending (not a verified publication)" and s.get("conclusion") == "failure" for s in (j.get("steps") or [])))]
+              if publish_jobs and not actionable:
+                  print("WB_RECOVERY_WAITING_SOURCE: no immediate replay; scheduled recheck remains enabled", flush=True)
+                  raise SystemExit(0)
+              publish_jobs = actionable
               failed_job_stores = set()
               for publish_job in publish_jobs:
                   store_match = re.fullmatch(r"publish \((air_wb|hozyayushka_wb|sanych_wb)\)", str(publish_job.get("name", "")))
