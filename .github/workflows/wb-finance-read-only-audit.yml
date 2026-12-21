@@ -1,0 +1,55 @@
+name: WB finance read-only audit
+on:
+  push:
+    branches: [audit/wb-finance-read-only]
+    paths: [.github/workflows/wb-finance-read-only-audit.yml]
+permissions: {}
+concurrency:
+  group: wb-finance-charges-sync
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read daily report metadata only
+        env:
+          WB_READ_TOKEN: ${{ secrets.WB_API_TOKEN_AP }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+          from decimal import Decimal, InvalidOperation
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          token = os.environ.get('WB_READ_TOKEN')
+          if not token:
+              print('PROBE=missing_permission', flush=True); sys.exit(1)
+          dates = ('2026-12-18','2026-12-19','2026-12-20')
+          body = dict(dateFrom=dates[0],dateTo=dates[-1],period='daily',limit=100000,rrdId=0,fields=['dateFrom','dateTo','rrdId','docTypeName','retailAmount','forPay'])
+          request = urllib.request.Request('https://finance-api.wildberries.ru/api/finance/v1/sales-reports/detailed',data=json.dumps(body).encode(),headers={'Authorization':token,'Content-Type':'application/json'},method='POST')
+          try:
+              with urllib.request.build_opener(NoRedirect()).open(request,timeout=45) as response:
+                  page = [] if response.status == 204 else json.loads(response.read(25000001))
+          except urllib.error.HTTPError as error:
+              print('PROBE=http_' + str(error.code), flush=True); sys.exit(1)
+          except Exception as error:
+              print('PROBE=response_unverified_' + type(error).__name__, flush=True); sys.exit(1)
+          if not isinstance(page, list) or not all(isinstance(row, dict) for row in page) or len(page) >= 100000:
+              print('PROBE=unexpected_or_paginated', flush=True); sys.exit(1)
+          def money(row, field):
+              try:
+                  value = Decimal(str(row.get(field)))
+                  return value.is_finite() and value != 0
+              except (ValueError, InvalidOperation):
+                  return False
+          def present(rows, key):
+              return str(any(money(row,key) for row in rows)).lower()
+          status = []
+          for day in dates:
+              rows = [row for row in page if str(row.get('dateFrom',''))[:10] == day == str(row.get('dateTo',''))[:10] and row.get('rrdId')]
+              sales = [row for row in rows if row.get('docTypeName') == 'Продажа']
+              status.append(f'{day}:report={str(bool(rows)).lower()};sales_value={present(sales,"retailAmount")};seller_payment={present(sales,"forPay")}')
+          print('PROBE=read_only_ok ' + '|'.join(status), flush=True)
+          PY
