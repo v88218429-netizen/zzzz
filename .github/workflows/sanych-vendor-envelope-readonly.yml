@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   launch:
-    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[inspect-sanych-vendor-envelope]') }}
+    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[adopt-sanych-vendor-envelope]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 39
     steps:

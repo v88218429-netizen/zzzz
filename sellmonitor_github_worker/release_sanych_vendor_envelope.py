@@ -53,34 +53,12 @@ def safe_run():
         after=snapshot(stage)
         if {p for p in set(before)|set(after) if before.get(p)!=after.get(p)}!={str(w.relative_to(stage))}:
             raise RuntimeError('scope_diff')
-        versions=invoke(['clasp','list-versions'],live).decode()
-        if not 0<len(re.findall(r'(?m)^\s*\d+\s+-',versions))<198:raise RuntimeError('version_capacity')
-        if not no_writer() or get_version(stable,live)!=stable_version or snapshot(pull('pre_backup'))!=before:
-            raise RuntimeError('preflight_race')
-        if os.environ.get('DRY_RUN')=='1':
-            note('SANYCH_READONLY_PREFLIGHT','tested','stable:'+str(stable_version),'no_write')
-            return
-        backup=make_version(live,'Sanych exact vendor read-only HEAD backup '+release)
-        if snapshot(pull('backup',backup))!=before:raise RuntimeError('backup_readback')
-        if not no_writer() or get_version(stable,live)!=stable_version or snapshot(pull('pre_candidate'))!=before:
-            raise RuntimeError('candidate_race')
-        try:
-            invoke(['clasp','push','-f'],stage)
-            if snapshot(pull('candidate_read'))!=after:raise RuntimeError('candidate_readback')
-            candidate=make_version(stage,'Sanych exact vendor read-only pinned candidate '+release)
-            if snapshot(pull('candidate_version',candidate))!=after:raise RuntimeError('candidate_version_readback')
-        finally:
-            current=snapshot(pull('restore_check'))
-            if current not in (before,after):raise RuntimeError('independent_head_change_stop_without_overwrite')
-            if current!=before:invoke(['clasp','push','-f'],live)
-            if snapshot(pull('restored'))!=before:raise RuntimeError('head_restore_readback')
-            if get_version(stable,live)!=stable_version or snapshot(pull('stable_after',stable_version))!=of_stable:
-                raise RuntimeError('stable_independent_change')
-            if snapshot(pull('protected_source_after',644))!=source_frozen:raise RuntimeError('overnight_source_version_mismatch')
-            check_bridge(stable,secret)
-            note('SANYCH_READONLY_HEAD_RESTORED','stable:'+str(stable_version),'backup:'+str(backup))
-        if not no_writer():raise RuntimeError('publisher_active_before_dispatch')
-        if stable_version!=639:raise RuntimeError('stable_version_changed')
+        candidate=648
+        if snapshot(pull('adopt_exact_probe',candidate))!=after:raise RuntimeError('immutable_probe_mismatch')
+        if not no_writer() or get_version(stable,live)!=stable_version or snapshot(pull('head_recheck'))!=before:
+            raise RuntimeError('adoption_race')
+        if snapshot(pull('overnight_recheck',644))!=source_frozen:raise RuntimeError('overnight_source_version_mismatch')
+        note('SANYCH_VENDOR_READONLY_ADOPTED','candidate:648','stable:639','no_head_write')
         diagnose_candidate(live,candidate,stable,stable_version,secret,release)
 
 def diagnose_candidate(live,candidate,stable,stable_version,secret,release):
@@ -113,6 +91,12 @@ def diagnose_candidate(live,candidate,stable,stable_version,secret,release):
             raise RuntimeError('mutating_scope_exposed')
         if not no_writer():raise RuntimeError('publisher_active_before_probe')
         reply=post(deploy,{'action':'sanych_vendor_envelope_once','token':secret},timeout=175)
+        if reply=={'ok':False,'error':'BUSY'}:
+            # This exact response occurs only BEFORE tools/call; no tolerated replay after an ambiguous response.
+            note('SANYCH_VENDOR_LEASE','busy_before_query','one_bounded_retry')
+            time.sleep(492)
+            if not no_writer():raise RuntimeError('publisher_active_before_probe')
+            reply=post(deploy,{'action':'sanych_vendor_envelope_once','token':secret},timeout=175)
         result=reply.get('result',{}) if reply.get('ok') is True and reply.get('read_only') is True else {}
         if result:
             def vector(x):
