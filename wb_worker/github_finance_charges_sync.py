@@ -113,7 +113,7 @@ async def _post(client: httpx.AsyncClient, token: str, body: dict) -> tuple[int,
     raise RuntimeError("WB API rate limit retries exhausted")
 
 
-async def _detailed(client: httpx.AsyncClient, token: str, date_from: str, date_to: str, *, terminal_required: bool = False) -> list[dict]:
+async def _detailed(client: httpx.AsyncClient, token: str, date_from: str, date_to: str) -> list[dict]:
     rows: list[dict] = []
     rrd_id = 0
     while True:
@@ -128,23 +128,45 @@ async def _detailed(client: httpx.AsyncClient, token: str, date_from: str, date_
                 "rrdId": rrd_id,
             },
         )
-        if status == 204:
-            break
-        if not page:
-            if terminal_required:
-                raise RuntimeError("WB finance response missing verified terminal status")
+        if status == 204 or not page:
             break
         rows.extend(page)
-        if len(page) < 100000 and not terminal_required:
+        if len(page) < 100000:
             break
         next_rrd = int(page[-1].get("rrdId") or 0)
         if next_rrd <= rrd_id:
-            if terminal_required:
-                raise RuntimeError("WB finance cursor did not advance")
             break
         rrd_id = next_rrd
         await asyncio.sleep(65)
     return rows
+
+
+async def _sanych_final_page(client, token, date_from, date_to, details):
+    """Only one scope-confirmation call; any failure preserves the legacy collector."""
+    global _last_request_at
+    if not details:
+        return False
+    rrd_id = int(details[-1].get("rrdId") or 0)
+    if rrd_id <= 0:
+        return False
+    async with _request_lock:
+        loop = asyncio.get_running_loop()
+        elapsed = loop.time() - _last_request_at
+        if _last_request_at and elapsed < MIN_REQUEST_INTERVAL_SEC:
+            await asyncio.sleep(MIN_REQUEST_INTERVAL_SEC - elapsed)
+        try:
+            response = await client.post(
+                BASE_URL + "/api/finance/v1/sales-reports/detailed",
+                headers={"Authorization": token, "Content-Type": "application/json"},
+                json={"dateFrom": date_from, "dateTo": date_to, "period": "daily",
+                      "limit": 100000, "rrdId": rrd_id},
+                timeout=25,
+            )
+            return response.status_code == 204
+        except (httpx.TimeoutException, httpx.NetworkError):
+            return False
+        finally:
+            _last_request_at = loop.time()
 
 
 def _normalize(shop_name: str, row: dict) -> list[Any]:
@@ -842,19 +864,21 @@ async def main() -> int:
     async with httpx.AsyncClient(timeout=180.0) as client:
         for shop_id, (shop_name, env_name) in SHOPS.items():
             token = os.environ[env_name].strip()
+            details = await _detailed(client, token, date_from, date_to)
             snapshot_path = os.environ.get("SANYCH_RNP_FINANCE_SNAPSHOT", "") if shop_id == "AP" else ""
             if snapshot_path:
                 from zoneinfo import ZoneInfo
                 today_msk = dt.datetime.now(ZoneInfo("Europe/Moscow")).date()
                 first_day = dt.date.fromisoformat(os.environ["SANYCH_RNP_FINANCE_START"])
-                if today_msk <= first_day:
-                    snapshot_path = ""
-            if snapshot_path:
-                details = await _detailed(client, token, date_from, max(today.isoformat(), (today_msk - dt.timedelta(days=1)).isoformat()), terminal_required=True)
-                from sanych_rnp_finance import snapshot
-                snapshot(details, today_msk, Path(snapshot_path), start=first_day)
-            else:
-                details = await _detailed(client, token, date_from, date_to)
+                if today_msk > first_day:
+                    try:
+                        if await _sanych_final_page(client, token, date_from, date_to, details):
+                            from sanych_rnp_finance import snapshot
+                            snapshot(details, today_msk, Path(snapshot_path), start=first_day)
+                        else:
+                            print("SANYCH_RNP_FINANCE_SOURCE_TERMINAL_UNVERIFIED", flush=True)
+                    except (OSError, ValueError, RuntimeError) as err:
+                        print("SANYCH_RNP_FINANCE_SOURCE_REJECTED=" + type(err).__name__, flush=True)
             normalized = [_normalize(shop_name, row) for row in details]
             charges = [row for row in normalized if _is_charge(row)]
             all_rows.extend(charges)
