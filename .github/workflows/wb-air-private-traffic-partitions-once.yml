@@ -1,0 +1,43 @@
+name: AIR private closed WB traffic partitions one-time
+on:
+  push:
+    branches: [mainggg]
+    paths: ['.github/workflows/wb-air-private-traffic-partitions-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: sellmonitor-wb-traffic-summary-publish
+  cancel-in-progress: false
+jobs:
+  publish-air-only:
+    if: github.event_name == 'push' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[wb-air-private-partitions-once]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout approved proof code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout existing encrypted traffic snapshot
+        uses: actions/checkout@v4
+        with:
+          ref: b522b1c79c9494f5604e8de7149ac7189ca70b08
+          path: .wb-encrypted-archive
+          persist-credentials: false
+      - name: Write first AIR-only private December traffic partitions
+        env:
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          runtime="$(mktemp -d "$RUNNER_TEMP/wb-archive-proof.XXXXXX")"
+          trap 'rm -rf -- "$runtime"' EXIT
+          test -n "$STATE_SECRET"
+          test -s .wb-encrypted-archive/state/traffic.tar.gz.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_SECRET \
+            -in .wb-encrypted-archive/state/traffic.tar.gz.enc \
+            -out "$runtime/traffic.tar.gz"
+          unset STATE_SECRET
+          python3 wb_worker/wb_air_private_traffic_partitions_once.py "$runtime/traffic.tar.gz" air_wb --from-approved-merge
