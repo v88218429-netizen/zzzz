@@ -1,6 +1,9 @@
 name: WB closed traffic archive read-only proof
 on:
   workflow_dispatch:
+  push:
+    branches: [mainggg]
+    paths: ['.github/workflows/wb-closed-traffic-archive-probe.yml']
 permissions:
   contents: read
 concurrency:
@@ -8,6 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   archive-read:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[wb-archive-proof-once]'))
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
