@@ -1,0 +1,12 @@
+{
+  "timeZone": "Europe/Moscow",
+  "dependencies": {
+    "enabledAdvancedServices": [
+      {"userSymbol": "Sheets", "version": "v4", "serviceId": "sheets"}
+    ]
+  },
+  "oauthScopes": ["https://www.googleapis.com/auth/spreadsheets"],
+  "exceptionLogging": "NONE",
+  "runtimeVersion": "V8",
+  "webapp": {"executeAs": "USER_DEPLOYING", "access": "ANYONE_ANONYMOUS"}
+}

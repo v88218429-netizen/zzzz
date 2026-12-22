@@ -1,0 +1,9 @@
+# Scoped unattended daily RNP helpers
+These are source-only adapters; no commercial rows, credentials, or live identifiers are committed.
+
+1. Existing hourly traffic collector already reads official WB. Publish only verified AP input to the keyed rows of the existing 96 helper. No extra API calls, and an unrelated store must not suppress AP.
+2. Existing finance-charges workflow is the producer: use only its official AP finance rows after the terminal API page. No simultaneous duplicate AP query. Publish a rolling four closed Moscow days to helper 97. Sellmonitor canonical 90 remains untouched and authoritative. If WB has not returned a date, retain old/unknown values; never replace with synthetic zero.
+3. Dedicated Apps Script with these three server files and manifest. Before push, substitute the single RNP workbook ID and SHA-256 digest of the existing workflow webhook secret; do not copy the raw token. Deploy owned by the account already authorized for the exact workbook. The web app permits only three authenticated operations and has no generic range read/write. Keep the existing worker deployment and triggers untouched.
+4. Configure repository variable `SANYCH_RNP_TRAFFIC_BRIDGE_ID` and `SANYCH_RNP_FINANCE_BRIDGE_ID` to the new deployment. Allow one read-only probe, then enable production flags after verifying both headers, native row safety, current source ranges, and no active competing recovery. Never leave probes enabled long-term or publish private workflow evidence.
+5. Native readback of helpers 96 and 97 plus the 01/02/03/RNP readbacks are prerequisites to calling the rollout working. Normalizer, writer and fixture checks are not a live rollout.
+6. Rollback: disable the refresh flags and the dedicated web deployment, without touching unrelated flows. Restore helper rows under the workbook's normal backup workflow only if needed. No backfill or wide replay is built into this adapter.

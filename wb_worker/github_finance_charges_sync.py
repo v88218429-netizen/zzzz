@@ -113,7 +113,7 @@ async def _post(client: httpx.AsyncClient, token: str, body: dict) -> tuple[int,
     raise RuntimeError("WB API rate limit retries exhausted")
 
 
-async def _detailed(client: httpx.AsyncClient, token: str, date_from: str, date_to: str) -> list[dict]:
+async def _detailed(client: httpx.AsyncClient, token: str, date_from: str, date_to: str, *, terminal_required: bool = False) -> list[dict]:
     rows: list[dict] = []
     rrd_id = 0
     while True:
@@ -128,13 +128,19 @@ async def _detailed(client: httpx.AsyncClient, token: str, date_from: str, date_
                 "rrdId": rrd_id,
             },
         )
-        if status == 204 or not page:
+        if status == 204:
+            break
+        if not page:
+            if terminal_required:
+                raise RuntimeError("WB finance response missing verified terminal status")
             break
         rows.extend(page)
-        if len(page) < 100000:
+        if len(page) < 100000 and not terminal_required:
             break
         next_rrd = int(page[-1].get("rrdId") or 0)
         if next_rrd <= rrd_id:
+            if terminal_required:
+                raise RuntimeError("WB finance cursor did not advance")
             break
         rrd_id = next_rrd
         await asyncio.sleep(65)
@@ -836,7 +842,15 @@ async def main() -> int:
     async with httpx.AsyncClient(timeout=180.0) as client:
         for shop_id, (shop_name, env_name) in SHOPS.items():
             token = os.environ[env_name].strip()
-            details = await _detailed(client, token, date_from, date_to)
+            snapshot_path = os.environ.get("SANYCH_RNP_FINANCE_SNAPSHOT", "") if shop_id == "AP" else ""
+            if snapshot_path:
+                from zoneinfo import ZoneInfo
+                today_msk = dt.datetime.now(ZoneInfo("Europe/Moscow")).date()
+                details = await _detailed(client, token, date_from, max(today.isoformat(), (today_msk - dt.timedelta(days=1)).isoformat()), terminal_required=True)
+                from sanych_rnp_finance import snapshot
+                snapshot(details, today_msk, Path(snapshot_path))
+            else:
+                details = await _detailed(client, token, date_from, date_to)
             normalized = [_normalize(shop_name, row) for row in details]
             charges = [row for row in normalized if _is_charge(row)]
             all_rows.extend(charges)
