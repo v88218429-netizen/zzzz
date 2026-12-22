@@ -1,0 +1,25 @@
+name: Sanych RNP validate isolated bounded deployment
+on:
+  push:
+    branches: [fix/sanych-rnp-durable-traffic-v1]
+    paths:
+      - ".github/workflows/sanych-rnp-bounded-validate.yml"
+permissions:
+  contents: read
+concurrency:
+  group: sellmonitor-github-worker-deploy
+  cancel-in-progress: false
+jobs:
+  release:
+    if: ${{ github.event.head_commit.message == 'Expose existing bounded Sanych snapshot as a newly isolated alias' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Deploy reviewed version only; prove native access without writes
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python sellmonitor_github_worker/recover_sanych_rnp_bounded_alias.py
