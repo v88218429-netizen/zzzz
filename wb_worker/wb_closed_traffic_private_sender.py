@@ -6,6 +6,12 @@ import hashlib,hmac,json,os,re,sys,time,urllib.error,urllib.parse,urllib.request
 from wb_closed_traffic_archive_probe import ALIAS,DAYS,SCHEMAS,check_archive
 
 MAX_NATIVE_ROWS=999
+APPEND_MODES={
+    "append-air":("air_wb","aa","AIR"),
+    "append-hozy":("hozyayushka_wb","yv","HOZY"),
+    "append-sanych":("sanych_wb","ap","SANYCH"),
+}
+MODES={"probe-all",*APPEND_MODES}
 URL_RE=re.compile(r'^/macros/s/[A-Za-z0-9_-]+/exec$')
 
 def endpoint(url):
@@ -49,7 +55,7 @@ def transmit(url,secret,body):
         return result['code']
 
 def main(argv):
-    if len(argv)!=3 or argv[2] not in ('probe-all','append-air'): raise ValueError('invalid invocation')
+    if len(argv)!=3 or argv[2] not in MODES: raise ValueError('invalid invocation')
     archive,mode=argv[1:];url=os.environ['WB_RX_ENDPOINT'];secret=os.environ['WB_RX_SECRET']; endpoint(url)
     if mode=='probe-all':
         for scope in ALIAS:
@@ -58,9 +64,15 @@ def main(argv):
             if transmit(url,secret,b)!='PROBE_EMPTY_VERIFIED': raise ValueError('unverified receiver probe')
         print('WB_PRIVATE_RECEIVER_ALL3_EMPTY_AND_CAPACITY_VERIFIED')
     else:
-        rows=prepare(archive,'air_wb');b={'alias':'aa','operation':'append','rows':rows,'sent_at':int(time.time()*1000)}
-        if transmit(url,secret,b) not in ('VERIFIED_APPENDED','VERIFIED_NOOP'): raise ValueError('receiver did not verify append, do not retry')
-        print('WB_PRIVATE_RECEIVER_AIR_EXACT_NATIVE_WRITE_VERIFIED')
+        scope,alias,marker=APPEND_MODES[mode]
+        if ALIAS.get(scope)!=alias: raise ValueError('scope mismatch')
+        rows=prepare(archive,scope)
+        if any(row[0]!=alias for row in rows): raise ValueError('prepared scope mismatch')
+        b={'alias':alias,'operation':'append','rows':rows,'sent_at':int(time.time()*1000)}
+        result=transmit(url,secret,b)
+        if result not in ('VERIFIED_APPENDED','VERIFIED_NOOP'): raise ValueError('receiver did not verify append, do not retry')
+        print(f'WB_PRIVATE_RECEIVER_{marker}_EXACT_NATIVE_WRITE_VERIFIED')
+        if result=='VERIFIED_NOOP': print(f'WB_PRIVATE_RECEIVER_{marker}_EXACT_REPLAY_NOOP')
 if __name__=='__main__':
     try: main(sys.argv)
     except Exception:
