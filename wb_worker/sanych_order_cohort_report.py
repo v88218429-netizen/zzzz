@@ -66,7 +66,7 @@ def validate(data, start, end):
     if seen_days != expected: raise RuntimeError("MISSING_DATE")
     return raw
 
-def report(token, start, end):
+def report(token, start, end, existing_only=False):
     rid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"sanych-order-cohort/{start}/{end}"))
     listing=BASE+"?"+urllib.parse.urlencode({"filter[downloadIds]":rid})
     # GET before POST allows a restarted job to resume the same report. Never repeat POST in-process.
@@ -86,6 +86,8 @@ def report(token, start, end):
         if state is not None: break
         time.sleep(wait)
         state,wait=status()
+    if state=="ABSENT" and existing_only:
+        raise RuntimeError("EXISTING_REPORT_NOT_FOUND_NO_CREATE")
     if state=="ABSENT":
         time.sleep(wait)
         try:
@@ -110,13 +112,14 @@ def report(token, start, end):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("output", type=Path)
+    parser.add_argument("--existing-only", action="store_true")
     args=parser.parse_args()
     # Closed days avoid persistently freezing today's intraday snapshot under the idempotent UUID.
     end=datetime.now(ZoneInfo("Europe/Moscow")).date()-timedelta(days=1)
     start=end-timedelta(days=WINDOW-1)
     token=os.environ.get("WB_API_TOKEN_AP")
     if not token: raise RuntimeError("MISSING_SCOPED_AP_SECRET")
-    raw=report(token,start,end)
+    raw=report(token,start,end,args.existing_only)
     os.umask(0o077)
     payload={"source":"WB_ANALYTICS_ORDER_DATE_COHORT","start":str(start),"end":str(end),
              "snapshotAt":datetime.now(timezone.utc).isoformat(),"csv":raw.decode("utf-8-sig")}
