@@ -1,1 +1,1 @@
-Read-only preflight of existing closed-day archive. No native writes.
+Approved exact previous Moscow day only after native preflight. Existing WB archive only, no API requests. Preservation checks before/after.

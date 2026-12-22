@@ -106,8 +106,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("archive", type=Path)
     parser.add_argument("--probe", action="store_true")
+    parser.add_argument("--latest-only", action="store_true")
     args = parser.parse_args()
-    rows, at = rows_for(args.archive, datetime.now(MOSCOW).date())
+    rows, at = rows_for(args.archive, datetime.now(MOSCOW).date(), days=1 if args.latest_only else 4)
     from sanych_rnp_route import find
     deploy, secret = find(), os.environ.get("WEBHOOK_SECRET")
     if not deploy or not secret:

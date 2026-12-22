@@ -38,4 +38,4 @@ jobs:
           set -euo pipefail
           mode=(--probe)
           [[ "$WRITE_ENABLED" != true ]] || mode=()
-          python wb_worker/sanych_rnp_traffic.py "$RUNNER_TEMP/rnp-input/traffic" "${mode[@]}"
+          python wb_worker/sanych_rnp_traffic.py "$RUNNER_TEMP/rnp-input/traffic" --latest-only "${mode[@]}"
