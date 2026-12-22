@@ -34,7 +34,7 @@ def find():
                 candidates.append(d_id)
             elif label == "Sanych RNP bounded v2 authenticated publishing":
                 bounded.append(d_id)
-    if bounded:
+    if bounded and os.environ.get('SANYCH_RNP_BOUNDED_ALIAS_VERIFIED') == '1':
         candidates = bounded
     if len(candidates) != 1:
         raise RuntimeError("Verified scoped Apps Script route not found uniquely")
