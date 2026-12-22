@@ -1,5 +1,5 @@
 """Publish the validated AP cohort report to the separately scoped owner bridge."""
-import json, os, re, sys, urllib.error, urllib.request
+import json, os, re, sys, time, urllib.error, urllib.request
 from pathlib import Path
 from datetime import date
 
@@ -15,12 +15,17 @@ def main():
     req=urllib.request.Request("https://script.google.com/macros/s/"+did+"/exec",
         data=json.dumps({"token":secret,"action":"cohort_99_refresh","payload":payload}).encode("utf-8"),
         headers={"Content-Type":"application/json"},method="POST")
-    try:
-        # Never blindly retry ambiguous writes. The next serial job rechecks stable source keys.
-        with urllib.request.urlopen(req,timeout=140) as response:
-            result=json.load(response)
-    except (OSError,ValueError):
-        raise RuntimeError("NATIVE_WRITE_UNCONFIRMED_NO_BLIND_RETRY") from None
+    for wait in (20, 35, None):
+        try:
+            # Retry a confirmed pre-write lease refusal only; transport ambiguity never retries blindly.
+            with urllib.request.urlopen(req,timeout=140) as response:
+                result=json.load(response)
+        except (OSError,ValueError):
+            raise RuntimeError("NATIVE_WRITE_UNCONFIRMED_NO_BLIND_RETRY") from None
+        if result.get("ok") is False and result.get("error")=="LEASE_BUSY" and wait is not None:
+            time.sleep(wait)
+            continue
+        break
     if not (result.get("ok") is True and result.get("action")=="cohort_99_refresh" and
             result.get("result",{}).get("written") is True and result.get("result",{}).get("verified",0)>0):
         err=str(result.get("error",""))
