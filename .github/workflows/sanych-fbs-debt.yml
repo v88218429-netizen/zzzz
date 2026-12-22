@@ -1,0 +1,38 @@
+name: Sanych FBS debt snapshot
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Только Саныч: проба без записи или снимок в скрытый лист 112"
+        required: true
+        default: probe
+        type: choice
+        options:
+          - probe
+          - publish
+permissions:
+  contents: read
+concurrency:
+  group: sanych-native-fbs-debt-112
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      SANYCH_RNP_SPREADSHEET_ID: ${{ secrets.SANYCH_RNP_SPREADSHEET_ID }}
+      CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+      WB_API_TOKEN_AP: ${{ secrets.WB_API_TOKEN_AP }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 sanych_cloud/sanych_fbs_debt.py selftest
+      - name: Verify or publish exact Sanych FBS snapshot
+        env:
+          REQUESTED_MODE: ${{ inputs.operation }}
+        run: |
+          case "$REQUESTED_MODE" in
+            probe|publish) python3 sanych_cloud/sanych_fbs_debt.py "$REQUESTED_MODE";;
+            *) exit 2;;
+          esac
