@@ -1,0 +1,1 @@
+One isolated guarded Sanych owner-clock rollout after credential-free tests. Never queries or writes marketplace data.
