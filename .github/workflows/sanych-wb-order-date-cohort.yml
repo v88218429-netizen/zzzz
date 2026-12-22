@@ -1,6 +1,11 @@
 name: Sanych WB order-date cohort
 on:
   workflow_dispatch:
+    inputs:
+      resume_only:
+        type: boolean
+        default: true
+        description: Reuse the same official report without creating another
   schedule:
     - cron: '17 1 * * *'
 permissions:
@@ -19,8 +24,9 @@ jobs:
           persist-credentials: false
       - name: Fetch and verify a single official Sanych cohort snapshot
         env:
+          RESUME_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_only }}
           WB_API_TOKEN_AP: ${{ secrets.WB_API_TOKEN_AP }}
-          SANYCH_ORDER_COHORT_BRIDGE_ID: ${{ vars.SANYCH_ORDER_COHORT_BRIDGE_ID }}
+          SANYCH_ORDER_COHORT_BRIDGE_ID: ${{ secrets.SANYCH_ORDER_COHORT_BRIDGE_ID }}
           SANYCH_ORDER_COHORT_BRIDGE_TOKEN: ${{ secrets.SANYCH_ORDER_COHORT_BRIDGE_TOKEN }}
         shell: bash
         run: |
@@ -30,5 +36,7 @@ jobs:
           umask 077
           work="$(mktemp -d)"
           trap 'rm -rf -- "$work"' EXIT
-          python3 wb_worker/sanych_order_cohort_report.py "$work/report.json"
+          flags=()
+          if [[ "$RESUME_ONLY" == true ]]; then flags+=(--existing-only); fi
+          python3 wb_worker/sanych_order_cohort_report.py "$work/report.json" "${flags[@]}"
           python3 wb_worker/sanych_order_cohort_publish.py "$work/report.json"
