@@ -1,0 +1,27 @@
+name: Prevent one redundant legacy runtime start
+on:
+  push:
+    branches: [fix/sanych-rnp-durable-traffic-v1]
+    paths:
+      - ".github/workflows/sanych-skip-redundant-shadow-runtime.yml"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cancel:
+    if: ${{ github.event.head_commit.message == 'Cancel only the redundant shadow check from the RNP schedule merge' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify the exact redundant unscheduled run before canceling
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          route="repos/$GITHUB_REPOSITORY/actions/runs/51024121428"
+          state="$(gh api "$route" --jq 'select(.head_sha=="f0c40492774c6180b2a1632e4478b66b23845957" and .event=="push" and .name=="WB GitHub Runtime") | .status')"
+          if [[ "$state" == "queued" || "$state" == "pending" || "$state" == "in_progress" ]]; then
+            gh api "$route/cancel" --method POST
+            echo "::notice title=Sanych RNP::REDUNDANT_PUSH_SHADOW_CANCELLATION_REQUESTED"
+          else
+            echo "::notice title=Sanych RNP::NO_REDUNDANT_OPEN_RUNTIME_TO_CANCEL"
+          fi
