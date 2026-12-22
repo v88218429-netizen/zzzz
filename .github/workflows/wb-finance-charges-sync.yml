@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   sync:
+    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[sanych-rnp-schedule-only]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -41,6 +42,8 @@ jobs:
           WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
           FINANCE_LOOKBACK_DAYS: "30"
           FINANCE_MIN_REQUEST_INTERVAL_SEC: "61"
+          SANYCH_RNP_FINANCE_START: "2026-12-22"
+          SANYCH_RNP_FINANCE_SNAPSHOT: ${{ ((github.event_name == 'schedule' && vars.SANYCH_RNP_FINANCE_REFRESH != '0') || (github.event_name == 'workflow_dispatch' && vars.SANYCH_RNP_FINANCE_PROBE == '1')) && format('{0}/sanych-rnp-finance.json', runner.temp) || '' }}
           FINANCE_GITHUB_OUT: "${{ runner.temp }}/wb-finance"
         run: python wb_worker/github_finance_charges_sync.py
 
@@ -95,3 +98,18 @@ jobs:
           FINANCE_GITHUB_OUT: "${{ runner.temp }}/wb-finance"
           GOOGLE_SHEETS_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
         run: python wb_worker/github_finance_charges_sync.py --publish
+
+
+      - name: Refresh and read back scoped closed-day fallback
+        if: ${{ !cancelled() && ((github.event_name == 'schedule' && vars.SANYCH_RNP_FINANCE_REFRESH != '0') || (github.event_name == 'workflow_dispatch' && vars.SANYCH_RNP_FINANCE_PROBE == '1')) }}
+        env:
+          SANYCH_RNP_FINANCE_START: "2026-12-22"
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          WEBAPP_DEPLOYMENT_ID: ${{ vars.SANYCH_RNP_FINANCE_BRIDGE_ID }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          PROBE_ONLY: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          probe=()
+          [[ "$PROBE_ONLY" != true ]] || probe=(--probe)
+          python wb_worker/sanych_rnp_finance.py "$RUNNER_TEMP/sanych-rnp-finance.json" "${probe[@]}"

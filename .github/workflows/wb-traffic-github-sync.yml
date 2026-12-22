@@ -9,6 +9,7 @@ on:
     paths:
       - "wb_worker/traffic_sync.py"
       - "wb_worker/github_traffic_sync.py"
+      - "wb_worker/sanych_rnp_traffic.py"
       - ".github/workflows/wb-traffic-github-sync.yml"
 
 permissions:
@@ -21,6 +22,7 @@ concurrency:
 
 jobs:
   sync:
+    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[sanych-rnp-schedule-only]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -158,3 +160,16 @@ jobs:
           WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
         run: python wb_worker/github_traffic_sync.py --publish-summaries
+
+      - name: Refresh and read back scoped daily SKU traffic
+        if: ${{ !cancelled() && ((github.event_name == 'schedule' && vars.SANYCH_RNP_TRAFFIC_REFRESH != '0') || (github.event_name == 'workflow_dispatch' && vars.SANYCH_RNP_TRAFFIC_PROBE == '1')) }}
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          WEBAPP_DEPLOYMENT_ID: ${{ vars.SANYCH_RNP_TRAFFIC_BRIDGE_ID }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          PROBE_ONLY: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          probe=()
+          [[ "$PROBE_ONLY" != true ]] || probe=(--probe)
+          python wb_worker/sanych_rnp_traffic.py "$RUNNER_TEMP/wb-traffic/data/traffic" --start-date 2026-12-22 "${probe[@]}"

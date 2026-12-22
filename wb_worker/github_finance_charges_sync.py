@@ -141,6 +141,34 @@ async def _detailed(client: httpx.AsyncClient, token: str, date_from: str, date_
     return rows
 
 
+async def _sanych_final_page(client, token, date_from, date_to, details):
+    """Only one scope-confirmation call; any failure preserves the legacy collector."""
+    global _last_request_at
+    if not details:
+        return False
+    rrd_id = int(details[-1].get("rrdId") or 0)
+    if rrd_id <= 0:
+        return False
+    async with _request_lock:
+        loop = asyncio.get_running_loop()
+        elapsed = loop.time() - _last_request_at
+        if _last_request_at and elapsed < MIN_REQUEST_INTERVAL_SEC:
+            await asyncio.sleep(MIN_REQUEST_INTERVAL_SEC - elapsed)
+        try:
+            response = await client.post(
+                BASE_URL + "/api/finance/v1/sales-reports/detailed",
+                headers={"Authorization": token, "Content-Type": "application/json"},
+                json={"dateFrom": date_from, "dateTo": date_to, "period": "daily",
+                      "limit": 100000, "rrdId": rrd_id},
+                timeout=25,
+            )
+            return response.status_code == 204
+        except (httpx.TimeoutException, httpx.NetworkError):
+            return False
+        finally:
+            _last_request_at = loop.time()
+
+
 def _normalize(shop_name: str, row: dict) -> list[Any]:
     penalty = _money_optional(row.get("penalty"))
     deduction = _money_optional(row.get("deduction"))
@@ -837,6 +865,20 @@ async def main() -> int:
         for shop_id, (shop_name, env_name) in SHOPS.items():
             token = os.environ[env_name].strip()
             details = await _detailed(client, token, date_from, date_to)
+            snapshot_path = os.environ.get("SANYCH_RNP_FINANCE_SNAPSHOT", "") if shop_id == "AP" else ""
+            if snapshot_path:
+                from zoneinfo import ZoneInfo
+                today_msk = dt.datetime.now(ZoneInfo("Europe/Moscow")).date()
+                first_day = dt.date.fromisoformat(os.environ["SANYCH_RNP_FINANCE_START"])
+                if today_msk > first_day:
+                    try:
+                        if await _sanych_final_page(client, token, date_from, date_to, details):
+                            from sanych_rnp_finance import snapshot
+                            snapshot(details, today_msk, Path(snapshot_path), start=first_day)
+                        else:
+                            print("SANYCH_RNP_FINANCE_SOURCE_TERMINAL_UNVERIFIED", flush=True)
+                    except (OSError, ValueError, RuntimeError) as err:
+                        print("SANYCH_RNP_FINANCE_SOURCE_REJECTED=" + type(err).__name__, flush=True)
             normalized = [_normalize(shop_name, row) for row in details]
             charges = [row for row in normalized if _is_charge(row)]
             all_rows.extend(charges)

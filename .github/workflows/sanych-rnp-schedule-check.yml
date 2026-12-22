@@ -1,0 +1,16 @@
+name: Sanych RNP schedule safety tests
+on:
+  push:
+    branches: [fix/sanych-rnp-production-schedule-v1]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python -m py_compile wb_worker/sanych_rnp_*.py wb_worker/github_finance_charges_sync.py
+          python -m unittest discover -s wb_worker -p 'test_sanych_rnp_*.py'
