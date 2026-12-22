@@ -139,45 +139,67 @@ def live(anchors, now):
 
 def serial(now):
     day=(now.date()-dt.date(1899,12,30)).days
-    t=day+(now.hour*3600+now.minute*60+now.second)/86400
+    t=day+(now.hour*3600+now.minute*60+now.second+now.microsecond/1000000)/86400
     return day,t
 
 def pack(now,counts,n):
     day,t=serial(now)
     entries=[(0,sum(counts.values()),"COMPLETE_WITHIN_WINDOW","Только new/waiting и confirm/waiting; один ID = один комплект; без отмен / доставки")]
     entries.extend((i,v,"OBSERVED_POSITIVE","Артикул WB; отсутствие строки не означает ноль") for i,v in sorted(counts.items()))
-    return [[f"{day}|{i}",day,i,t,v,s,MARK,87,n,0,desc] for i,v,s,desc in entries]
+    tag=int(now.timestamp()*1000)
+    return [[f"{day}|{i}|{tag}",day,i,t,v,s,MARK,87,n,0,desc] for i,v,s,desc in entries]
+
+def valid_key(r):
+    if len(r)!=11 or not isinstance(r[1],int) or not isinstance(r[2],int) or r[6]!=MARK:
+        return False
+    if not isinstance(r[3],(float,int)) or int(r[3])!=r[1] or type(r[4]) is not int or r[4]<0:
+        return False
+    prefix=f"{r[1]}|{r[2]}"
+    if r[0]==prefix:return True  # Preserve original seed unchanged.
+    if not isinstance(r[0],str) or not r[0].startswith(prefix+"|"):return False
+    tag=r[0][len(prefix)+1:]
+    expected=round((r[3]-25569-3/24)*86400000)
+    return tag.isdecimal() and abs(int(tag)-expected)<=2
+
+def same(a,b):
+    return len(a)==len(b) and all(x[:3]==y[:3] and abs(x[3]-y[3])<1e-8 and x[4:]==y[4:] for x,y in zip(a,b))
 
 def plan(existing,made):
     if not existing or existing[0]!=HEADER:raise ValueError("target header mismatch")
     old=existing[1:]
-    if any(len(r)!=11 or not isinstance(r[1],int) or not isinstance(r[2],int) or r[0]!=f"{r[1]}|{r[2]}" or r[6]!=MARK for r in old):
-        raise ValueError("target prior row mismatch")
-    if len({r[0] for r in old})!=len(old):raise ValueError("duplicate persisted key")
-    day=made[0][1]
-    if any(r[1]>day for r in old):raise ValueError("received a stale day")
-    if any(r[1]==day and r[3]>made[0][3] for r in old):raise ValueError("received an older snapshot")
-    old=[r for r in old if r[1]!=day]
-    return [HEADER]+old+made
+    if not all(valid_key(r) for r in old+made):raise ValueError("invalid snapshot schema")
+    keys={r[0] for r in old}
+    if len(keys)!=len(old):raise ValueError("duplicate persisted key")
+    newkeys={r[0] for r in made}
+    if len(newkeys)!=len(made) or not made or made[0][2]!=0 or any(r[1]!=made[0][1] or r[3]!=made[0][3] for r in made):
+        raise ValueError("invalid incoming batch")
+    if made[0][4]!=sum(r[4] for r in made[1:]) or any(r[2]==0 or r[4]<=0 for r in made[1:]):
+        raise ValueError("store/SKU reconciliation failed")
+    overlap=[r for r in old if r[0] in newkeys]
+    if overlap:
+        if not same(overlap,made):raise ValueError("snapshot key collision")
+        return existing
+    if any(r[3]>=made[0][3] for r in old):raise ValueError("stale snapshot time")
+    return existing+made
 
 def entered(x):
     return {"userEnteredValue":{("numberValue" if isinstance(x,(int,float)) else "stringValue"):x}}
 
 def publish(old,wanted,cap):
-    start=next((i for i,(l,r) in enumerate(zip(old,wanted)) if l!=r),min(len(old),len(wanted)))
-    end=max(len(old),len(wanted))
+    start,end=len(old),len(wanted)
     if start==end:return
+    if start>end or wanted[:start]!=old:raise ValueError("append-only fence")
     reqs=[]
     if end>cap:
         if end>70000:raise ValueError("sheet row cap")
         reqs.append({"appendDimension":{"sheetId":TID,"dimension":"ROWS","length":max(120,end-cap)}})
     rows=[{"values":[entered(x) for x in r]} for r in wanted[start:]]
-    rows.extend({"values":[{} for _ in HEADER]} for _ in range(end-len(wanted)))
     reqs.append({"updateCells":{"range":{"sheetId":TID,"startRowIndex":start,"endRowIndex":end,"startColumnIndex":0,"endColumnIndex":len(HEADER)},"rows":rows,"fields":"userEnteredValue"}})
+    for col,kind,pattern in [(1,"DATE","dd.mm.yyyy"),(3,"DATE_TIME","dd.mm.yyyy hh:mm:ss")]:
+        reqs.append({"repeatCell":{"range":{"sheetId":TID,"startRowIndex":start,"endRowIndex":end,"startColumnIndex":col,"endColumnIndex":col+1},"cell":{"userEnteredFormat":{"numberFormat":{"type":kind,"pattern":pattern}}},"fields":"userEnteredFormat.numberFormat"}})
     sheets(":batchUpdate",{"requests":reqs})
     read=vals(f"'{TARGET}'!A{start+1}:K{end}")
-    if len(read)!=len(wanted)-start or not all(a[:3]==b[:3] and abs(a[3]-b[3])<1e-8 and a[4:]==b[4:] for a,b in zip(read,wanted[start:])):
-        raise RuntimeError("native readback mismatch")
+    if not same(read,wanted[start:]):raise RuntimeError("native readback mismatch")
 
 def selftest():
     test={1:15,2:15,3:24,4:15}
@@ -192,10 +214,40 @@ def selftest():
     r=pack(when,c,4)
     assert r[0][4]==2 and r[1][4]==2
     assert plan([HEADER]+r,r)==[HEADER]+r
+    legacy=[[f"{x[1]}|{x[2]}"]+x[1:] for x in r]
+    newer=pack(when+dt.timedelta(minutes=10),{},4)
+    changed=plan([HEADER]+legacy,newer)
+    assert changed==[HEADER]+legacy+newer
+    assert changed[-1][2:5]==[0,newer[0][3],0]  # 0 known at store scope only.
+    assert sum(x[2]==15 for x in changed[1:])==1  # Disappearing SKU preserved.
+    assert plan(changed,newer)==changed
     assert len(plan([HEADER]+r,pack(when+dt.timedelta(days=1),{},4)))==4
+    try:plan(changed,pack(when+dt.timedelta(minutes=5),{15:1},4))
+    except ValueError:pass
+    else:raise AssertionError("out-of-order batch accepted")
+    try:plan(changed,pack(when+dt.timedelta(minutes=10),{15:1},4))
+    except ValueError:pass
+    else:raise AssertionError("same timestamp collision accepted")
     try:plan([HEADER]+r+[r[-1]],r)
     except ValueError:pass
     else:raise AssertionError("duplicate workbook test")
+    # Mock write: only the appended range can be sent to the native API.
+    original_sheets,original_vals=globals()["sheets"],globals()["vals"]
+    captured=[]
+    try:
+        globals()["sheets"]=lambda suffix,body:captured.append((suffix,body))
+        globals()["vals"]=lambda a1:newer
+        publish([HEADER]+legacy,changed,3)
+        requests=captured[0][1]["requests"]
+        edit=next(x["updateCells"] for x in requests if "updateCells" in x)
+        assert edit["range"]==dict(sheetId=TID,startRowIndex=3,endRowIndex=4,startColumnIndex=0,endColumnIndex=11)
+        assert len(edit["rows"])==1 and all("userEnteredValue" in x for x in edit["rows"][0]["values"])
+        assert all(not ({"deleteDimension","deleteRange","clearBasicFilter"} & x.keys()) for x in requests)
+        try:publish(changed,[HEADER]+legacy,3)
+        except ValueError:pass
+        else:raise AssertionError("shrinking writer accepted")
+    finally:
+        globals()["sheets"],globals()["vals"]=original_sheets,original_vals
     print("SANYCH_FBS_DEBT_SELFTEST_PASS")
 
 def main(mode):
