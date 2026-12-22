@@ -1,0 +1,15 @@
+name: AIR and Hozy WB direct source proof tests
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-source-adapters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 wb_worker/air_hozy_wb_sku_traffic_proof.py selftest
+      - run: python3 wb_worker/air_hozy_wb_daily_finance_proof.py selftest
