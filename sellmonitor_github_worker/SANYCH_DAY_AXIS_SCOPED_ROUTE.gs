@@ -5,6 +5,18 @@ function sanychAxisScopedProbe_(action, body) {
   const ss=SpreadsheetApp.openById(bookId), sh=ss.getSheetByName('01_Дни'), tz=ss.getSpreadsheetTimeZone();
   if(!sh||sh.getSheetId()!==625973470||String(sh.getRange('A2').getDisplayValue())!=='Уровень'
      ||String(sh.getRange('I2').getDisplayValue())!=='parameter')throw new Error('SANYCH_DAY_AXIS_PROBE_WORKBOOK_MISMATCH');
+  function leased_(){
+    const props=PropertiesService.getScriptProperties();
+    for(const name of ['SMC_WB_INNER_PUBLISH_LEASE_V1','SMC_WB_INNER_PUBLISH_LEASE_V2_ALL','SMC_WB_INNER_PUBLISH_LEASE_V2_sanych_wb']){
+      const raw=props.getProperty(name);
+      if(!raw)continue;
+      let v;try{v=JSON.parse(raw)}catch(e){throw new Error('SANYCH_DAY_AXIS_LEASE_STATE_UNVERIFIED')}
+      if(!Number.isFinite(Number(v?.expiresAt)))throw new Error('SANYCH_DAY_AXIS_LEASE_STATE_UNVERIFIED');
+      if(Number(v.expiresAt)>Date.now())return true;
+    }
+    return false;
+  }
+  if(leased_())throw new Error('SANYCH_DAY_AXIS_PUBLISH_LEASE_ACTIVE');
   const vals=sh.getRange(2,15,1,Math.max(1,sh.getLastColumn()-14)).getValues()[0];
   const k_=(x)=>x instanceof Date?Utilities.formatDate(x,tz,'yyyy-MM-dd'):
     typeof x==='number'?Utilities.formatDate(new Date(Date.UTC(1899,11,30)+Math.floor(x)*86400000),tz,'yyyy-MM-dd'):String(x||'');
@@ -25,6 +37,7 @@ function sanychAxisScopedProbe_(action, body) {
   const lock=LockService.getScriptLock();
   if(!lock.tryLock(15000))throw new Error('SANYCH_DAY_AXIS_SNAPSHOT_LEASE_BUSY');
   try {
+    if(leased_())throw new Error('SANYCH_DAY_AXIS_PUBLISH_LEASE_ACTIVE');
     const arc=ss.getSheetByName('Архив_RNP_матрицы_до_обновления_20261031');
     if(!arc||!arc.isSheetHidden())throw new Error('SANYCH_DAY_AXIS_PRIVATE_ARCHIVE_NOT_VERIFIED');
     const old=axis.getValues(), after=axis.getFormulas().map(x=>String(x[0]||''));
