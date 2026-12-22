@@ -1,8 +1,8 @@
 name: Sanych closed Moscow owner HEAD guarded
 on:
   push:
-    branches: [fix/sanych-closed-moscow-release-v2]
-    paths: ['sellmonitor_github_worker/sanych_closed_moscow_v2_authorized_run.txt']
+    branches: [fix/sanych-closed-moscow-release-v3]
+    paths: ['sellmonitor_github_worker/sanych_closed_moscow_v3_authorized_run.txt', 'sellmonitor_github_worker/test_sanych_owner_probe_fence.py']
 permissions:
   contents: read
   actions: read
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[authorize-sanych-closed-moscow-head-v2]') }}
+    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.run_attempt == 1 && (contains(github.event.head_commit.message, '[authorize-sanych-closed-moscow-head-v3]') || contains(github.event.head_commit.message, '[smoke-sanych-owner-fence-v3]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -23,13 +23,15 @@ jobs:
           node-version: '22'
       - name: Smoke-import launcher without credentials or network
         run: |
-          PYTHONPATH=sellmonitor_github_worker python3 -c "import release_sanych_closed_moscow_head as m; assert callable(m.run) and callable(m.make_version) and m.BRANCH == 'refs/heads/fix/sanych-closed-moscow-release-v2'"
+          PYTHONPATH=sellmonitor_github_worker python3 -c "import release_sanych_closed_moscow_head as m; assert callable(m.run) and callable(m.make_version) and m.BRANCH == 'refs/heads/fix/sanych-closed-moscow-release-v3'"
           test -r .github/workflows/sellmonitor-github-deploy.yml
           git cat-file -e '3d77995c6431ad9d2305ae85cdbec195aac64126:sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
       - run: node --test sellmonitor_github_worker/test_sanych_closed_moscow_replay.cjs
       - run: python3 sellmonitor_github_worker/test_sanych_owner_probe_fence.py
-      - run: npm install -g @google/clasp@3.3.0
+      - if: ${{ contains(github.event.head_commit.message, '[authorize-sanych-closed-moscow-head-v3]') }}
+        run: npm install -g @google/clasp@3.3.0
       - name: Guard authorized Sanych-only owner HEAD patch
+        if: ${{ contains(github.event.head_commit.message, '[authorize-sanych-closed-moscow-head-v3]') }}
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
