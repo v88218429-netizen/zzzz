@@ -1,0 +1,132 @@
+name: Sanych read-only encrypted traffic archive recovery
+on:
+  push:
+    branches: [audit/sanych-traffic-state-202612]
+    paths: [wb_worker/sanych_traffic_dec2026_public.pem]
+permissions:
+  contents: read
+concurrency:
+  group: sanych-traffic-state-recovery
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.repository == 'v88218429-netizen/zzzz' && github.event.head_commit.message == '[authorize-sanych-traffic-state-202612]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Gate exact authorized public-key marker
+        run: |
+          set -euo pipefail
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = "wb_worker/sanych_traffic_dec2026_public.pem"
+          test "$(git diff-tree --diff-filter=A --no-commit-id --name-only -r HEAD)" = "wb_worker/sanych_traffic_dec2026_public.pem"
+          umask 077
+          mkdir -p "$RUNNER_TEMP/sanych-traffic"
+          git fetch --no-tags --depth=1 origin 42b2a491bdd41b71751dc0fa6d30e3adc96517c8
+          test "$(git rev-parse FETCH_HEAD)" = "42b2a491bdd41b71751dc0fa6d30e3adc96517c8"
+          git show "FETCH_HEAD:state/traffic.tar.gz.enc" > "$RUNNER_TEMP/sanych-traffic/archive.enc"
+          cat > "$RUNNER_TEMP/sanych-traffic/collect.py" <<'PY'
+          import csv, io, json, os, re, tarfile, sys
+          from pathlib import Path
+          from decimal import Decimal
+          from datetime import date,timedelta
+          from collections import defaultdict
+          DATES={str(date(2026,12,1)+timedelta(days=i)) for i in range(21)}
+          FILES={
+           "ads":("campaign_sku_day.csv","shop,date,advert_id,nm_id,views,clicks,atbs,orders,spend_rub,order_sum_rub,source,quality,seller_article"),
+           "funnel":("funnel_sku_day.csv","shop,date,nm_id,vendor_code,open_count,cart_count,order_count,order_sum_rub,source"),
+           "organic":("organic_sku_day.csv","shop,date,nm_id,vendor_code,total_open_count,paid_clicks,organic_clicks,source_total,source_paid,formula,coverage_status,campaigns_checked,campaigns_without_period_statistics,campaigns_with_null_payload")}
+          def check(ok,code):
+           if not ok: raise ValueError(code)
+          def read(t,name):
+           choices=[m for m in t if m.name.removeprefix("./")==name]
+           check(len(choices)==1 and choices[0].isfile() and 0<choices[0].size<40000000,"ARCHIVE_ENTRY")
+           return io.TextIOWrapper(t.extractfile(choices[0]),encoding="utf-8-sig",newline="")
+          def numeric(val,money=False):
+           if val=="": return None
+           check(bool(re.fullmatch(r"-?\d+(?:\.\d+)?",val)),"NUMERIC")
+           n=Decimal(val)
+           if not money:
+            check(n==n.to_integral_value(),"COUNT")
+            return int(n)
+           return str(n)
+          def collect(t):
+           status=json.load(read(t,"traffic/status.json"))
+           ap=status.get("shops",{}).get("ap",{})
+           check(status.get("ok") is True and ap.get("ok") is True and str(status.get("finishedAt",""))[:10]=="2026-12-22","SOURCE_STATUS")
+           vals={}
+           for kind,(name,headers) in FILES.items():
+            csvr=csv.DictReader(read(t,"traffic/"+name))
+            check(csvr.fieldnames==headers.split(","),"HEADER")
+            rows=[]
+            seen=set()
+            for row in csvr:
+             if row.get("shop")!="ap" or row.get("date") not in DATES: continue
+             check(None not in row and None not in row.values(),"CSV_SCHEMA")
+             nm=numeric(row["nm_id"])
+             check(type(nm)==int and nm>0,"SKU")
+             camp=numeric(row["advert_id"]) if kind=="ads" else 0
+             check(type(camp)==int and (camp>0 or kind!="ads"),"CAMPAIGN")
+             key=(row["date"],nm,camp)
+             check(key not in seen,"DUPLICATE");seen.add(key)
+             fields={"ads":"views clicks atbs orders spend_rub order_sum_rub","funnel":"open_count cart_count order_count order_sum_rub","organic":"total_open_count paid_clicks organic_clicks campaigns_checked campaigns_without_period_statistics campaigns_with_null_payload"}[kind]
+             for f in fields.split():
+              row[f]=numeric(row[f],f.endswith("_rub"))
+             row.update(nm_id=nm)
+             if kind=="ads": row["advert_id"]=camp
+             rows.append(row)
+            check({row["date"] for row in rows}==DATES,"COVERAGE_"+kind.upper())
+            vals[kind]=rows
+           check({(r["date"],r["nm_id"]) for r in vals["funnel"]}=={(r["date"],r["nm_id"]) for r in vals["organic"]},"FUNNEL_ORGANIC_KEY_MISMATCH")
+           return {"v":1,"alias":"ap","store":"sanych_wb","source_commit":os.environ["STATE_COMMIT"],"finished":status["finishedAt"],"datasets":vals}
+          def main():
+           with tarfile.open(sys.argv[1],"r:gz") as t:
+            payload=collect(t)
+           with open(sys.argv[2],"x",encoding="utf-8") as out:
+            json.dump(payload,out,ensure_ascii=False,separators=(",",":"))
+          if __name__=="__main__":
+           try: main()
+           except Exception as e:
+            print("TRAFFIC_RECOVERY_REJECTED_"+(str(e) if re.fullmatch(r"[A-Z_]{1,40}",str(e)) else "SOURCE"),file=sys.stderr)
+            sys.exit(1)
+          PY
+          cat > "$RUNNER_TEMP/sanych-traffic/seal.mjs" <<'NODE'
+          import {readFileSync,writeFileSync} from "node:fs";
+          import {createPublicKey,randomBytes,createCipheriv,publicEncrypt,constants} from "node:crypto";
+          try {
+           const [input,marker,output]=process.argv.slice(2);
+           const pub=createPublicKey(readFileSync(marker));
+           if(pub.asymmetricKeyType!=="rsa"||pub.asymmetricKeyDetails.modulusLength<3072) throw Error();
+           const key=randomBytes(32),nonce=randomBytes(12);
+           const c=createCipheriv("aes-256-gcm",key,nonce);
+           const enc=Buffer.concat([c.update(readFileSync(input)),c.final()]);
+           const wrapped=publicEncrypt({key:pub,oaepHash:"sha256",padding:constants.RSA_PKCS1_OAEP_PADDING},key);
+           writeFileSync(output,JSON.stringify({version:1,alg:"AES-256-GCM+RSA-OAEP-SHA256",key:wrapped.toString("base64"),nonce:nonce.toString("base64"),tag:c.getAuthTag().toString("base64"),ciphertext:enc.toString("base64")}),{mode:0o600,flag:"wx"});
+           console.log("SANYCH_TRAFFIC_STATE_OK");
+          } catch { console.error("SANYCH_TRAFFIC_STATE_SEAL_FAILED"); process.exitCode=1; }
+          NODE
+          python3 -m py_compile "$RUNNER_TEMP/sanych-traffic/collect.py"
+          node --check "$RUNNER_TEMP/sanych-traffic/seal.mjs"
+      - name: Open existing archive only in runner and seal scoped evidence
+        env:
+          STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          STATE_COMMIT: 42b2a491bdd41b71751dc0fa6d30e3adc96517c8
+        run: |
+          set -euo pipefail
+          umask 077
+          d="$RUNNER_TEMP/sanych-traffic"
+          trap 'rm -f "$d/archive.tar.gz" "$d/scoped.json"' EXIT
+          test -n "$STATE_SECRET"
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_SECRET -in "$d/archive.enc" -out "$d/archive.tar.gz" 2>/dev/null
+          unset STATE_SECRET
+          python3 "$d/collect.py" "$d/archive.tar.gz" "$d/scoped.json"
+          node "$d/seal.mjs" "$d/scoped.json" "wb_worker/sanych_traffic_dec2026_public.pem" "$d/recovered-encrypted.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sanych-traffic-dec2026-encrypted
+          path: ${{ runner.temp }}/sanych-traffic/recovered-encrypted.json
+          if-no-files-found: error
+          retention-days: 1
