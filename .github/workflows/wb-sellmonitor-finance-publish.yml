@@ -190,13 +190,94 @@ jobs:
           errors = []
           failed_phases = []
           summary_header_written = False
-          def summary_readback_matches(data, store_id, phase):
+          # Immutable readback receipts: both parts were independently read and the
+          # 6 source dates contain all 66 / 65 unique SKU keys. No row or amount is embedded.
+          WB_AUG31_LEGACY_RECEIPTS = {
+              "air_wb": (
+                  "AIR", 1980, 396, 66,
+                  "2d2e9533eb03dc28145deb696f01e055093a76bff620589dcf3364c413450c38",
+                  "539ea34b87956d89fbb86abe83bd6344d6aece267f0cc9fa29a3b62a8baaa7d1",
+                  "a6abe80b15d8714f3314b4d1eb4e72269da57fa0a453bc3d52e8695fb81ddacc",
+              ),
+              "hozyayushka_wb": (
+                  "Хозяюшка", 1950, 390, 65,
+                  "069c70b9ca819ae57f8c8630788ce8b1b4d28b6d73b4a969fca6c6b88db6c23f",
+                  "87818c8a880c767a1413036b88ef352bce5b490634ffa80bbd6b1e5d525b8ba7",
+                  "ff821ec5b490f2d920f56f5d842efbaa976c371571980d3873f2a29cb9132211",
+              ),
+          }
+          def wb_summary_scope_proof(data, item, store_id, phase, rows, verified):
+              match = re.fullmatch(r"summary_(week|month|day)_(\d{4})_(\d{2})(?:_(\d{2}))?", phase)
+              if not match or not isinstance(item, dict):
+                  return False
+              grain, raw_y, raw_m, raw_d = match.groups()
+              # v639 ignores a suffix on summary_day / summary_month; keep unsupported shapes closed.
+              if (grain == "week") != (raw_d is not None):
+                  return False
+              try:
+                  start = date(int(raw_y), int(raw_m), int(raw_d or 1))
+                  if grain == "week":
+                      if start.weekday() != 0:
+                          return False
+                      end = start + timedelta(days=6)
+                  else:
+                      end = date(start.year + (start.month == 12), start.month % 12 + 1, 1) - timedelta(days=1)
+                  source_min = date.fromisoformat(item.get("source_min", ""))
+                  source_max = date.fromisoformat(item.get("source_max", ""))
+              except (ValueError, TypeError):
+                  return False
+              title, legacy_part_size, legacy_source_rows, legacy_keys, legacy_id_sha, legacy_checksum, legacy_digest = WB_AUG31_LEGACY_RECEIPTS[store_id]
+              sheet = {"day": "90_SM_Факт_Дни", "week": "91_SM_Факт_Недели", "month": "92_SM_Факт_Месяцы"}[grain]
+              if item.get("ok") is not True or item.get("phase") != phase or item.get("store") != title or data.get("sheet") != sheet:
+                  return False
+              if data.get("min") != start.isoformat() or data.get("max") != end.isoformat() or not re.fullmatch(r"[a-fA-F0-9]{64}", str(data.get("sha256", ""))):
+                  return False
+              if not start <= source_min <= source_max <= end:
+                  return False
+              source_rows = item.get("source_rows")
+              factual, partial = item.get("factual_days"), item.get("partial_days")
+              if type(source_rows) is not int or any(type(v) is not int or v < 0 for v in (factual, partial)):
+                  return False
+              days = (source_max - source_min).days + 1
+              if not (0 < verified <= rows and verified <= source_rows <= verified * (1 if grain == "day" else days) and 0 < factual + partial <= days):
+                  return False
+              if any(type(data.get(k)) is not int or data[k] < 0 for k in ("new_rows", "changed_rows", "archived_rows", "skipped_incomplete_rows")):
+                  return False
+              if data["new_rows"] + data["changed_rows"] + data["skipped_incomplete_rows"] > verified or data["archived_rows"] != data["changed_rows"]:
+                  return False
+              checks, ids = item.get("source_checks"), item.get("source_ids")
+              if not isinstance(checks, list) or not checks or not isinstance(ids, list) or any(not isinstance(v, str) or not v for v in ids):
+                  return False
+              if len(set(ids)) != len(checks) or len(ids) != len(checks) or type(item.get("source_parts")) is not int or item["source_parts"] != len(ids):
+                  return False
+              part_prefix = "WB-" + store_id + "-inner_finance-"
+              if not all(isinstance(v, dict) and str(v.get("part_id", "")).startswith(part_prefix) and type(v.get("rows")) is int and v["rows"] > 0 and type(v.get("distinct")) is int and v["distinct"] == v["rows"] and re.fullmatch(r"[a-fA-F0-9]{64}", str(v.get("checksum", ""))) for v in checks):
+                  return False
+              if source_rows > sum(v["rows"] for v in checks):
+                  return False
+              if "scope_expected_keys" in data:
+                  return type(data["scope_expected_keys"]) is int and data["scope_expected_keys"] == verified
+              # v639 has no explicit expected-scope count. Accept only the two independently
+              # verified read-only legacy receipts, not an arbitrary smaller count.
+              return (
+                  phase == "summary_week_2026_08_31" and len(ids) == 1
+                  and hashlib.sha256(ids[0].encode("utf-8")).hexdigest() == legacy_id_sha
+                  and checks[0]["part_id"] == part_prefix + "2026-09-v1"
+                  and checks[0]["rows"] == legacy_part_size and checks[0]["checksum"] == legacy_checksum
+                  and source_min.isoformat() == "2026-09-01" and source_max.isoformat() == "2026-09-06"
+                  and (source_rows, factual, partial, verified) == (legacy_source_rows, 6, 0, legacy_keys)
+                  and data["sha256"] == legacy_digest
+                  and all(data[k] == 0 for k in ("new_rows", "changed_rows", "archived_rows", "skipped_incomplete_rows"))
+              )
+          def summary_readback_matches(data, store_id, phase, item=None):
               if not isinstance(data, dict) or not data.get("sha256"):
                   return False
               try:
                   rows, verified = int(data.get("rows", -1)), int(data.get("verified", -1))
               except (ValueError, TypeError):
                   return False
+              if store_id in WB_AUG31_LEGACY_RECEIPTS and re.fullmatch(r"summary_(?:day|week|month)_\d{4}_\d{2}(?:_\d{2})?", phase):
+                  return wb_summary_scope_proof(data, item, store_id, phase, rows, verified)
               # For Sanych period-specific upserts, rows is the whole archive,
               # while verified counts only that week's/month's/day's checked records.
               if store_id == "sanych_wb" and re.fullmatch(r"summary_(?:day|week|month)_\d{4}_\d{2}(?:_\d{2})?", phase):
@@ -360,7 +441,7 @@ jobs:
                       no_source_expected = sanych_waiting_week(item, store_id, phase, today)
                       if no_source_expected:
                           waiting_phases.append(phase)
-                      if not no_source_expected and (grain not in ("day", "week", "month") or not summary_readback_matches(data, store_id, phase)):
+                      if not no_source_expected and (grain not in ("day", "week", "month") or not summary_readback_matches(data, store_id, phase, item)):
                           last = "WB summary readback mismatch in " + grain + ": " + json.dumps(item, ensure_ascii=False)[:1200]
                           errors.append("WB finance summary readback failed for " + store_id + ": " + last)
                           failed_phases.append((store_id, phase))
