@@ -1,0 +1,88 @@
+name: WB private traffic source diagnosis, explicit manual only
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        required: true
+        default: status
+        description: 'Read existing archived status; collect is explicit one-time isolated read-only acquisition'
+        options: [status, collect]
+permissions:
+  contents: read
+concurrency:
+  group: sellmonitor-wb-traffic-summary-publish
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    if: github.ref == 'refs/heads/mainggg'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: traffic-state
+          path: .wb-encrypted-archive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Restore private archive into isolated runner directory
+        shell: bash
+        env:
+          STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          runtime="$(mktemp -d "$RUNNER_TEMP/wb-traffic-diagnostic-XXXXXX")"
+          printf 'WB_DIAGNOSTIC_DIR=%s\n' "$runtime" >> "$GITHUB_ENV"
+          test -n "$STATE_SECRET"
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_SECRET \
+            -in .wb-encrypted-archive/state/traffic.tar.gz.enc -out "$runtime/archive.tar.gz"
+          unset STATE_SECRET
+          python - "$runtime" <<'PY'
+          import pathlib,sys,tarfile
+          root=pathlib.Path(sys.argv[1])
+          with tarfile.open(root/'archive.tar.gz','r:gz') as arc:
+              total=0
+              for m in arc.getmembers():
+                  p=pathlib.PurePosixPath(m.name)
+                  if p.is_absolute() or '..' in p.parts or not (m.isfile() or m.isdir()):
+                      raise SystemExit('archive rejected')
+                  total+=m.size
+                  if m.size>90_000_000 or total>1_000_000_000:
+                      raise SystemExit('archive capacity rejected')
+              arc.extractall(root,filter='data')
+          (root/'archive.tar.gz').unlink()
+          PY
+      - name: Read existing private status only
+        if: inputs.mode == 'status'
+        run: python wb_worker/wb_private_traffic_diagnostic.py --mode status --data-dir "$WB_DIAGNOSTIC_DIR"
+      - name: Install existing collector dependency
+        if: inputs.mode == 'collect'
+        run: python -m pip install --disable-pip-version-check httpx
+      - name: One explicit temporary read-only acquisition; no publish
+        if: inputs.mode == 'collect'
+        env:
+          WB_PRIVATE_DIAGNOSTIC_ALLOW_COLLECT: one-read-only-run
+          WB_API_TOKEN_AP: ${{ secrets.WB_API_TOKEN_AP }}
+          WB_API_TOKEN_AA: ${{ secrets.WB_API_TOKEN_AA }}
+          WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
+        run: python wb_worker/wb_private_traffic_diagnostic.py --mode collect --data-dir "$WB_DIAGNOSTIC_DIR"
+      - name: Dry probe same fresh source in all three private intake books
+        if: inputs.mode == 'collect' && success()
+        env:
+          WB_RX_ENDPOINT: ${{ secrets.WB_RX_ENDPOINT }}
+          WB_RX_SECRET: ${{ secrets.WB_RX_SECRET }}
+        run: python wb_worker/wb_private_traffic_diagnostic.py --mode probe --data-dir "$WB_DIAGNOSTIC_DIR"
+      - name: Remove private temporary archive
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${WB_DIAGNOSTIC_DIR:-}" in
+            "$RUNNER_TEMP"/wb-traffic-diagnostic-*) rm -rf -- "$WB_DIAGNOSTIC_DIR" ;;
+          esac
