@@ -1,0 +1,25 @@
+name: Sanych RNP validate staged alias version
+on:
+  push:
+    branches: [fix/sanych-rnp-durable-traffic-v1]
+    paths:
+      - ".github/workflows/sanych-rnp-staged-alias-verify.yml"
+permissions:
+  contents: read
+concurrency:
+  group: sellmonitor-github-worker-deploy
+  cancel-in-progress: false
+jobs:
+  release:
+    if: ${{ github.event.head_commit.message == 'Recover already-staged Sanych alias version without editing owner HEAD' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm staged native bounded alias and safe rollback
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python sellmonitor_github_worker/recheck_sanych_rnp_owner_alias.py
