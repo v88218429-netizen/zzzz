@@ -4,11 +4,12 @@ import pathlib
 import unittest
 
 code=pathlib.Path(__file__).with_name('release_sanych_closed_moscow_head.py').read_text()
-body=[n for n in ast.parse(code).body if isinstance(n,ast.FunctionDef) and n.name=='owner_source_is_idle']
-assert len(body)==1
+body=[n for n in ast.parse(code).body if isinstance(n,ast.FunctionDef) and n.name in {'owner_source_is_idle','classify_owner_receipt'}]
+assert len(body)==2
 scope={}
 exec(compile(ast.Module(body=body,type_ignores=[]),'owner_probe_predicate','exec'),scope)
 idle=scope['owner_source_is_idle']
+classify=scope['classify_owner_receipt']
 def receipt(**patch):
     x={'scope':'sanych_wb','owner_sanych_clock_count':1,'sanych_source_lease_active':False,
         'sanych_source_lease_remaining_ms':None}
@@ -26,4 +27,17 @@ class OwnerProbeFence(unittest.TestCase):
         for r in (receipt(scope='air_wb'),receipt(owner_sanych_clock_count=True),receipt(owner_sanych_clock_count=2),
                   receipt(sanych_source_lease_active=0), {'ok':True,'read_only':True},{'ok':True,'result':receipt()['result']}):
             self.assertFalse(idle(r))
+    def test_discriminates_shape_scope_and_owner(self):
+        for r, expected in ((None,'receipt_invalid'),(receipt(scope='air_wb'),'scope_unverified'),
+                             (receipt(owner_sanych_clock_count=2),'owner_count_unverified')):
+            self.assertEqual(classify(r),expected)
+    def test_only_confirmed_busy_is_retryable(self):
+        for n in (None,1,480000):
+            self.assertEqual(classify(receipt(sanych_source_lease_active=True,sanych_source_lease_remaining_ms=n)), 'busy')
+        for n in (-1,'12',False,480001):
+            self.assertEqual(classify(receipt(sanych_source_lease_active=True,sanych_source_lease_remaining_ms=n)), 'lease_shape_unverified')
+    def test_classified_idle_is_shared_with_existing_fence(self):
+        for n in (None,0):
+            r=receipt(sanych_source_lease_remaining_ms=n)
+            self.assertEqual(classify(r),'idle'); self.assertTrue(idle(r))
 if __name__=='__main__':unittest.main()
