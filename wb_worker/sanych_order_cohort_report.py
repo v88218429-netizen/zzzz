@@ -9,11 +9,19 @@ BASE = "https://seller-analytics-api.wildberries.ru/api/v2/nm-report/downloads"
 MAX_BYTES = 16 * 1024 * 1024
 WINDOW = 45
 
+class StrictWBRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u=urllib.parse.urlsplit(newurl)
+        if u.scheme!='https' or u.netloc!='seller-analytics-api.wildberries.ru':
+            raise RuntimeError('WB_API_REDIRECT_SCOPE')
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+WB_OPENER=urllib.request.build_opener(StrictWBRedirect)
+
 def fetch(url, token, body=None, timeout=40):
     req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Authorization": token, "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as response:
+        with WB_OPENER.open(req, timeout=timeout) as response:
             data = response.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
                 raise RuntimeError("RESPONSE_TOO_LARGE")
@@ -73,6 +81,11 @@ def report(token, start, end):
             if str(item.get("id"))==rid: return item.get("status"),delay(headers)
         return "ABSENT",delay(headers)
     state, wait = status()
+    # A transient status failure must recover the status before deciding to create.
+    for _ in range(3):
+        if state is not None: break
+        time.sleep(wait)
+        state,wait=status()
     if state=="ABSENT":
         time.sleep(wait)
         try:
