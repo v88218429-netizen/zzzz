@@ -4,8 +4,7 @@
  * Include the tested cohort core with CommonJS export stripped at build time.
  */
 function sanychCohort99_(workbook, payload, probe) {
-  const prop = PropertiesService.getScriptProperties();
-  if (!workbook || workbook.getId() !== prop.getProperty("SANYCH_COHORT_BOOK_ID")) throw Error("BOOK_SCOPE");
+  if (!workbook || workbook.getId() !== COHORT_CONFIG_.book) throw Error("BOOK_SCOPE");
   if (!payload || payload.source !== "WB_ANALYTICS_ORDER_DATE_COHORT"
       || typeof payload.csv !== "string" || payload.csv.length > 2000000
       || typeof probe !== "boolean") throw Error("PAYLOAD_SCOPE");
@@ -30,7 +29,18 @@ function sanychCohort99_(workbook, payload, probe) {
     }
     for (const r of byKey.values()) all.push(r);
     if(all.length>=30000) throw Error("JOB_SIZE_REVIEW");
-    if(probe) return {verified:all.length,written:false};
+    if(probe) {
+      if(payload.requireParity===true) {
+        if(all.length!==rows.length)throw Error("ARCHIVE_KEY_PARITY");
+        for(let i=0;i<rows.length;i++)for(let j of [4,5,6,7,8,9,19]){
+          const x=rows[i][j], y=all[i][j];
+          if(typeof y==="number" ? typeof x!=="number"||Math.abs(x-y)>1e-10 : x!==y)
+            throw Error("ARCHIVE_VALUE_PARITY");
+        }
+      }
+      return {verified:all.length,written:false,parity:payload.requireParity===true};
+    }
+    if(payload.requireParity===true)throw Error("PARITY_PROBE_ONLY");
     if(sh.getMaxRows()<all.length+1) sh.insertRowsAfter(sh.getMaxRows(),all.length+1-sh.getMaxRows());
     const added=all.length-rows.length;
     if(added>0){
