@@ -3,12 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Probe all three private staging targets, or append AIR only after proof'
+        description: 'Probe all three blank private targets or append one explicitly selected store after proof'
         required: true
         type: choice
         options:
           - probe-all
           - append-air
+          - append-hozy
+          - append-sanych
 permissions:
   contents: read
 concurrency:
@@ -43,7 +45,7 @@ jobs:
           runtime="$(mktemp -d "$RUNNER_TEMP/wb-private-receiver.XXXXXX")"
           trap 'rm -rf -- "$runtime"' EXIT
           test -n "$STATE_SECRET" && test -n "$WB_RX_ENDPOINT" && test -n "$WB_RX_SECRET"
-          case "$MODE" in probe-all|append-air) ;; *) exit 1 ;; esac
+          case "$MODE" in probe-all|append-air|append-hozy|append-sanych) ;; *) exit 1 ;; esac
           test -s .wb-encrypted-archive/state/traffic.tar.gz.enc
           openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_SECRET \
             -in .wb-encrypted-archive/state/traffic.tar.gz.enc \
