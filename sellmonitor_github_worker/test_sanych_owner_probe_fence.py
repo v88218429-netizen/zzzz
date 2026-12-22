@@ -4,8 +4,8 @@ import pathlib
 import unittest
 
 code=pathlib.Path(__file__).with_name('release_sanych_closed_moscow_head.py').read_text()
-body=[n for n in ast.parse(code).body if isinstance(n,ast.FunctionDef) and n.name in {'owner_source_is_idle','classify_owner_receipt'}]
-assert len(body)==2
+body=[n for n in ast.parse(code).body if isinstance(n,ast.FunctionDef) and n.name in {'owner_source_is_idle','classify_owner_receipt','wait_for_initial_writer_clear'}]
+assert len(body)==3
 scope={}
 exec(compile(ast.Module(body=body,type_ignores=[]),'owner_probe_predicate','exec'),scope)
 idle=scope['owner_source_is_idle']
@@ -40,4 +40,22 @@ class OwnerProbeFence(unittest.TestCase):
         for n in (None,0):
             r=receipt(sanych_source_lease_remaining_ms=n)
             self.assertEqual(classify(r),'idle'); self.assertTrue(idle(r))
+    def test_wait_rechecks_only_confirmed_other_writer(self):
+        waiter=scope['wait_for_initial_writer_clear']; delays=[]
+        states=iter(['scope_writer_active','scope_writer_active','ok'])
+        def check():
+            if (state:=next(states))!='ok': raise RuntimeError(state)
+        self.assertEqual(waiter(check,delays.append,3),2)
+        self.assertEqual(delays,[30,30])
+    def test_wait_propagates_uncertain_and_caps_busy(self):
+        waiter=scope['wait_for_initial_writer_clear']; delays=[]
+        def block(reason):
+            def check(): raise RuntimeError(reason)
+            return check
+        with self.assertRaisesRegex(RuntimeError,'scope_fence_unproven'):
+            waiter(block('scope_fence_unproven'),delays.append,7)
+        self.assertEqual(delays,[])
+        with self.assertRaisesRegex(RuntimeError,'scope_writer_active'):
+            waiter(block('scope_writer_active'),delays.append,2)
+        self.assertEqual(delays,[30])
 if __name__=='__main__':unittest.main()
