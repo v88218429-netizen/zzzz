@@ -5,21 +5,10 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlencode
 from release_sanych_ingress import invoke, source_function, snapshot, worker_path, get_version, check_bridge, FUNCTION
 
-BRANCH='refs/heads/fix/sanych-closed-moscow-release-v2'
+BRANCH='refs/heads/fix/sanych-owner-fence-readback'
 REPO='v88218429-netizen/zzzz'
 OLD='3d77995c6431ad9d2305ae85cdbec195aac64126'
 WORKER='sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
-def make_version(cwd,label):
-    # Same clasp version-only operation as the audited release helper.
-    raw=invoke(['clasp','create-version',label],cwd).decode()
-    nums=re.findall(r'(?im)(?:created\s+version|version)\s+(\d+)',raw)
-    if not nums:
-        raw=invoke(['clasp','list-versions'],cwd).decode()
-        nums=re.findall(r'(?m)^\s*(\d+)\s+-\s+'+re.escape(label)+r'\s*$',raw)
-    if len(set(nums))!=1:
-        raise RuntimeError('immutable_backup_version_unverified')
-    return int(nums[0])
-
 def tell(k,v): print(k+'='+v,flush=True)
 def require(cond,code):
     if not cond: raise RuntimeError(code)
@@ -55,7 +44,7 @@ def owner_source_is_idle(receipt):
 
 def run():
     require(os.environ.get('GITHUB_REPOSITORY')==REPO and os.environ.get('GITHUB_REF')==BRANCH
-            and os.environ.get('GITHUB_RUN_ATTEMPT')=='1' and os.environ.get('ROLLOUT')=='yes','not_authorized')
+            and os.environ.get('GITHUB_RUN_ATTEMPT')=='1' and os.environ.get('ROLLOUT')=='read_only','not_authorized')
     idle()
     config=Path('.github/workflows/sellmonitor-github-deploy.yml').read_text()
     project=re.search(r'(?m)^\s+SCRIPT_ID: "([A-Za-z0-9_-]+)"$',config).group(1)
@@ -132,29 +121,24 @@ def run():
             require(post(alias,'sanych_readonly_ping')=={'ok':False,'error':'request_refused'},'owner_fence_anonymous_access')
             require(post(alias,'sanych_isolated_tick',secret)=={'ok':False,'error':'invalid_scope'},'owner_fence_scope_invalid')
             state('before_push',before); idle()
-            def source_idle():
-                receipt=post(alias,'sanych_readonly_clock_status',secret)
-                require(owner_source_is_idle(receipt),'owner_or_source_lease_fence')
-            source_idle()
-            require(len(re.findall(r"(?m)^\s*\d+\s+-",invoke(['clasp','list-versions'],head).decode()))<199,'version_capacity')
-            backup=make_version(head,'Sanych closed replay rollback '+uid)
-            require(backup>=651 and snapshot(pull('verified_backup',backup))==before,'immutable_backup_readback_failed')
-            tell('SANYCH_CLOSED_HEAD_BACKUP',str(backup))
-            idle()
-            require(snapshot(pull('head_cas_precheck'))==before and get_version(stable,head)==639,'prepush_head_changed')
-            source_idle()
-            try:
-                invoke(['clasp','push','-f'],stage)
-                state('after_push',expected)
-                check_bridge(stable,secret)
-            except Exception:
-                actual=snapshot(pull('before_rollback'))
-                require(actual in (expected,before),'independent_head_change_no_rollback_overwrite')
-                if actual==expected:invoke(['clasp','push','-f'],head)
-                state('after_rollback',before)
-                tell('SANYCH_CLOSED_ROLLBACK','verified')
-                raise
-            tell('SANYCH_CLOSED_HEAD_ACTIVE','scope:sanych_wb;stable:639;no_source_call')
+            for sample in range(3):
+                reply=post(alias,'sanych_readonly_clock_status',secret)
+                env=isinstance(reply,dict) and reply.get('ok') is True and reply.get('read_only') is True
+                f=reply.get('result',{}) if env else {}
+                if not isinstance(f,dict): f={}
+                owner=f.get('owner_sanych_clock_count')
+                active=f.get('sanych_source_lease_active')
+                remaining=f.get('sanych_source_lease_remaining_ms')
+                summary={'envelope':env,'scope_ok':f.get('scope')=='sanych_wb',
+                    'owner_count':owner if type(owner) is int and 0<=owner<=64 else None,
+                    'active':active if type(active) is bool else None,
+                    'remaining_field':'sanych_source_lease_remaining_ms' in f,
+                    'remaining_ms':remaining if type(remaining) is int and 0<=remaining<=480000 else None,
+                    'remaining_invalid':remaining is not None and not (type(remaining) is int and 0<=remaining<=480000),
+                    'idle_fence':owner_source_is_idle(reply)}
+                tell('SANYCH_OWNER_FENCE_SAMPLE',json.dumps(summary,separators=(',',':')))
+                if sample<2: time.sleep(15)
+            state('after_snapshots',before)
         finally:
             a=alias or allocated() or from_stdout
             if a:revoke(a)
