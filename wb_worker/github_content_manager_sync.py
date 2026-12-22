@@ -101,8 +101,11 @@ def request_json(url: str, method: str, headers: dict[str, str], payload: Any | 
     return value
 
 def fetch_cards(api_token: str) -> list[dict[str, Any]]:
+    """Return one terminal-verified AP active catalog; never silently deduplicate."""
     all_cards: list[dict[str, Any]] = []
     cursor: dict[str, Any] = {"limit": PAGE_SIZE}
+    observed_ids: set[str] = set()
+    observed_cursors: set[tuple[str, str]] = set()
     for page in range(MAX_PAGES):
         if page:
             time.sleep(0.65)
@@ -115,29 +118,33 @@ def fetch_cards(api_token: str) -> list[dict[str, Any]]:
             )
         except SyncError as exc:
             raise SyncError(f"WB_PAGE_{page + 1}_{exc}") from None
-        batch = response.get("cards")
-        if batch is None and isinstance(response.get("data"), dict):
-            batch = response["data"].get("cards")
-        if not isinstance(batch, list):
-            raise SyncError("WB response did not contain a cards array")
-        all_cards.extend(card for card in batch if isinstance(card, dict))
+        payload = response["data"] if isinstance(response.get("data"), dict) and "cards" not in response else response
+        batch = payload.get("cards")
+        next_cursor = payload.get("cursor")
+        if not isinstance(batch, list) or not isinstance(next_cursor, dict):
+            raise SyncError("WB_CATALOG_PAGE_SCHEMA")
+        if len(batch) > PAGE_SIZE or type(next_cursor.get("total")) is not int or next_cursor["total"] != len(batch):
+            raise SyncError("WB_CATALOG_PAGE_COUNT")
+        for card in batch:
+            if not isinstance(card, dict):
+                raise SyncError("WB_CATALOG_CARD_SHAPE")
+            key = str(card.get("nmID") or card.get("nmId") or "")
+            if not re.fullmatch(r"[1-9][0-9]{0,14}", key):
+                raise SyncError("WB_CATALOG_INVALID_NMID")
+            if key in observed_ids:
+                raise SyncError("WB_CATALOG_DUPLICATE_NMID")
+            observed_ids.add(key)
+            all_cards.append(card)
         print(f"WB_PAGE_OK page={page + 1} cards={len(batch)}")
-        next_cursor = response.get("cursor") or (
-            response.get("data", {}).get("cursor") if isinstance(response.get("data"), dict) else {}
-        ) or {}
-        if len(batch) < PAGE_SIZE or not next_cursor.get("updatedAt") or next_cursor.get("nmID") is None:
-            break
-        cursor = {"limit": PAGE_SIZE, "updatedAt": next_cursor["updatedAt"], "nmID": next_cursor["nmID"]}
-    else:
-        raise SyncError("WB pagination safety limit reached")
-
-    unique: dict[str, dict[str, Any]] = {}
-    for card in all_cards:
-        nm_id = card.get("nmID") or card.get("nmId")
-        if nm_id:
-            unique[str(nm_id)] = card
-    return list(unique.values())
-
+        if len(batch) < PAGE_SIZE:
+            return all_cards
+        updated, next_id = next_cursor.get("updatedAt"), next_cursor.get("nmID")
+        signature = (str(updated or ""), str(next_id or ""))
+        if not signature[0] or not re.fullmatch(r"[1-9][0-9]{0,14}", signature[1]) or signature in observed_cursors:
+            raise SyncError("WB_CATALOG_CURSOR_STALLED")
+        observed_cursors.add(signature)
+        cursor = {"limit": PAGE_SIZE, "updatedAt": updated, "nmID": next_id}
+    raise SyncError("WB pagination safety limit reached")
 
 
 def photo_source(card: dict[str, Any]) -> str:
