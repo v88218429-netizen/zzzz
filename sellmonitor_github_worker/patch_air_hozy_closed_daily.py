@@ -79,9 +79,46 @@ def candidate(source):
     return source[:start] + body + source[stop:]
 
 
+
+PAUSE_MARK = "WB_AIR_LEGACY_CLIENT_PAUSE_V1"
+PAUSE = """  /* WB_AIR_LEGACY_CLIENT_PAUSE_V1 */
+  var air = SMC_INNER_FINANCE_STORES.air_wb;
+  if (String(storeId || '').trim() === 'air_wb' && air &&
+      air.storeId === 'air_wb' && String(air.accountId) === '9562' && air.shopKey === 'aa' &&
+      String(spreadsheetId || '') === String(air.spreadsheetId || '') &&
+      PropertiesService.getScriptProperties().getProperty('SMC_AIR_LEGACY_CLIENT_WRITES_PAUSED_V1') === 'true') {
+    // Do not disable Clients.enabled: the OAuth callback still requires it.
+    // This is reached only by the generic legacy queue, not the partition tick.
+    return {
+      status:'EXTERNAL_PARTITIONS_PARTIAL',state:'ACTIVE',qcStatus:'BLOCKED',
+      error:'AIR legacy queue is paused for write capacity. Independent finance partitions and authorizations remain active.'
+    };
+  }
+"""
+
+
+def pause_candidate(source):
+    if PAUSE_MARK in source:
+        if source.count(PAUSE_MARK) != 1 or source.count("sellmonitorGithubExternalDataPlaneInfo_(item.storeId,item.spreadsheetId)") != 1:
+            raise ValueError("ambiguous existing legacy-queue patch")
+        return source
+    caller = "sellmonitorGithubExternalDataPlaneInfo_(item.storeId)"
+    callee = "function sellmonitorGithubExternalDataPlaneInfo_(storeId) {"
+    source = substitute_one(source, caller,
+        "sellmonitorGithubExternalDataPlaneInfo_(item.storeId,item.spreadsheetId)", "AIR_LEGACY_CALLER")
+    return substitute_one(source, callee,
+        "function sellmonitorGithubExternalDataPlaneInfo_(storeId,spreadsheetId) {\n" + PAUSE.rstrip(),
+        "AIR_LEGACY_CALLEE")
+
+
+def complete_candidate(source):
+    return pause_candidate(candidate(source))
+
 def self_test(source):
-    result = candidate(source)
-    assert candidate(result) == result
+    result = complete_candidate(source)
+    assert complete_candidate(result) == result
+    assert result.count(PAUSE_MARK) == 1
+    assert 'SMC_AIR_LEGACY_CLIENT_WRITES_PAUSED_V1' in result
     assert result.count(MARK) == 1
     assert result.count("exactClosedReplay ? 30 * 60000") == 1
     assert "cfg.storeId === 'sanych_wb' || exactClosedReplay" in result
@@ -107,7 +144,7 @@ def main():
     if args.self_test:
         print(self_test(source))
     else:
-        sys.stdout.write(candidate(source))
+        sys.stdout.write(complete_candidate(source))
 
 
 if __name__ == "__main__":
