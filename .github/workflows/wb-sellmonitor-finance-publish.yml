@@ -66,6 +66,7 @@ jobs:
     env:
       WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
       WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+      SANYCH_RNP_DAY_DEPLOYMENT_ID: ${{ secrets.SANYCH_RNP_DAY_DEPLOYMENT_ID }}
       GH_TOKEN: ${{ github.token }}
       PUBLISH_ONLY_STORE: ${{ matrix.store }}
       RESUME_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_attempt || '0' }}
@@ -267,9 +268,15 @@ jobs:
                   }).encode("utf-8")
                   result = None
                   last = None
+                  phase_url = url
+                  if store_id == "sanych_wb" and re.fullmatch(r"rnp_day_\d{4}_\d{2}_\d{2}_\d{2}", phase):
+                      route = os.environ.get("SANYCH_RNP_DAY_DEPLOYMENT_ID", "")
+                      if not re.fullmatch(r"[A-Za-z0-9_-]{30,200}", route):
+                          raise SystemExit("SANYCH_DAY_SCOPED_ENDPOINT_UNAVAILABLE")
+                      phase_url = "https://script.google.com/macros/s/" + route + "/exec"
                   for attempt in range(1, 5):
                       req = urllib.request.Request(
-                          url, data=body,
+                          phase_url, data=body,
                           headers={"Content-Type": "application/json"},
                           method="POST",
                       )
