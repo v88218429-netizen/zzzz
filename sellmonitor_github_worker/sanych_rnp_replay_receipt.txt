@@ -1,1 +1,1 @@
-Retry only previous closed Moscow day using existing archive, smaller native write batches and sanitized stage evidence.
+Recheck existing scoped route after guarded version attempts and schedule activation; existing closed day only, no native writes, no WB calls.
