@@ -41,24 +41,45 @@ function sanychCohort99_(workbook, payload, probe) {
       return {verified:all.length,written:false,parity:payload.requireParity===true};
     }
     if(payload.requireParity===true)throw Error("PARITY_PROBE_ONLY");
-    if(sh.getMaxRows()<all.length+1) sh.insertRowsAfter(sh.getMaxRows(),all.length+1-sh.getMaxRows());
     const added=all.length-rows.length;
+    const updated=[];
+    const esc="'99_Выкуп_по_заказам'!";
+    const equal=(x,y)=>typeof y==="number" ? typeof x==="number"&&Math.abs(x-y)<=1e-10 : x===y;
+    if(sh.getMaxRows()<all.length+1)sh.insertRowsAfter(sh.getMaxRows(),all.length+1-sh.getMaxRows());
     if(added>0){
       sh.getRange(last+1,3,added,2).setNumberFormat("dd.mm.yyyy");
       sh.getRange(last+1,10,added,1).setNumberFormat("0.00%");
+      SpreadsheetApp.flush();
     }
-    const rng=sh.getRange(2,1,all.length,20);
-    // Data only. Existing native row keys keep their physical positions.
-    rng.setValues(all);
-    if(sh.getLastRow() !== all.length+1) throw Error("READBACK_SIZE");
-    const proof=sh.getRange(2,5,all.length,16).getValues();
+    function appendRuns(lo,hi,first,lastCol){
+      for(let i=0;i<rows.length;){
+        if(all[i].slice(lo,hi).every((v,j)=>equal(rows[i][lo+j],v))){i++;continue}
+        const start=i, vals=[];
+        while(i<rows.length&&!all[i].slice(lo,hi).every((v,j)=>equal(rows[i][lo+j],v))){
+          vals.push(all[i].slice(lo,hi));i++;
+        }
+        updated.push({range:esc+first+(start+2)+":"+lastCol+(i+1),values:vals});
+      }
+    }
+    appendRuns(5,10,"F","J");
+    appendRuns(10,19,"K","S");
+    if(added)updated.push({range:esc+"A"+(last+1)+":T"+(all.length+1),values:all.slice(rows.length)});
+    if(updated.length){
+      const size=JSON.stringify(updated).length;
+      if(size>1800000||updated.length>4000)throw Error("PATCH_TOO_LARGE");
+      const applied=Sheets.Spreadsheets.Values.batchUpdate({valueInputOption:"RAW",includeValuesInResponse:false,data:updated},COHORT_CONFIG_.book);
+      if(!applied||applied.totalUpdatedCells<=0)throw Error("NATIVE_PATCH_NOT_ACKNOWLEDGED");
+    }
+    const proof=Sheets.Spreadsheets.Values.get(COHORT_CONFIG_.book,esc+"E2:T"+(all.length+1),
+                {valueRenderOption:"UNFORMATTED_VALUE",dateTimeRenderOption:"SERIAL_NUMBER"}).values||[];
+    if(proof.length!==all.length)throw Error("READBACK_SIZE");
     for(let i=0;i<all.length;i++) {
       if(proof[i][15]!==all[i][19]) throw Error("READBACK_KEY");
       for(let j=0;j<=5;j++) {
         const observed=proof[i][j],wanted=all[i][j+4];
-        if(typeof wanted==="number" ? typeof observed!=="number"||Math.abs(observed-wanted)>1e-10 : observed!==wanted)
-          throw Error("READBACK_VALUE");
+        if(!equal(observed,wanted)) throw Error("READBACK_VALUE");
       }
+      if(proof[i][11]!==all[i][15])throw Error("READBACK_SNAPSHOT");
     }
     return {verified:all.length,written:true};
   } finally {if(!probe)lock.releaseLock()}
