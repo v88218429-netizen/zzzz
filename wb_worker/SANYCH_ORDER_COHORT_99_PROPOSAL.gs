@@ -11,7 +11,7 @@ function sanychCohort99_(workbook, payload, probe) {
   const target = workbook.getSheets().filter(x => x.getSheetId() === 990029 && x.getName() === "99_Выкуп_по_заказам");
   if (target.length !== 1) throw Error("TAB_SCOPE");
   const lock=LockService.getScriptLock();
-  if (!lock.tryLock(5000)) throw Error("LEASE_BUSY");
+  if (!probe && !lock.tryLock(15000)) throw Error("LEASE_BUSY");
   try {
     const sh=target[0], tz=workbook.getSpreadsheetTimeZone(), last=sh.getLastRow();
     if (last<2 || sh.getLastColumn()!==20) throw Error("GRID_SCOPE");
@@ -61,5 +61,5 @@ function sanychCohort99_(workbook, payload, probe) {
       }
     }
     return {verified:all.length,written:true};
-  } finally {lock.releaseLock()}
+  } finally {if(!probe)lock.releaseLock()}
 }
