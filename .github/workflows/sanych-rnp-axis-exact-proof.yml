@@ -1,0 +1,75 @@
+name: Sanych exact daily publisher proof
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wb-summary-sanych_wb
+  cancel-in-progress: false
+
+jobs:
+  verify-only-december-9:
+    if: github.ref == 'refs/heads/mainggg'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      AXIS_ROUTE: ${{ secrets.SANYCH_RNP_DAY_DEPLOYMENT_ID }}
+      WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+    steps:
+      - name: Confirm exact Sanych date, private backup and preserved formulas
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, urllib.error, urllib.request
+          alias=os.environ.get("AXIS_ROUTE","")
+          token=os.environ.get("WEBHOOK_SECRET","")
+          if not token or not re.fullmatch(r"[A-Za-z0-9_-]{30,200}",alias):
+              raise SystemExit("AXIS_EXACT_CONFIGURATION_MISSING")
+          endpoint="https://script.google.com/macros/s/"+alias+"/exec"
+          def call(payload):
+              request=urllib.request.Request(endpoint,data=json.dumps(payload).encode(),
+                                             headers={"Content-Type":"application/json"},method="POST")
+              try:
+                  with urllib.request.urlopen(request,timeout=420) as response:
+                      return json.load(response)
+              except urllib.error.HTTPError as error:
+                  raise SystemExit("AXIS_EXACT_HTTP_"+str(error.code))
+              except (OSError,ValueError):
+                  raise SystemExit("AXIS_EXACT_TRANSPORT_UNVERIFIED_NO_REPEAT")
+          action="publish_wb_inner_periods"
+          phase="rnp_day_2026_12_09_09"
+          for out_of_scope in [{"store":"air_wb","phase":phase},{"store":"sanych_wb","phase":"rnp_week"}]:
+              refused=call({"token":token,"action":action,**out_of_scope})
+              if refused.get("ok") is not False or refused.get("error")!="SANYCH_DAY_AXIS_ROUTE_SCOPE":
+                  raise SystemExit("AXIS_EXACT_SCOPE_FENCE_UNVERIFIED")
+          probe=call({"token":token,"action":"sanych_day_axis_probe","store":"sanych_wb"})
+          if probe.get("ok") is not True or probe.get("native") is not True or probe.get("axis")!="01_Дни":
+              raise SystemExit("AXIS_EXACT_READ_ONLY_PROBE_FAILED")
+          data=call({"token":token,"action":action,"store":"sanych_wb","phase":phase})
+          items=data.get("stores") or []
+          if data.get("ok") is not True or len(items)!=1 or items[0].get("store")!="Саныч":
+              raw=str(items[0].get("error","")) if items and isinstance(items[0],dict) else ""
+              raise SystemExit(raw if re.fullmatch(r"WB_RNP_[A-Za-z0-9_.\-:]{1,140}",raw) else "AXIS_EXACT_PUBLISH_REJECTED")
+          result=items[0].get("rnp") or {}
+          matrices=result.get("matrices") or []
+          if result.get("ok") is not True or result.get("readback") is not True or len(matrices)!=1:
+              raise SystemExit("AXIS_EXACT_RESULT_UNVERIFIED")
+          a=matrices[0]
+          expected=["2026-12-09"]
+          if not (
+              a.get("sheet")=="01_Дни" and a.get("source_periods")==expected==a.get("readback_periods")
+              and a.get("min")==expected[0]==a.get("max") and a.get("coverage_verified") is True
+              and a.get("sanych_private_snapshot_verified") is True
+              and a.get("sanych_preserved_formulas_verified",0)>=3600
+              and a.get("sanych_sparse_cells_verified",-1)==a.get("sanych_sparse_addresses_verified",-2)
+          ):
+              raise SystemExit("AXIS_EXACT_PRIVATE_BACKUP_FORMULAS_OR_ADDRESSES_UNVERIFIED")
+          print("AXIS_EXACT_NATIVE_2026_12_09_VERIFIED=PASS")
+          print("AXIS_EXACT_FORMULAS_PRESERVED="+str(a["sanych_preserved_formulas_verified"]))
+          print("AXIS_EXACT_WRITE_ADDRESSES_VERIFIED="+str(a["sanych_sparse_addresses_verified"]))
+          print("AXIS_EXACT_PRIVATE_SNAPSHOT_SEGMENTS="+str(a["sanych_private_snapshot_new_segments"]))
+          PY
