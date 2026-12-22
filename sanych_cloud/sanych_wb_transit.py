@@ -146,7 +146,11 @@ def target_map(rows):
         if len(row) < 8 or type(row[1]) is not int or type(row[2]) is not int:
             raise ValueError("unexpected native key row")
         key = f"{row[1]}|{row[2]}"
-        if row[0] != key or key in obs or row[7] not in ("PROVISIONAL", "CLOSED"):
+        if row[0] != key or row[7] not in ("PROVISIONAL", "CLOSED", "SUPERSEDED"):
+            raise ValueError("invalid native key")
+        if row[7] == "SUPERSEDED":
+            continue
+        if key in obs:
             raise ValueError("duplicate or invalid native key")
         obs[key] = (i, row)
     return obs
@@ -177,20 +181,10 @@ def capture_plan(native, candidate, allow_late):
     if any(r[7] == "CLOSED" or r[3] >= candidate[0][3] or
            (str(r[6]).endswith("_LATE_MSK") and not allow_late) for _,r in related.values()):
         return {}, "unchanged"
-    keys = {r[0] for r in candidate}
-    changes = {}
-    for key, (i, row) in related.items():
-        if key not in keys:
-            if any(row[8:]):
-                raise ValueError("orphaned independently owned debt")
-            changes[i] = []
-    end = len(native)
-    for row in candidate:
-        if row[0] in related:
-            i = related[row[0]][0]
-        else:
-            i = end
-            end += 1
+    # Retain exact prior observations for audit, including any independently owned I:J.
+    # Consumers use CLOSED only; archived duplicate display keys are never active.
+    changes = {i: [*row[:7], "SUPERSEDED"] for i, row in related.values()}
+    for i, row in enumerate(candidate, len(native)):
         changes[i] = row
     return changes, "capture"
 
@@ -233,6 +227,11 @@ def selftest():
     snapshot_validate(r)
     old = [HEADER, *r]
     assert not capture_plan(old, r, True)[0]
+    newer = daily_rows({102:[2,0]}, now+dt.timedelta(minutes=1), True)
+    changes, _ = capture_plan(old, newer, True)
+    assert changes[1] == [*r[0][:7], "SUPERSEDED"] and changes[2] == [*r[1][:7], "SUPERSEDED"]
+    final = [HEADER, changes[1], changes[2], changes[3], changes[4]]
+    assert set(target_map(final)) == {newer[0][0], newer[1][0]}
     assert all(v[-1]=="CLOSED" for v in promote_plan(old,now+dt.timedelta(minutes=12))[0].values())
     assert promote_plan([HEADER,*daily_rows(x,now,False)], now+dt.timedelta(minutes=12))[0] == {}
     assert all(v[-1]=="PROVISIONAL" for v in capture_plan([HEADER],r,True)[0].values())
