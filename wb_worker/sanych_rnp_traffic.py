@@ -50,13 +50,14 @@ def rows_for(root: Path, today: date, days=4):
     lower = today - timedelta(days=days)
     ads, funnel, organic = defaultdict(list), {}, {}
     archive = root
+    upper = today - timedelta(days=1)
     for f, target in [
         (archive / "campaign_sku_day.csv", ads),
         (archive / "funnel_sku_day.csv", funnel),
         (root / "organic_sku_day.csv", organic),
     ]:
         seen = set()
-        for row in read(f, lower, today):
+        for row in read(f, lower, upper):
             key = row["date"], int(row["nm_id"])
             rk = (*key, row["advert_id"]) if target is ads else key
             if key[1] <= 0 or rk in seen:

@@ -1,0 +1,29 @@
+name: Sanych RNP dedicated bridge
+on:
+  push:
+    branches: [fix/sanych-rnp-durable-traffic-v1]
+    paths:
+      - ".github/workflows/sanych-rnp-dedicated-bridge.yml"
+permissions:
+  contents: read
+concurrency:
+  group: sanych-rnp-dedicated-bridge-deploy
+  cancel-in-progress: false
+jobs:
+  release:
+    if: ${{ github.event.head_commit.message == 'Sanych RNP dedicated authenticated bridge rollout' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python -m unittest discover -s wb_worker -p 'test_sanych_rnp_*.py'
+          node --test sellmonitor_github_worker/test_sanych_rnp_*.mjs
+      - name: Deploy isolated owner bridge, then verify read-only native access
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          ROLLOUT: "1"
+        run: python sellmonitor_github_worker/deploy_sanych_rnp_bridge.py
