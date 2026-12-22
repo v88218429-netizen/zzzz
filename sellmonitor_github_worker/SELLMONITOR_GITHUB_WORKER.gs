@@ -8277,12 +8277,13 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
     targets.forEach(function(period){
       if(positions[period]&&positions[period].length)return;
       var insertAt=lastCol+1;
-      for(var ci=0;ci<heads.length;ci++){var old=key(heads[ci]);if(old&&old>period){insertAt=startCol+ci;break;}}
+      for(var ci=0;ci<heads.length;ci++){var old=key(heads[ci]);if(old&&(sparseSanychDay?old<period:old>period)){insertAt=startCol+ci;break;}}
       if(!missingByAnchor[insertAt])missingByAnchor[insertAt]=[];
       missingByAnchor[insertAt].push(period);
     });
     Object.keys(missingByAnchor).map(Number).sort(function(a,b){return b-a;}).forEach(function(insertAt){
-      var added=missingByAnchor[insertAt].sort(),count=added.length;
+      var added=missingByAnchor[insertAt].sort();if(sparseSanychDay)added.reverse();
+      var count=added.length;
       if(insertAt<=lastCol)sh.insertColumnsBefore(insertAt,count);else sh.insertColumnsAfter(Math.max(startCol-1,lastCol),count);
       var styleSource=insertAt>startCol?insertAt-1:(lastCol>=startCol?insertAt+count:0);
       var newHeaders=sh.getRange(2,insertAt,1,count);
