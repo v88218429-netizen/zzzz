@@ -1,0 +1,41 @@
+name: Sanych RNP verified archive replay
+on:
+  push:
+    branches: [fix/sanych-rnp-durable-traffic-v1]
+    paths:
+      - "sellmonitor_github_worker/sanych_rnp_replay_receipt.txt"
+permissions:
+  contents: read
+concurrency:
+  group: sanych-rnp-production-raw-writer
+  cancel-in-progress: false
+jobs:
+  replay:
+    if: ${{ startsWith(github.event.head_commit.message, 'Verify scoped archive replay') || startsWith(github.event.head_commit.message, 'Apply scoped archive replay') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore only the needed traffic files from verified existing cloud archive
+        env:
+          STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/rnp-input"
+          git fetch --depth=1 origin traffic-state
+          git show "FETCH_HEAD:state/traffic.tar.gz.enc" > "$RUNNER_TEMP/rnp.enc"
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_SECRET -in "$RUNNER_TEMP/rnp.enc" -out "$RUNNER_TEMP/rnp.tar.gz"
+          tar -xzf "$RUNNER_TEMP/rnp.tar.gz" -C "$RUNNER_TEMP/rnp-input" -- ./traffic/status.json ./traffic/campaign_sku_day.csv ./traffic/funnel_sku_day.csv ./traffic/organic_sku_day.csv
+          rm "$RUNNER_TEMP/rnp.enc" "$RUNNER_TEMP/rnp.tar.gz"
+      - name: Verify the native 96 helper without adding another WB API run
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          WRITE_ENABLED: ${{ startsWith(github.event.head_commit.message, 'Apply scoped archive replay') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mode=(--probe)
+          [[ "$WRITE_ENABLED" != true ]] || mode=()
+          python wb_worker/sanych_rnp_traffic.py "$RUNNER_TEMP/rnp-input/traffic" "${mode[@]}"

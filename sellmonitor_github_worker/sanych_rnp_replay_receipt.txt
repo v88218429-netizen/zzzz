@@ -1,0 +1,1 @@
+Read-only preflight of existing closed-day archive. No native writes.

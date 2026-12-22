@@ -95,7 +95,8 @@ def publish(path, probe):
     if not data:
         raise RuntimeError("No complete closed-day WB finance payload")
     epoch = date(1899, 12, 30)
-    deploy = os.environ.get("WEBAPP_DEPLOYMENT_ID")
+    from sanych_rnp_route import find
+    deploy = find()
     secret = os.environ.get("WEBHOOK_SECRET")
     if not deploy or not secret:
         raise RuntimeError("Sanych finance helper configuration unavailable")

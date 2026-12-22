@@ -108,7 +108,8 @@ def main():
     parser.add_argument("--probe", action="store_true")
     args = parser.parse_args()
     rows, at = rows_for(args.archive, datetime.now(MOSCOW).date())
-    deploy, secret = os.environ.get("WEBAPP_DEPLOYMENT_ID"), os.environ.get("WEBHOOK_SECRET")
+    from sanych_rnp_route import find
+    deploy, secret = find(), os.environ.get("WEBHOOK_SECRET")
     if not deploy or not secret:
         raise RuntimeError("RNP bridge configuration missing")
     url = f"https://script.google.com/macros/s/{deploy}/exec"
