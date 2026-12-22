@@ -1,0 +1,179 @@
+name: Sanych WB item rating v2 read-only audit
+
+on:
+  push:
+    branches: [audit/sanych-wb-item-rating-v2]
+    paths: [wb_worker/sanych_rating_audit_public.pem]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sanych-wb-item-rating-v2-read-only-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    if: github.repository == 'v88218429-netizen/zzzz' && github.event.head_commit.message == '[authorize-sanych-wb-item-rating-v2]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Gate exact marker change and verify parser
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = "wb_worker/sanych_rating_audit_public.pem"
+          test "$(git diff-tree --diff-filter=A --no-commit-id --name-only -r HEAD)" = "wb_worker/sanych_rating_audit_public.pem"
+          mkdir -p "$RUNNER_TEMP/sanych-rating"
+          cat > "$RUNNER_TEMP/sanych-rating/sanych_item_rating.mjs" <<'EOF_sanych_item_rating_mjs'
+          export async function sanychWbRatingCollect_(start,end,post) {
+            function iso(s) {
+              var d=new Date(s+"T00:00:00Z");
+              if (typeof s!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(s)||!isFinite(d.valueOf())||d.toISOString().slice(0,10)!==s) throw Error("WB_RATING_DATE");
+              return d.valueOf();
+            }
+            var a=iso(start), b=iso(end);
+            if (b<a||b-a>30*86400000) throw Error("WB_RATING_PERIOD");
+            var stars=["fiveStar","fourStar","threeStar","twoStar","oneStar"];
+            function num(v, integer) {
+              if(typeof v!=="number"||!isFinite(v)||(integer&&!Number.isSafeInteger(v))) throw Error("WB_RATING_NUMBER");
+              return v;
+            }
+            function counts(o, key) {return stars.map(function(s){return num(o&&o[s]&&o[s][key],true);});}
+            var ids={}, items=[], total=null, pages=0, limit=1000;
+            while(pages<10) {
+              var response=await post({currentPeriod:{start:start,end:end},orderBy:{field:"feedbackCount",mode:"desc"},limit:limit,offset:pages*limit});
+              if(!response||response.status!==200) throw Error("WB_RATING_HTTP_"+(response&&Number.isInteger(response.status)?response.status:"UNKNOWN"));
+              var data=response.data&&response.data.data;
+              if(!data||!Array.isArray(data.items)||data.items.length>limit) throw Error("WB_RATING_SCHEMA");
+              pages++;
+              if(total!==null&&!data.items.length) return {source:"WB_ANALYTICS_ITEM_RATING_V2",store:"sanych_wb",start:start,end:end,pages:pages,seller:total,items:items};
+              var inc=data.feedbackIncrease;
+              var seller={rating:num(data.sellerRating&&data.sellerRating.current,false),count:num(inc&&inc.current,true),stars:counts(inc,"current"),lifetime:num(inc&&inc.total,true),lifetimeStars:counts(inc,"total")};
+              if(total!==null&&JSON.stringify(total)!==JSON.stringify(seller)) throw Error("WB_RATING_UNSTABLE_PAGINATION");
+              total=seller;
+              if(!data.items.length) return {source:"WB_ANALYTICS_ITEM_RATING_V2",store:"sanych_wb",start:start,end:end,pages:pages,seller:total,items:items};
+              data.items.forEach(function(r){
+                var id=num(r.nmId,true);
+                if(id<=0||ids[id]) throw Error("WB_RATING_DUPLICATE_OR_INVALID_SKU");
+                ids[id]=true;
+                if(typeof r.isShadowed!=="boolean") throw Error("WB_RATING_SCHEMA");
+                items.push({nmId:id,rating:num(r.feedbackRating&&r.feedbackRating.current,false),count:num(r.feedbackCount&&r.feedbackCount.current,true),stars:counts(r,"current"),disqualified:num(r.disqualified,true),hidden:r.isShadowed});
+              });
+            }
+            throw Error("WB_RATING_PAGINATION_LIMIT");
+          }
+          EOF_sanych_item_rating_mjs
+          cat > "$RUNNER_TEMP/sanych-rating/sanych_item_rating.test.mjs" <<'EOF_sanych_item_rating_test_mjs'
+          import test from "node:test";
+          import assert from "node:assert/strict";
+          import {sanychWbRatingCollect_ as get} from "./sanych_item_rating.mjs";
+          const day="2026-12-19";
+          const stars={fiveStar:{current:2,total:12},fourStar:{current:0,total:1},threeStar:{current:0,total:0},twoStar:{current:0,total:0},oneStar:{current:-1,total:1}};
+          const item={nmId:123,feedbackRating:{current:4.7},feedbackCount:{current:1},...stars,disqualified:0,isShadowed:false};
+          const page=(items,rating=4.8)=>({status:200,data:{data:{sellerRating:{current:rating},feedbackIncrease:{current:1,total:14,...stars},items}}});
+          test("day and explicit terminal page preserve negative, zero and separate ratings",async()=>{
+            const q=[];
+            const data=await get(day,day,x=>{q.push(x);return page(x.offset?[]:[item]);});
+            assert.deepEqual(q.map(x=>x.offset),[0,1000]);
+            assert.deepEqual(q[0].currentPeriod,{start:day,end:day});
+            assert.deepEqual(data.seller.stars,[2,0,0,0,-1]);
+            assert.deepEqual(data.items[0].stars,[2,0,0,0,-1]);
+            assert.equal(data.seller.rating,4.8);
+            assert.equal(data.items[0].rating,4.7);
+          });
+          test("week and month requests use exact inclusive bounds",async()=>{
+            for(const [a,b] of [["2026-12-14","2026-12-20"],["2026-12-01","2026-12-21"]]){
+              await get(a,b,q=>{assert.deepEqual(q.currentPeriod,{start:a,end:b});return page([]);});
+            }
+          });
+          test("duplicate SKU page fails closed",()=>assert.rejects(get(day,day,()=>page([item])),/WB_RATING_DUPLICATE_OR_INVALID_SKU/));
+          test("invalid calendar date rejected",()=>assert.rejects(get("2026-02-31",day,()=>page([])),/WB_RATING_DATE/));
+          test("oversized period rejected",()=>assert.rejects(get("2026-11-01",day,()=>page([])),/WB_RATING_PERIOD/));
+          test("missing star is not zero",()=>assert.rejects(get(day,day,()=>page([{...item,oneStar:null}])),/WB_RATING_NUMBER/));
+          test("conceals HTTP response body",()=>assert.rejects(get(day,day,()=>({status:403,data:"private body"})),{message:"WB_RATING_HTTP_403"}));
+          test("unstable pagination fails closed",()=>assert.rejects(get(day,day,q=>q.offset?page([{...item,nmId:456}],4.9):page([item])),/WB_RATING_UNSTABLE_PAGINATION/));
+          test("legitimate header-only report identified",async()=>assert.deepEqual((await get(day,day,()=>page([]))).items,[]));
+          test("explicit terminal page required",()=>assert.rejects(get(day,day,q=>page([{...item,nmId:q.offset+1}])),/WB_RATING_PAGINATION_LIMIT/));
+          EOF_sanych_item_rating_test_mjs
+          cat > "$RUNNER_TEMP/sanych-rating/sanych_rating_fetch.mjs" <<'EOF_sanych_rating_fetch_mjs'
+          import {readFileSync,writeFileSync} from "node:fs";
+          import {createPublicKey,randomBytes,createCipheriv,publicEncrypt,constants} from "node:crypto";
+          import {setTimeout as wait} from "node:timers/promises";
+          import {sanychWbRatingCollect_} from "./sanych_item_rating.mjs";
+          const endpoint="https://seller-analytics-api.wildberries.ru/api/analytics/v2/item-rating";
+          const marker="wb_worker/sanych_rating_audit_public.pem";
+          const days=Array.from({length:8},(_,i)=>"2026-12-"+(i+14));
+          const periods=[...days.map(d=>[d,d]),["2026-12-07","2026-12-13"],["2026-12-14","2026-12-20"],["2026-12-01","2026-12-21"]];
+          async function main(){
+            const token=String(process.env.WB_TOKEN??"").trim();
+            if(!token) throw Error("WB_RATING_TOKEN_UNAVAILABLE");
+            const pem=readFileSync(marker,"utf8");
+            if(!/^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\r?\n?$/.test(pem))throw Error("WB_RATING_RECIPIENT_INVALID");
+            const pub=createPublicKey(pem);
+            if(pub.asymmetricKeyType!=="rsa"||pub.asymmetricKeyDetails.modulusLength<3072)throw Error("WB_RATING_RECIPIENT_INVALID");
+            let next=0;
+            async function post(body){
+              for(let i=0;i<2;i++){
+                await wait(Math.max(0,next-Date.now()));
+                next=Date.now()+20500;
+                let res;
+                try{
+                  res=await fetch(endpoint,{method:"POST",headers:{Authorization:token,"Content-Type":"application/json"},body:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(25000)});
+                }catch{throw Error("WB_RATING_NETWORK");}
+                if(res.status===429&&i===0){
+                  const header=res.headers.get("retry-after"), s=Number(header);
+                  const ms=header?(Number.isFinite(s)?s*1000:Date.parse(header)-Date.now()):30000;
+                  if(!Number.isFinite(ms)||ms>120000) return {status:429};
+                  next=Math.max(next,Date.now()+Math.max(30000,ms));
+                  await res.body?.cancel();
+                  continue;
+                }
+                if(res.status!==200){await res.body?.cancel();return {status:res.status};}
+                try{return {status:200,data:await res.json()};}catch{throw Error("WB_RATING_SCHEMA");}
+              }
+              return {status:429};
+            }
+            const collectedAt=new Date().toISOString();
+            const reports=[];
+            for(const [a,b] of periods){
+              const r=await sanychWbRatingCollect_(a,b,post);
+              if(!r.items.length)throw Error("WB_RATING_SCOPE_EMPTY");
+              reports.push(r);
+            }
+            const payload=Buffer.from(JSON.stringify({version:1,collectedAt,reports}),"utf8");
+            const key=randomBytes(32),nonce=randomBytes(12);
+            const c=createCipheriv("aes-256-gcm",key,nonce);
+            const enc=Buffer.concat([c.update(payload),c.final()]);
+            const wrapped=publicEncrypt({key:pub,padding:constants.RSA_PKCS1_OAEP_PADDING,oaepHash:"sha256"},key);
+            const envelope={version:1,alg:"AES-256-GCM+RSA-OAEP-SHA256",key:wrapped.toString("base64"),nonce:nonce.toString("base64"),tag:c.getAuthTag().toString("base64"),ciphertext:enc.toString("base64")};
+            writeFileSync(process.env.WB_RATING_CIPHERTEXT,JSON.stringify(envelope),{mode:0o600,flag:"wx"});
+            console.log("WB_RATING_OK periods="+reports.length+" terminal_empty_pages="+reports.length);
+          }
+          main().catch(e=>{
+            const code=String(e?.message??"");
+            console.error(/^WB_RATING_[A-Z_]+(?:\d{3}|UNKNOWN)?$/.test(code)?code:"WB_RATING_ABORTED");
+            process.exitCode=1;
+          });
+          EOF_sanych_rating_fetch_mjs
+          node --test "$RUNNER_TEMP/sanych-rating/sanych_item_rating.test.mjs"
+          node --check "$RUNNER_TEMP/sanych-rating/sanych_rating_fetch.mjs"
+      - name: Fetch WB rating report to encrypted evidence only
+        shell: bash
+        env:
+          WB_TOKEN: ${{ secrets.WB_API_TOKEN_AP }}
+          WB_RATING_CIPHERTEXT: ${{ runner.temp }}/sanych-rating/encrypted-evidence.json
+        run: node "$RUNNER_TEMP/sanych-rating/sanych_rating_fetch.mjs"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sanych-item-rating-v2-encrypted
+          path: ${{ runner.temp }}/sanych-rating/encrypted-evidence.json
+          if-no-files-found: error
+          retention-days: 1
