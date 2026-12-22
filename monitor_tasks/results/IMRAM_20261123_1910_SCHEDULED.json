@@ -3,45 +3,14 @@
   "request": "IMRAM_20261123_1910_SCHEDULED.json",
   "query": "Имрам как правильно формулировать желание конечный результат",
   "knowledge_tag": "IMRAM",
-  "generated_at": "2026-12-21T23:00:02.029197+00:00",
-  "videos": [
-    {
-      "video_id": "DMfznxWIJ0U",
-      "url": "https://www.youtube.com/watch?v=DMfznxWIJ0U",
-      "title": "Сила мысли и намерения. Лекция Мастера Имрама / Москва, 2019",
-      "channel": "Имрам Крийя - Йога",
-      "duration": 3083,
-      "timestamp": null,
-      "query": "Имрам состояние исполненного желания",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-21_IMRAM_video_DMfznxWIJ0U.md",
-      "method": "verified GitHub transcript cache"
-    },
-    {
-      "video_id": "uKluHnObQ5Q",
-      "url": "https://www.youtube.com/watch?v=uKluHnObQ5Q",
-      "title": "Почему НЕЛЬЗЯ подробно всем о себе рассказывать? / Как это влияет на ВАШУ ЭНЕРГИЮ!",
-      "channel": "Имрам Крийя - Йога",
-      "duration": 793,
-      "timestamp": null,
-      "query": "Имрам состояние исполненного желания shorts",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-21_IMRAM_video_uKluHnObQ5Q.md",
-      "method": "FreeTranscriptAPI"
-    }
-  ],
+  "generated_at": "2026-12-22T21:26:44.624415+00:00",
+  "videos": [],
   "errors": [
     {
       "video_id": "",
       "url": "",
       "title": "Имрам визуализация желаемого как будто уже есть shorts",
       "error": "no results"
-    },
-    {
-      "video_id": "cSniq0k6tSE",
-      "url": "https://www.youtube.com/watch?v=cSniq0k6tSE",
-      "title": "🕉️ Музыка, открывающая сердца… #музыка",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=cSniq0k6tSE! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     }
   ]
 }
