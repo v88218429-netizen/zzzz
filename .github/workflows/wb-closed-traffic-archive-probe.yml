@@ -1,0 +1,41 @@
+name: WB closed traffic archive read-only proof
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sellmonitor-wb-traffic-summary-publish
+  cancel-in-progress: false
+jobs:
+  archive-read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout approved proof code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout existing encrypted traffic snapshot
+        uses: actions/checkout@v4
+        with:
+          ref: traffic-state
+          path: .wb-encrypted-archive
+          persist-credentials: false
+      - name: Prove exact closed SKU scope without any writes
+        env:
+          STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          runtime="$(mktemp -d "$RUNNER_TEMP/wb-archive-proof.XXXXXX")"
+          trap 'rm -rf -- "$runtime"' EXIT
+          test -n "$STATE_SECRET"
+          test -s .wb-encrypted-archive/state/traffic.tar.gz.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_SECRET \
+            -in .wb-encrypted-archive/state/traffic.tar.gz.enc \
+            -out "$runtime/traffic.tar.gz"
+          unset STATE_SECRET
+          python3 wb_worker/wb_closed_traffic_archive_probe.py "$runtime/traffic.tar.gz" sanych_wb
+          python3 wb_worker/wb_closed_traffic_archive_probe.py "$runtime/traffic.tar.gz" air_wb
+          python3 wb_worker/wb_closed_traffic_archive_probe.py "$runtime/traffic.tar.gz" hozyayushka_wb
