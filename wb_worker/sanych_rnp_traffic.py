@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 import json
 import os
+import re
 from pathlib import Path
 import time
 import urllib.error
@@ -114,12 +115,14 @@ def main():
     if not deploy or not secret:
         raise RuntimeError("RNP bridge configuration missing")
     url = f"https://script.google.com/macros/s/{deploy}/exec"
-    for i in range(0, len(rows), 150):
-        batch = rows[i:i + 150]
+    batch_size = 30
+    for i in range(0, len(rows), batch_size):
+        batch = rows[i:i + batch_size]
         request = urllib.request.Request(url, data=json.dumps({
             "token": secret, "action": "sanych_rnp_traffic_v1",
             "rows": batch, "observedAt": at, "probe": args.probe,
         }, ensure_ascii=False).encode(), headers={"Content-Type": "application/json"}, method="POST")
+        reason = 'NO_NATIVE_RESULT'
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(request, timeout=100) as response:
@@ -129,13 +132,23 @@ def main():
                         and result.get("verified") == len(batch)
                         and result.get("probe") is args.probe):
                     break
-            except (OSError, ValueError):
-                pass
+                error=str(result.get("error", "NATIVE_CONTRACT_MISMATCH"))
+                if re.fullmatch(r"[A-Z_]{1,90}", error):
+                    reason=error
+            except urllib.error.HTTPError as error:
+                reason="HTTP_"+str(error.code)
+            except (OSError, ValueError) as error:
+                reason=type(error).__name__
             if attempt == 2:
+                print(f"::error title=Scoped Sanych SKU native readback::{reason}", flush=True)
                 raise RuntimeError("Sanych traffic helper did not verify; check scoped bridge")
             time.sleep(10 * (attempt + 1))
     print("SANYCH_RNP_TRAFFIC_READBACK=PASS" if not args.probe else "SANYCH_RNP_TRAFFIC_PROBE=PASS")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"::error title=Scoped Sanych traffic stages::{type(error).__name__}", flush=True)
+        raise SystemExit(1) from None

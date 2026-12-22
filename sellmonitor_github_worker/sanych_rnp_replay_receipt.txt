@@ -1,1 +1,1 @@
-Approved exact previous Moscow day only after native preflight. Existing WB archive only, no API requests. Preservation checks before/after.
+Retry only previous closed Moscow day using existing archive, smaller native write batches and sanitized stage evidence.
