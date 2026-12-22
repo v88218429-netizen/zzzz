@@ -1,0 +1,28 @@
+name: Sanych RNP authorized owner alias
+on:
+  push:
+    branches: [fix/sanych-rnp-durable-traffic-v1]
+    paths:
+      - ".github/workflows/sanych-rnp-owner-alias.yml"
+permissions:
+  contents: read
+concurrency:
+  group: sellmonitor-github-worker-deploy
+  cancel-in-progress: false
+jobs:
+  release:
+    if: ${{ github.event.head_commit.message == 'Create Sanych-only owner alias with exact HEAD restoration' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python -m unittest discover -s wb_worker -p 'test_sanych_rnp_*.py'
+          node --test sellmonitor_github_worker/test_sanych_rnp_*.mjs
+      - name: Install an immutable narrow alias and restore existing owner script
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python sellmonitor_github_worker/deploy_sanych_rnp_owner_alias.py
