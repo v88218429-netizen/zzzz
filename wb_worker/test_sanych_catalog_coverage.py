@@ -25,6 +25,13 @@ class TestCatalogCoverage(TestCase):
             with self.assertRaisesRegex(SyncError,'WB_CATALOG_DUPLICATE_NMID'):
                 fetch_cards('synthetic')
 
+    def test_mixed_id_types_are_same_card(self):
+        same=self.page(101,1)
+        same['cards'][0]['nmID']=' 00101 '
+        with patch('github_content_manager_sync.PAGE_SIZE',2), patch('github_content_manager_sync.time.sleep'), patch('github_content_manager_sync.request_json', side_effect=[self.page(100,2),same]):
+            with self.assertRaisesRegex(SyncError,'WB_CATALOG_DUPLICATE_NMID'):
+                fetch_cards('synthetic')
+
     def test_terminal_count_checked(self):
         bad=self.page(100,1);bad['cursor']['total']=2
         with patch('github_content_manager_sync.request_json',return_value=bad):

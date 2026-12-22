@@ -104,7 +104,7 @@ def fetch_cards(api_token: str) -> list[dict[str, Any]]:
     """Return one terminal-verified AP active catalog; never silently deduplicate."""
     all_cards: list[dict[str, Any]] = []
     cursor: dict[str, Any] = {"limit": PAGE_SIZE}
-    observed_ids: set[str] = set()
+    observed_ids: set[int] = set()
     observed_cursors: set[tuple[str, str]] = set()
     for page in range(MAX_PAGES):
         if page:
@@ -128,13 +128,13 @@ def fetch_cards(api_token: str) -> list[dict[str, Any]]:
         for card in batch:
             if not isinstance(card, dict):
                 raise SyncError("WB_CATALOG_CARD_SHAPE")
-            key = str(card.get("nmID") or card.get("nmId") or "")
-            if not re.fullmatch(r"[1-9][0-9]{0,14}", key):
+            raw_key = str(card.get("nmID") or card.get("nmId") or "").strip()
+            if not re.fullmatch(r"[0-9]{1,15}", raw_key) or (key := int(raw_key)) <= 0:
                 raise SyncError("WB_CATALOG_INVALID_NMID")
             if key in observed_ids:
                 raise SyncError("WB_CATALOG_DUPLICATE_NMID")
             observed_ids.add(key)
-            all_cards.append(card)
+            all_cards.append(dict(card, nmID=key))
         print(f"WB_PAGE_OK page={page + 1} cards={len(batch)}")
         if len(batch) < PAGE_SIZE:
             return all_cards
