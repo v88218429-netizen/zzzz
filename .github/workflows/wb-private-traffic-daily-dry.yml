@@ -1,0 +1,42 @@
+name: WB private traffic daily, dry manual only
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sellmonitor-wb-traffic-summary-publish
+  cancel-in-progress: false
+jobs:
+  private-receiver:
+    if: github.ref == 'refs/heads/mainggg'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout approved sender code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout existing encrypted traffic snapshot
+        uses: actions/checkout@v4
+        with:
+          ref: traffic-state
+          path: .wb-encrypted-archive
+          persist-credentials: false
+      - name: Read exact archive and send only authorized private scope
+        env:
+          STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          WB_RX_ENDPOINT: ${{ secrets.WB_RX_ENDPOINT }}
+          WB_RX_SECRET: ${{ secrets.WB_RX_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          runtime="$(mktemp -d "$RUNNER_TEMP/wb-private-receiver.XXXXXX")"
+          trap 'rm -rf -- "$runtime"' EXIT
+          test -n "$STATE_SECRET" && test -n "$WB_RX_ENDPOINT" && test -n "$WB_RX_SECRET"
+          test -s .wb-encrypted-archive/state/traffic.tar.gz.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_SECRET \
+            -in .wb-encrypted-archive/state/traffic.tar.gz.enc \
+            -out "$runtime/traffic.tar.gz"
+          unset STATE_SECRET
+          python3 wb_worker/wb_daily_private_sender.py "$runtime/traffic.tar.gz"
