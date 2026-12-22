@@ -1,0 +1,48 @@
+name: Sanych WB transit snapshot
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 'Read-only probe, live provisional sample, late snapshot, or promote verified yesterday'
+        type: choice
+        required: true
+        default: probe
+        options:
+          - probe
+          - sample
+          - late
+          - promote
+  schedule:
+    - cron: '45 20 * * *'
+    - cron: '55 20 * * *'
+    - cron: '07 21 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: sanych-native-wb-transit
+  cancel-in-progress: false
+jobs:
+  snapshot:
+    if: github.event_name == 'workflow_dispatch' || vars.SANYCH_TRANSIT_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      SANYCH_RNP_SPREADSHEET_ID: ${{ secrets.SANYCH_RNP_SPREADSHEET_ID }}
+      CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+      WB_API_TOKEN_AP: ${{ secrets.WB_API_TOKEN_AP }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 sanych_cloud/sanych_wb_transit.py selftest
+      - name: Fetch or close verified snapshot
+        env:
+          REQUESTED_MODE: ${{ inputs.operation }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          mode="${REQUESTED_MODE:-late}"
+          if [ "$SCHEDULE" = '07 21 * * *' ]; then mode=promote; fi
+          case "$mode" in
+            probe|sample|late|promote) python3 sanych_cloud/sanych_wb_transit.py "$mode";;
+            *) exit 2;;
+          esac
