@@ -49,6 +49,13 @@ jobs:
           probe=call({"token":token,"action":"sanych_day_axis_probe","store":"sanych_wb"})
           if probe.get("ok") is not True or probe.get("native") is not True or probe.get("axis")!="01_Дни":
               raise SystemExit("AXIS_EXACT_READ_ONLY_PROBE_FAILED")
+          backup=call({"token":token,"action":"sanych_day_axis_snapshot","store":"sanych_wb"})
+          if not (backup.get("ok") is True and backup.get("snapshot_verified") is True
+              and backup.get("date")=="2026-12-09" and backup.get("column")==27
+              and backup.get("formula_count",0)>=3600 and backup.get("segments",0)>0
+              and backup.get("formula_digest")==probe.get("formula_digest")):
+              raise SystemExit("AXIS_EXACT_PREWRITE_PRIVATE_SNAPSHOT_UNVERIFIED")
+          print("AXIS_EXACT_PREWRITE_PRIVATE_SNAPSHOT=PASS",flush=True)
           data=call({"token":token,"action":action,"store":"sanych_wb","phase":phase})
           items=data.get("stores") or []
           if data.get("ok") is not True or len(items)!=1 or items[0].get("store")!="Саныч":
@@ -68,6 +75,9 @@ jobs:
               and a.get("sanych_sparse_cells_verified",-1)==a.get("sanych_sparse_addresses_verified",-2)
           ):
               raise SystemExit("AXIS_EXACT_PRIVATE_BACKUP_FORMULAS_OR_ADDRESSES_UNVERIFIED")
+          after=call({"token":token,"action":"sanych_day_axis_probe","store":"sanych_wb"})
+          if after.get("formula_digest")!=backup.get("formula_digest") or after.get("date")!=backup.get("date") or after.get("column")!=backup.get("column"):
+              raise SystemExit("AXIS_EXACT_INDEPENDENT_POSTWRITE_FORMULAS_CHANGED")
           print("AXIS_EXACT_NATIVE_2026_12_09_VERIFIED=PASS")
           print("AXIS_EXACT_FORMULAS_PRESERVED="+str(a["sanych_preserved_formulas_verified"]))
           print("AXIS_EXACT_WRITE_ADDRESSES_VERIFIED="+str(a["sanych_sparse_addresses_verified"]))
