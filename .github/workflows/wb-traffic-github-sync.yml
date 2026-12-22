@@ -9,6 +9,7 @@ on:
     paths:
       - "wb_worker/traffic_sync.py"
       - "wb_worker/github_traffic_sync.py"
+      - "wb_worker/sanych_rnp_traffic.py"
       - ".github/workflows/wb-traffic-github-sync.yml"
 
 permissions:
@@ -63,6 +64,18 @@ jobs:
           WB_API_TOKEN_AA: ${{ secrets.WB_API_TOKEN_AA }}
           WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
         run: python wb_worker/github_traffic_sync.py
+
+      - name: Refresh and read back scoped daily SKU traffic
+        if: ${{ !cancelled() && ((github.event_name == 'schedule' && vars.SANYCH_RNP_TRAFFIC_REFRESH == '1') || (github.event_name == 'workflow_dispatch' && vars.SANYCH_RNP_TRAFFIC_PROBE == '1')) }}
+        env:
+          WEBAPP_DEPLOYMENT_ID: ${{ vars.SANYCH_RNP_TRAFFIC_BRIDGE_ID }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          PROBE_ONLY: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          probe=()
+          [[ "$PROBE_ONLY" != true ]] || probe=(--probe)
+          python wb_worker/sanych_rnp_traffic.py "$RUNNER_TEMP/wb-traffic/data/traffic" "${probe[@]}"
 
       - name: Validate and save encrypted GitHub traffic history
         id: archive
@@ -158,3 +171,4 @@ jobs:
           WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
         run: python wb_worker/github_traffic_sync.py --publish-summaries
+
