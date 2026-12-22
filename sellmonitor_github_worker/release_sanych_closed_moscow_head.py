@@ -5,7 +5,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlencode
 from release_sanych_ingress import invoke, source_function, snapshot, worker_path, get_version, check_bridge, FUNCTION
 
-BRANCH='refs/heads/fix/sanych-closed-moscow-release-v3'
+BRANCH='refs/heads/fix/sanych-closed-moscow-release-v4'
 REPO='v88218429-netizen/zzzz'
 OLD='3d77995c6431ad9d2305ae85cdbec195aac64126'
 WORKER='sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
@@ -70,10 +70,22 @@ def classify_owner_receipt(receipt):
         return 'busy' if remaining is None or (type(remaining) is int and 0<remaining<=480000) else 'lease_shape_unverified'
     return 'idle' if remaining is None or (type(remaining) is int and remaining==0) else 'lease_shape_unverified'
 
+def wait_for_initial_writer_clear(check, wait, attempts=14):
+    for i in range(attempts):
+        try:
+            check()
+            return i
+        except RuntimeError as err:
+            if str(err)!='scope_writer_active' or i+1==attempts:
+                raise
+            wait(30)
+    raise RuntimeError('scope_fence_unproven')
+
 def run():
     require(os.environ.get('GITHUB_REPOSITORY')==REPO and os.environ.get('GITHUB_REF')==BRANCH
             and os.environ.get('GITHUB_RUN_ATTEMPT')=='1' and os.environ.get('ROLLOUT')=='yes','not_authorized')
-    idle()
+    waits=wait_for_initial_writer_clear(idle,time.sleep)
+    tell('SANYCH_CLOSED_WRITER_GATE','clear_after_'+str(waits)+'_checks')
     config=Path('.github/workflows/sellmonitor-github-deploy.yml').read_text()
     project=re.search(r'(?m)^\s+SCRIPT_ID: "([A-Za-z0-9_-]+)"$',config).group(1)
     stable=re.search(r'(?m)^\s+WEBAPP_DEPLOYMENT_ID: ([A-Za-z0-9_-]+)',config).group(1)
