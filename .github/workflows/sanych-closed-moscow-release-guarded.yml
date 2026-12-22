@@ -2,7 +2,7 @@ name: Sanych owner-clock read-only fence snapshots
 on:
   push:
     branches: [fix/sanych-owner-fence-readback]
-    paths: ['sellmonitor_github_worker/release_sanych_closed_moscow_head.py']
+    paths: ['sellmonitor_github_worker/release_sanych_closed_moscow_head.py', '.github/workflows/sanych-closed-moscow-release-guarded.yml']
 permissions:
   contents: read
   actions: read
@@ -23,7 +23,7 @@ jobs:
           node-version: '22'
       - name: Smoke-import launcher without credentials or network
         run: |
-          PYTHONPATH=sellmonitor_github_worker python3 -c "import release_sanych_closed_moscow_head as m; assert callable(m.run) and callable(m.make_version) and m.BRANCH == 'refs/heads/fix/sanych-owner-fence-readback'"
+          PYTHONPATH=sellmonitor_github_worker python3 -c "import release_sanych_closed_moscow_head as m; assert callable(m.run) and callable(m.owner_source_is_idle) and m.BRANCH == 'refs/heads/fix/sanych-owner-fence-readback'"
           test -r .github/workflows/sellmonitor-github-deploy.yml
           git cat-file -e '3d77995c6431ad9d2305ae85cdbec195aac64126:sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
       - run: node --test sellmonitor_github_worker/test_sanych_closed_moscow_replay.cjs
