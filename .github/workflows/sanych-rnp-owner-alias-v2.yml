@@ -1,0 +1,28 @@
+name: Sanych RNP owner alias bounded-write update
+on:
+  push:
+    branches: [fix/sanych-rnp-durable-traffic-v1]
+    paths:
+      - ".github/workflows/sanych-rnp-owner-alias-v2.yml"
+permissions:
+  contents: read
+concurrency:
+  group: sellmonitor-github-worker-deploy
+  cancel-in-progress: false
+jobs:
+  release:
+    if: ${{ github.event.head_commit.message == 'Update the existing scoped Sanych alias with bounded atomic finance rows' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python -m unittest discover -s wb_worker -p 'test_sanych_rnp_*.py'
+          node --test sellmonitor_github_worker/test_sanych_rnp_*.mjs
+      - name: Re-pin only the isolated alias with owner HEAD restoration and health checks
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python sellmonitor_github_worker/deploy_sanych_rnp_owner_alias_v2.py

@@ -83,7 +83,18 @@ function sellmonitorGithubSanychRnpFinanceV1_(body) {
       return {nm:nm,row:row,key:key,existing:existing,v:v,meta:[...project.get(nm).slice(2),'WB_API_DAILY_ESTIMATE',key]};
     });
     const bounded=entries.filter(e=>e.row<=maxRows);
-    const old=bounded.length?Sheets.Spreadsheets.Values.batchGet(sid,{ranges:bounded.map(e=>qa+'A'+e.row+':AQ'+e.row),valueRenderOption:'FORMULA'}).valueRanges||[]:[];
+    function nativeRead_(list, end, option) {
+      const result=[];
+      for(let i=0;i<list.length;i+=15) {
+        const batch=Sheets.Spreadsheets.Values.batchGet(sid,{
+          ranges:list.slice(i,i+15).map(e=>qa+'A'+e.row+':'+end+e.row),valueRenderOption:option
+        }).valueRanges||[];
+        if(batch.length!==list.slice(i,i+15).length)throw Error('SANYCH_RNP_FINANCE_NATIVE_RANGE_COUNT');
+        result.push(...batch);
+      }
+      return result;
+    }
+    const old=nativeRead_(bounded,'AQ','FORMULA');
     if(old.length!==bounded.length)throw Error('SANYCH_RNP_FINANCE_PRECHECK');
     old.forEach(function(item,i){
       const row=(item.values||[[]])[0], e=bounded[i];
@@ -92,26 +103,48 @@ function sellmonitorGithubSanychRnpFinanceV1_(body) {
       if([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,25,26,27,28].some(j=>typeof row[j]==='string'&&row[j][0]==='='))
         throw Error('SANYCH_RNP_FINANCE_FORMULA_GUARD');
     });
-    const writes=[];
+    const groups=[];
+    let writes=[];
     if(cursor>maxRows)writes.push({appendDimension:{sheetId:sheetId,dimension:'ROWS',length:cursor-maxRows}});
+    if(writes.length)groups.push(writes);
     function put(row,col,vals,formulas) {
       writes.push({updateCells:{start:{sheetId:sheetId,rowIndex:row-1,columnIndex:col},
         rows:[{values:vals.map(v=>v===null?{}:{userEnteredValue:formulas?{formulaValue:v}:
           typeof v==='number'?{numberValue:v}:{stringValue:v}})}],fields:'userEnteredValue'}});
     }
     entries.forEach(function(e) {
-      put(e.row,0,e.v);
-      put(e.row,25,e.meta);
-      if(!e.existing){
+      writes=[];
+      if(e.existing) {
+        put(e.row,0,e.v);
+        put(e.row,25,e.meta);
+      } else {
+        const one=Array.from({length:43},()=>({}));
+        function place(col,value,type){
+          if(value!==null)one[col]={userEnteredValue:{[type|| (typeof value==='number'?'numberValue':'stringValue')]:value}};
+        }
+        e.v.forEach((v,j)=>place(j,v));
+        e.meta.forEach((v,j)=>place(25+j,v));
         const u=e.nm===0?formulaAt(0,20,e.row):
           '=IFERROR(IF(ISNUMBER(VLOOKUP(A'+e.row+'&"|"&C'+e.row+',\'96_RNP_Агрегаты\'!$A$700:$P,8,FALSE)),VLOOKUP(A'+e.row+'&"|"&C'+e.row+',\'96_RNP_Агрегаты\'!$A$700:$P,8,FALSE),""),"")';
-        put(e.row,20,[u],true);
-        formulaCols.forEach(j=>put(e.row,j,[formulaAt(e.nm,j,e.row)],true));
+        place(20,u,'formulaValue');
+        formulaCols.forEach(j=>place(j,formulaAt(e.nm,j,e.row),'formulaValue'));
+        writes.push({updateCells:{start:{sheetId:sheetId,rowIndex:e.row-1,columnIndex:0},
+          rows:[{values:one}],fields:'userEnteredValue'}});
       }
+      groups.push(writes);
     });
     if(body.probe)return {ok:true,action:action,probe:true,verified:entries.length};
-    Sheets.Spreadsheets.batchUpdate({requests:writes},sid);
-    const fresh=Sheets.Spreadsheets.Values.batchGet(sid,{ranges:entries.map(e=>qa+'A'+e.row+':AC'+e.row),valueRenderOption:'UNFORMATTED_VALUE'}).valueRanges||[];
+    // Each legacy-compatible native request stays small; retry derives exact keys again.
+    let requestGroup=[];
+    groups.forEach(function(group) {
+      if(requestGroup.length+group.length>30) {
+        Sheets.Spreadsheets.batchUpdate({requests:requestGroup},sid);
+        requestGroup=[];
+      }
+      requestGroup.push(...group);
+    });
+    if(requestGroup.length)Sheets.Spreadsheets.batchUpdate({requests:requestGroup},sid);
+    const fresh=nativeRead_(entries,'AC','UNFORMATTED_VALUE');
     function eq(x,y){return x===null?y===''||y==null:typeof x==='number'?numeric(y)&&Math.abs(x-y)<0.00001:x===y;}
     if(fresh.length!==entries.length||!entries.every((e,i)=>{
       const got=(fresh[i].values||[[]])[0];
