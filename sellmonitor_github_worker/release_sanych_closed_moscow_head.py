@@ -5,7 +5,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlencode
 from release_sanych_ingress import invoke, source_function, snapshot, worker_path, get_version, check_bridge, FUNCTION
 
-BRANCH='refs/heads/fix/sanych-closed-moscow-release-v2'
+BRANCH='refs/heads/fix/sanych-closed-moscow-release-v3'
 REPO='v88218429-netizen/zzzz'
 OLD='3d77995c6431ad9d2305ae85cdbec195aac64126'
 WORKER='sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
@@ -52,6 +52,23 @@ def owner_source_is_idle(receipt):
         return False
     remaining=f['sanych_source_lease_remaining_ms']
     return remaining is None or (type(remaining) is int and remaining==0)
+
+def classify_owner_receipt(receipt):
+    if not isinstance(receipt,dict) or receipt.get('ok') is not True or receipt.get('read_only') is not True:
+        return 'receipt_invalid'
+    f=receipt.get('result')
+    if not isinstance(f,dict) or f.get('scope')!='sanych_wb':
+        return 'scope_unverified'
+    if type(f.get('owner_sanych_clock_count')) is not int or f['owner_sanych_clock_count']!=1:
+        return 'owner_count_unverified'
+    active=f.get('sanych_source_lease_active')
+    k='sanych_source_lease_remaining_ms'
+    if type(active) is not bool or k not in f:
+        return 'lease_shape_unverified'
+    remaining=f[k]
+    if active:
+        return 'busy' if remaining is None or (type(remaining) is int and 0<remaining<=480000) else 'lease_shape_unverified'
+    return 'idle' if remaining is None or (type(remaining) is int and remaining==0) else 'lease_shape_unverified'
 
 def run():
     require(os.environ.get('GITHUB_REPOSITORY')==REPO and os.environ.get('GITHUB_REF')==BRANCH
@@ -132,17 +149,29 @@ def run():
             require(post(alias,'sanych_readonly_ping')=={'ok':False,'error':'request_refused'},'owner_fence_anonymous_access')
             require(post(alias,'sanych_isolated_tick',secret)=={'ok':False,'error':'invalid_scope'},'owner_fence_scope_invalid')
             state('before_push',before); idle()
-            def source_idle():
-                receipt=post(alias,'sanych_readonly_clock_status',secret)
-                require(owner_source_is_idle(receipt),'owner_or_source_lease_fence')
-            source_idle()
+            def source_idle(max_samples=1):
+                for i in range(max_samples):
+                    receipt=post(alias,'sanych_readonly_clock_status',secret)
+                    status=classify_owner_receipt(receipt)
+                    tell('SANYCH_CLOSED_OWNER_CHECK',status)
+                    if status=='idle':
+                        require(owner_source_is_idle(receipt),'idle_predicate_disagreement')
+                        return
+                    require(status=='busy','source_fence_'+status)
+                    if i+1<max_samples:
+                        time.sleep(20)
+                        idle()
+                raise RuntimeError('source_fence_confirmed_busy')
+            source_idle(5)
             require(len(re.findall(r"(?m)^\s*\d+\s+-",invoke(['clasp','list-versions'],head).decode()))<199,'version_capacity')
             backup=make_version(head,'Sanych closed replay rollback '+uid)
             require(backup>=651 and snapshot(pull('verified_backup',backup))==before,'immutable_backup_readback_failed')
             tell('SANYCH_CLOSED_HEAD_BACKUP',str(backup))
             idle()
             require(snapshot(pull('head_cas_precheck'))==before and get_version(stable,head)==639,'prepush_head_changed')
-            source_idle()
+            source_idle(1)
+            require(snapshot(pull('owner_cas_final'))==before,'prepush_head_changed_after_source')
+            source_idle(1)
             try:
                 invoke(['clasp','push','-f'],stage)
                 state('after_push',expected)
