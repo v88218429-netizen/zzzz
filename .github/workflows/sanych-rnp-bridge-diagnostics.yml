@@ -1,0 +1,39 @@
+name: Sanych RNP bridge diagnostics
+on:
+  push:
+    branches: [fix/sanych-rnp-durable-traffic-v1]
+    paths:
+      - ".github/workflows/sanych-rnp-bridge-diagnostics.yml"
+permissions:
+  actions: read
+  contents: read
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Extract allowlisted deployment result only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157513736471/logs" > "$RUNNER_TEMP/job.log"
+          python - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])
+          out=[]
+          for line in (root/"job.log").read_text(errors="replace").splitlines():
+              m=re.search(r'(SANYCH_RNP_(?:DEPLOY_HTTP_ERROR|DEPLOY_ERROR|RELEASE_BLOCK|RELEASE_CREATED|AUTH_AND_READONLY|RELEASE_IDENTIFIER)=[A-Za-z0-9_:;-]{1,140}|CLASPRC_ACCESS_TOKEN_UNAVAILABLE|NATIVE_READ_ONLY_CONTRACT_UNVERIFIED|SANYCH_RNP_AUTH_GUARD_FAILED)',line)
+              if m: out.append(m[1])
+          (root/"sanitized.json").write_text(json.dumps(list(dict.fromkeys(out))))
+          (root/"job.log").unlink()
+          if not out:
+              print("NO_APPROVED_DIAGNOSTIC")
+          else:
+              print("SCOPED_DIAGNOSTIC_AVAILABLE")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scoped-rnp-deploy-diagnostic
+          path: ${{ runner.temp }}/sanitized.json
+          retention-days: 1
