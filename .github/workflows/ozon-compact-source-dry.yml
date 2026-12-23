@@ -1,0 +1,49 @@
+name: Ozon compact source read-only dry
+on:
+  workflow_dispatch:
+    inputs:
+      cabinet:
+        description: "Exact cabinet"
+        type: choice
+        options: ["1", "2"]
+        required: true
+      day:
+        description: "Moscow YYYY-MM-DD"
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  dry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    concurrency:
+      group: ozon-compact-dry-${{ inputs.cabinet }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Synthetic tests
+        working-directory: ozon_compact_source
+        run: python3 -m unittest -q test_guard.py
+      - name: Exact DOM read only
+        if: inputs.cabinet == '1'
+        working-directory: ozon_compact_source
+        env:
+          OZON_MODE: DRY_RUN
+          TARGET_CABINET: "1"
+          TARGET_DAY: ${{ inputs.day }}
+          SELECTED_OZON_CLIENT: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
+          SELECTED_OZON_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
+          EXPECTED_CLIENT_SHA256: ${{ secrets.OZON_COMPACT_DOM_CLIENT_SHA256 }}
+        run: python3 ozon_compact_guard.py
+      - name: Exact HZ read only
+        if: inputs.cabinet == '2'
+        working-directory: ozon_compact_source
+        env:
+          OZON_MODE: DRY_RUN
+          TARGET_CABINET: "2"
+          TARGET_DAY: ${{ inputs.day }}
+          SELECTED_OZON_CLIENT: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID }}
+          SELECTED_OZON_KEY: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY }}
+          EXPECTED_CLIENT_SHA256: ${{ secrets.OZON_COMPACT_HZ_CLIENT_SHA256 }}
+        run: python3 ozon_compact_guard.py
