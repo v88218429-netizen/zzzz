@@ -15,6 +15,30 @@ from traffic_sync import (_campaign_ids, _stats_rows, _funnel_rows, _upsert_rows
 
 
 class TrafficParsingTest(unittest.TestCase):
+    def test_partial_campaign_accounting_is_not_zero(self):
+        omitted = traffic_sync._partition_campaign_responses([1, 2, 3, 4], [1], [2], [3])
+        self.assertEqual(omitted, {4})
+        self.assertFalse(traffic_sync._campaign_scope_is_complete({
+            "campaigns_with_null_payload": 0,
+            "campaigns_omitted_from_successful_payload": 1,
+        }))
+        with self.assertRaises(ValueError):
+            traffic_sync._partition_campaign_responses([1], [1, 1], [], [])
+        with self.assertRaises(ValueError):
+            traffic_sync._partition_campaign_responses([1], [2], [], [])
+        with self.assertRaises(ValueError):
+            traffic_sync._partition_campaign_responses([1], [1], [1], [])
+
+    def test_funnel_closed_day_scope_is_distinct_from_present_product(self):
+        day = "2026-12-22"
+        data = [
+            {"product": {"nmId": 1}, "history": [{"date": day}]},
+            {"product": {"nmId": 2}, "history": [{"date": "2026-12-23"}]},
+        ]
+        self.assertEqual(traffic_sync._funnel_response_ids([1, 2, 3], data, day), ({1, 2}, {1}))
+        with self.assertRaises(ValueError):
+            traffic_sync._funnel_response_ids([2], data, day)
+
     def test_row_count_for_shop_counts_aggregate_organic_file_by_shop(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "organic_sku_day.csv"
@@ -410,7 +434,9 @@ class TrafficSyncPersistenceTest(unittest.IsolatedAsyncioTestCase):
                     return {"data": {"listGoods": [{"nmID": 42}]}}
                 if url.endswith("/api/analytics/v3/sales-funnel/products/history"):
                     return [{"product": {"nmId": 42, "vendorCode": "SKU42"},
-                             "history": [{"date": day, "openCount": 5,
+                             "history": [{"date": (now.date() - timedelta(days=1)).isoformat(), "openCount": 2,
+                                          "cartCount": 0, "orderCount": 0, "orderSum": 0},
+                                         {"date": day, "openCount": 5,
                                           "cartCount": 1, "orderCount": 1, "orderSum": 20}]}]
                 raise AssertionError(f"Unexpected URL: {url}")
 
