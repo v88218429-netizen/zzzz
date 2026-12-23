@@ -1,6 +1,12 @@
 name: WB private traffic daily, dry only
 on:
   workflow_dispatch:
+    inputs:
+      publish_private:
+        description: 'Append exact closed-day private staging snapshot (no RNP changes)'
+        type: boolean
+        required: false
+        default: false
   workflow_run:
     workflows: ['WB traffic GitHub sync']
     types: [completed]
@@ -40,6 +46,7 @@ jobs:
           STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
           WB_RX_ENDPOINT: ${{ secrets.WB_RX_ENDPOINT }}
           WB_RX_SECRET: ${{ secrets.WB_RX_SECRET }}
+          APPEND_PRIVATE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_private == true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -52,4 +59,32 @@ jobs:
             -in .wb-encrypted-archive/state/traffic.tar.gz.enc \
             -out "$runtime/traffic.tar.gz"
           unset STATE_SECRET
-          python3 wb_worker/wb_daily_private_sender.py "$runtime/traffic.tar.gz"
+          if [[ "$APPEND_PRIVATE" == "true" ]]; then
+            PYTHONPATH=wb_worker python3 - "$runtime/traffic.tar.gz" <<'PY'
+          import os, sys, time
+          from wb_daily_private_sender import ALIAS, load_archive, need, transmit
+          
+          def run():
+              need(len(sys.argv)==2)
+              result=load_archive(sys.argv[1])
+              need(set(result)==set(ALIAS))
+              url, secret=os.environ["WB_RX_ENDPOINT"], os.environ["WB_RX_SECRET"]
+              # all-store preflight first; no write on any failed preflight.
+              for alias in ALIAS:
+                  body=dict(result[alias],operation="v2-probe",sent_at=int(time.time()*1000))
+                  need(transmit(url,secret,body) in ("V2_PROBE_VERIFIED","V2_REPLAY_VERIFIED"))
+              for alias in ALIAS:
+                  body=dict(result[alias],operation="v2-append",sent_at=int(time.time()*1000))
+                  need(transmit(url,secret,body) in ("V2_APPEND_VERIFIED","V2_REPLAY_VERIFIED"))
+                  print("WB_DAILY_V2_PRIVATE_" + alias.upper() + "_VERIFIED")
+              print("WB_DAILY_V2_ALL3_PRIVATE_APPEND_VERIFIED")
+          
+          try:
+              run()
+          except Exception:
+              print("WB_DAILY_V2_PRIVATE_APPEND_NOT_VERIFIED_DO_NOT_RETRY")
+              sys.exit(1)
+          PY
+          else
+            python3 wb_worker/wb_daily_private_sender.py "$runtime/traffic.tar.gz"
+          fi
