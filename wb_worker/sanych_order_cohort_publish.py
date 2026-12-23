@@ -3,6 +3,10 @@ import json, os, re, sys, time, urllib.error, urllib.request
 from pathlib import Path
 from datetime import date
 
+# Apps Script execution quota is 6 minutes; leave 30 seconds for the HTTP
+# response/redirect. A timeout is still ambiguous and must never retry the write.
+PUBLISH_TIMEOUT_SECONDS = 390
+
 def main():
     report=Path(sys.argv[1])
     payload=json.loads(report.read_text(encoding="utf-8"))
@@ -18,7 +22,7 @@ def main():
     for wait in (20, 35, None):
         try:
             # Retry a confirmed pre-write lease refusal only; transport ambiguity never retries blindly.
-            with urllib.request.urlopen(req,timeout=140) as response:
+            with urllib.request.urlopen(req,timeout=PUBLISH_TIMEOUT_SECONDS) as response:
                 result=json.load(response)
         except (OSError,ValueError):
             raise RuntimeError("NATIVE_WRITE_UNCONFIRMED_NO_BLIND_RETRY") from None

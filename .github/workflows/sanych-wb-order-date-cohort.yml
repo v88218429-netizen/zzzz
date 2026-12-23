@@ -1,5 +1,11 @@
 name: Sanych WB order-date cohort
 on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - '.github/workflows/sanych-wb-order-date-cohort.yml'
+      - 'wb_worker/sanych_order_cohort_publish.py'
+      - 'wb_worker/test_sanych_order_cohort_publish.py'
   workflow_dispatch:
     inputs:
       resume_only:
@@ -11,13 +17,23 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: sanych-wb-order-date-cohort-only
+  group: ${{ github.event_name == 'pull_request' && format('sanych-cohort-ci-{0}', github.event.pull_request.number) || 'sanych-wb-order-date-cohort-only' }}
   cancel-in-progress: false
 jobs:
+  test-publisher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline publisher timeout and retry-contract tests
+        run: python3 -m unittest discover -s wb_worker -p test_sanych_order_cohort_publish.py -v
   publish:
+    needs: test-publisher
     if: github.ref == 'refs/heads/mainggg' && (github.event_name == 'workflow_dispatch' || vars.SANYCH_ORDER_COHORT_AUTOSYNC == '1')
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@v4
         with:
