@@ -1,6 +1,10 @@
-name: WB private traffic daily, dry manual only
+name: WB private traffic daily, dry only
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ['WB traffic GitHub sync']
+    types: [completed]
+    branches: [mainggg]
 permissions:
   contents: read
 concurrency:
@@ -8,13 +12,22 @@ concurrency:
   cancel-in-progress: false
 jobs:
   private-receiver:
-    if: github.ref == 'refs/heads/mainggg'
+    if: >-
+      github.ref == 'refs/heads/mainggg' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.head_branch == 'mainggg' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout approved sender code
         uses: actions/checkout@v4
         with:
+          ref: 1947787fba6625607593325fa71ef2a32b0e3c9f
           persist-credentials: false
       - name: Checkout existing encrypted traffic snapshot
         uses: actions/checkout@v4
