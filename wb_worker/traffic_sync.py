@@ -237,6 +237,41 @@ def _public_status_summary(status):
     }
 
 
+def _partition_campaign_responses(requested, returned, confirmed_empty, unresolved):
+    """Distinguish returned IDs, proven no-statistics and unresolved omissions."""
+    required = {int(x) for x in requested}
+    groups = [list(map(int, x)) for x in (returned, confirmed_empty, unresolved)]
+    if any(len(x) != len(set(x)) for x in groups):
+        raise ValueError("Duplicate campaign ID in fullstats response accounting")
+    seen, empty, nulls = map(set, groups)
+    if not (seen | empty | nulls) <= required or seen & empty or seen & nulls or empty & nulls:
+        raise ValueError("Conflicting campaign ID in fullstats response accounting")
+    return required - seen - empty - nulls
+
+
+def _funnel_response_ids(batch, raw, day):
+    if not isinstance(raw, list):
+        raise ValueError("WB funnel response is not a list")
+    returned, closed = set(), set()
+    required = {int(x) for x in batch}
+    for item in raw:
+        nm = int(item["product"]["nmId"])
+        if nm not in required or nm in returned:
+            raise ValueError("Unexpected or duplicate funnel product")
+        returned.add(nm)
+        history = item.get("history")
+        if history is None:
+            history = []
+        if not isinstance(history, list):
+            raise ValueError("Invalid funnel history")
+        dates = [str(d["date"])[:10] for d in history]
+        if len(dates) != len(set(dates)):
+            raise ValueError("Duplicate funnel date for product")
+        if day in dates:
+            closed.add(nm)
+    return returned, closed
+
+
 def _campaign_scope_is_complete(store):
     if "business_scope_campaigns" in store:
         try:
@@ -247,7 +282,8 @@ def _campaign_scope_is_complete(store):
         return (store.get("business_scope_verified") is True
                 and missing == 0 and unexpected == 0)
     try:
-        return int(store.get("campaigns_with_null_payload") or 0) == 0
+        return (int(store.get("campaigns_with_null_payload") or 0) == 0
+                and int(store.get("campaigns_omitted_from_successful_payload") or 0) == 0)
     except (TypeError, ValueError):
         return False
 
@@ -550,6 +586,8 @@ async def sync_once():
             no_statistics_campaign_ids = []
             null_payload_campaign_ids = []
             campaign_status_index = {}
+            returned_campaign_ids = []
+            omitted_campaign_ids = set()
             ids = []
             try:
                 listing = await _request(client, token, "GET", PROMO + "/adv/v1/promotion/count")
@@ -563,8 +601,12 @@ async def sync_once():
                     raw = await _fullstats_batch(client, token, batch, begin, end,
                                                  no_statistics_campaign_ids,
                                                  null_payload_campaign_ids)
+                    returned_campaign_ids.extend(int(c["advertId"]) for c in raw)
                     _atomic_json(DATA_DIR / shop / f"fullstats_{start // 50}.json", raw)
                     shop_rows.extend(_stats_rows(shop, raw))
+                omitted_campaign_ids = _partition_campaign_responses(ids, returned_campaign_ids, no_statistics_campaign_ids, null_payload_campaign_ids)
+                state["campaigns_omitted_from_successful_payload"] = len(omitted_campaign_ids)
+                state["omitted_campaign_status_counts"] = _campaign_status_counts({campaign_id:campaign_status_index[campaign_id] for campaign_id in omitted_campaign_ids})
                 state["campaigns_without_period_statistics"] = len(no_statistics_campaign_ids)
                 if no_statistics_campaign_ids:
                     state["campaigns_without_period_statistics_sample"] = no_statistics_campaign_ids[:20]
@@ -630,7 +672,7 @@ async def sync_once():
                         scope_ids = set(active_scope_ids)
                         listed_ids = {int(value) for value in ids}
                         null_ids = {int(value) for value in null_payload_campaign_ids}
-                        missing_ids = (scope_ids - listed_ids) | (scope_ids & null_ids)
+                        missing_ids = (scope_ids - listed_ids) | (scope_ids & null_ids) | (scope_ids & omitted_campaign_ids)
                         observed_row_ids = {
                             int(row[2]) for row in shop_rows
                             if len(row) > 2 and str(row[2]).isdigit()
@@ -653,10 +695,8 @@ async def sync_once():
                             }
             elif shop == "aa":
                 state["business_scope_verified"] = False
-            elif null_payload_campaign_ids:
-                state["warnings"] = {
-                    "promotion": "WB returned an unresolved fullstats payload."
-                }
+            elif null_payload_campaign_ids or omitted_campaign_ids:
+                state.setdefault("warnings", {})["promotion"] = "WB returned unresolved or omitted fullstats campaign IDs; organic is unverified."
             if state.get("ok"):
                 ad_rows.extend(shop_rows)
                 state["ad_rows"] = len(shop_rows)
@@ -666,6 +706,8 @@ async def sync_once():
                 # catalog so organic-only products are included as well.
                 nm_ids = await _catalog_nm_ids(client, token)
                 shop_funnel = []
+                returned_funnel_ids, closed_day_ids = set(), set()
+                closed_day = (now.date() - timedelta(days=1)).isoformat()
                 for start in range(0, len(nm_ids), FUNNEL_BATCH_SIZE):
                     if start:
                         await asyncio.sleep(20)
@@ -675,8 +717,17 @@ async def sync_once():
                         json={"selectedPeriod": {"start": funnel_begin, "end": end},
                               "nmIds": nm_ids[start:start + FUNNEL_BATCH_SIZE],
                               "skipDeletedNm": True, "aggregationLevel": "day"})
+                    observed_ids, observed_closed = _funnel_response_ids(nm_ids[start:start + FUNNEL_BATCH_SIZE], raw, closed_day)
+                    if returned_funnel_ids & observed_ids:
+                        raise ValueError("Duplicate products across funnel batches")
+                    returned_funnel_ids.update(observed_ids)
+                    closed_day_ids.update(observed_closed)
                     _atomic_json(DATA_DIR / shop / f"funnel_{start // 20}.json", raw)
                     shop_funnel.extend(_funnel_rows(shop, raw))
+                state["funnel_missing_products"] = len(set(nm_ids) - returned_funnel_ids)
+                state["funnel_missing_closed_day_products"] = len(set(nm_ids) - closed_day_ids)
+                if state["funnel_missing_closed_day_products"]:
+                    state.setdefault("warnings", {})["funnel"] = "WB did not return the closed day for every requested product."
                 funnel_rows.extend(shop_funnel)
                 state["funnel_rows"] = len(shop_funnel)
                 state["funnel_nm_ids"] = len(nm_ids)
