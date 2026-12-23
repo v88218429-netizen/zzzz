@@ -1,4 +1,4 @@
-name: WB private traffic daily, dry only
+name: WB private traffic daily, verified snapshots
 on:
   workflow_dispatch:
     inputs:
@@ -46,7 +46,7 @@ jobs:
           STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
           WB_RX_ENDPOINT: ${{ secrets.WB_RX_ENDPOINT }}
           WB_RX_SECRET: ${{ secrets.WB_RX_SECRET }}
-          APPEND_PRIVATE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_private == true }}
+          APPEND_PRIVATE: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_private == true) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.repository.full_name == github.repository) }}
         shell: bash
         run: |
           set -euo pipefail
