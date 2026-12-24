@@ -49,6 +49,18 @@ class ReceiptContract(unittest.TestCase):
             self.collect([self.page([a]),self.page([],"changed")])
         with self.assertRaisesRegex(RuntimeError,"DUP_SRID"):
             self.collect([self.page([a]),self.page([a])])
+    def test_terminal_empty_missing_echo_only_after_established_snapshot(self):
+        a=self.row("hidden-A","2026-12-23T11:00:00+03:00")
+        terminal={"data":{"currency":"RUB","orders":[]}}
+        out,calls=self.collect([self.page([a]),terminal])
+        self.assertEqual(out["receipt_count"],1)
+        self.assertEqual(calls[-1]["pagination"]["snapshotTime"],"opaque:snapshot:example")
+        with self.assertRaisesRegex(RuntimeError,"SNAPSHOT_SCHEMA"):
+            self.collect([terminal])
+        with self.assertRaisesRegex(RuntimeError,"SNAPSHOT_SCHEMA"):
+            self.collect([self.page([a]),{"data":{"currency":"RUB","orders":[self.row("b","2026-12-22T11:00:00+03:00")]}}])
+        with self.assertRaisesRegex(RuntimeError,"SNAPSHOT_CHANGED"):
+            self.collect([self.page([a]),self.page([],"changed")])
     def test_naive_date_or_missing_receipt_id_rejected(self):
         for row,err in [(self.row("a","2026-12-23T11:00:00"),"UPDATED_TIME"),
                         (self.row(None,"2026-12-23T11:00:00+03:00"),"SRID"),
