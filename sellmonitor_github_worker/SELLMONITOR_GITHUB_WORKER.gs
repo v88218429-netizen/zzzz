@@ -11563,11 +11563,17 @@ function ozRcInitialGrant_(p,b,meta,now){
     &&ozRcInt_(g.max_rows)&&g.max_rows>0&&g.max_rows<=1200,'PRIVATE_MANIFEST_SCOPE');
   var issued=Date.parse(g.issued_at),expires=Date.parse(g.expires_at);
   ozRcNeed_(isFinite(issued)&&isFinite(expires)&&issued<=now&&now<expires&&expires-issued<=30*60000,'PRIVATE_MANIFEST_EXPIRED');
+  ozRcNeed_(Date.parse(p.ts)>=issued-5*60000&&now-Date.parse(p.ts)<=15*60000,'PRIVATE_MANIFEST_STALE_SOURCE');
   if(p.mode==='COMPACT_LIVE')ozRcNeed_(b.initial_apply_permit_id===g.permit_id,'PRIVATE_MANIFEST_PERMIT');
   if(g.state==='CONSUMED')ozRcNeed_(g.consumed_digest===p.digest,'PRIVATE_MANIFEST_CONSUMED');
   return {key,props,g};
 }
+function ozRcInitialManifestUnchanged_(grant){
+  var current;try{current=JSON.parse(grant.props.getProperty(grant.key)||'null');}catch(e){throw Error('OZON_RC_PRIVATE_MANIFEST_CHANGED');}
+  ozRcNeed_(JSON.stringify(current)===JSON.stringify(grant.g),'PRIVATE_MANIFEST_CHANGED');
+}
 function ozRcInitialConsume_(grant,digest){
+  ozRcInitialManifestUnchanged_(grant);
   if(grant.g.state==='CONSUMED')return;
   // Atomic native append followed by exact readback precedes consumption.
   // If property write fails after native append, a retry can only validate
@@ -11648,14 +11654,25 @@ function ozRcPublish_(b){
     }
     ozRcNeed_(grant&&grant.g.state==='AUTHORIZED'&&initial&&newRows<=grant.g.max_rows,'PRIVATE_MANIFEST_INITIAL_SCOPE');
     ozRcNeed_(b.preflight_sha256===preflight&&b.preflight_new_rows===newRows,'PRIVATE_PREFLIGHT_CHANGED');
+    // Re-read target metadata and the exact still-authorized private grant before
+    // the one atomic append. Source tabs must still be absent and plan identical.
+    var freshMeta=Sheets.Spreadsheets.get(p.cfg.id,{fields:'spreadsheetId,properties(title),sheets(properties(sheetId,title,gridProperties))'});
+    ozRcNeed_(freshMeta.spreadsheetId===p.cfg.id&&ozRcNativePreflight_(p,freshMeta,staged,newRows,cells)===preflight,'PRIVATE_PREFLIGHT_CHANGED');
+    ozRcInitialManifestUnchanged_(grant);
+    ozRcNeed_(Date.now()<Date.parse(grant.g.expires_at),'PRIVATE_MANIFEST_EXPIRED');
     // One atomic Advanced Sheets request; append only, no archive or visible
-    // RNP cells changed, no prior snapshot deleted or overwritten.
-    if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},p.cfg.id);
-    var got=Sheets.Spreadsheets.Values.batchGet(p.cfg.id,{ranges:checks.map(x=>x.range),valueRenderOption:'UNFORMATTED_VALUE'}).valueRanges||[];
-    ozRcNeed_(got.length===checks.length,'READBACK_COUNT');
-    checks.forEach((x,i)=>ozRcNeed_(ozRcEqual_(got[i].values||[],x.expected,-1,false),'NATIVE_READBACK'));
+    // RNP cells changed, no prior snapshot deleted or overwritten. A lost
+    // response is not a reason to resend blindly: attempt exact native readback.
+    var ambiguous=false;
+    try{if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},p.cfg.id);}
+    catch(e){ambiguous=true;}
+    try{
+      var got=Sheets.Spreadsheets.Values.batchGet(p.cfg.id,{ranges:checks.map(x=>x.range),valueRenderOption:'UNFORMATTED_VALUE'}).valueRanges||[];
+      ozRcNeed_(got.length===checks.length,'READBACK_COUNT');
+      checks.forEach((x,i)=>ozRcNeed_(ozRcEqual_(got[i].values||[],x.expected,-1,false),'NATIVE_READBACK'));
+    }catch(e){throw Error(ambiguous?'OZON_RC_NATIVE_COMMIT_UNVERIFIED':'OZON_RC_NATIVE_READBACK_UNVERIFIED');}
     ozRcInitialConsume_(grant,p.digest);
-    return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:false,idempotent:false,readback:true,new_rows:newRows,native_writes:newRows,source_digest:p.digest};
+    return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:false,idempotent:false,readback:true,new_rows:newRows,native_writes:newRows,source_digest:p.digest,ambiguous_native_response_verified:ambiguous};
   });
 }
 // END OZON_RECEIPT_COHORT_AGGREGATE_V1
