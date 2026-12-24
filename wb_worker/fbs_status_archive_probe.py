@@ -23,7 +23,8 @@ def scan():
             seen.add(oid)
         for row in p["candidates"]:
             # Fail closed if deployed endpoint ignores archive_only.
-            day=dt.date.fromisoformat(row["created_day"])
+            try: day=dt.date.fromisoformat(row["created_day"])
+            except (KeyError,TypeError,ValueError): raise RuntimeError("FBS_ARCHIVE_CANDIDATE_SCHEMA") from None
             candidates.append({"id":str(row["id"]),"day":day})
         total+=int(p["archive_required"])
         nxt=p.get("next_row")
@@ -31,6 +32,7 @@ def scan():
         if not isinstance(nxt,int) or nxt<=cursor: raise RuntimeError("FBS_ARCHIVE_CURSOR")
         cursor=nxt
     else: raise RuntimeError("FBS_ARCHIVE_PAGE_LIMIT")
+    if len(candidates)!=total: raise RuntimeError("FBS_ARCHIVE_CANDIDATE_COUNT")
     candidates=[x for x in candidates if x["id"] not in dup]
     if len(candidates)>total or len(candidates)>1000: raise RuntimeError("FBS_ARCHIVE_SCOPE_LIMIT")
     print("FBS_ARCHIVE_SCAN="+json.dumps({"client":poll.CLIENT,"archive_candidates":len(candidates),"duplicate_ids_excluded":total-len(candidates)}),flush=True)
@@ -75,7 +77,8 @@ def collect(candidates,get_page):
                 if oid not in target: continue
                 if oid in seen: raise RuntimeError("FBS_ARCHIVE_DUPLICATE_TARGET")
                 seen.add(oid);returned+=1
-                created=dt.datetime.fromisoformat(str(record["createdAt"]).replace("Z","+00:00"))
+                try: created=dt.datetime.fromisoformat(str(record["createdAt"]).replace("Z","+00:00"))
+                except (KeyError,TypeError,ValueError): raise RuntimeError("FBS_ARCHIVE_CREATED_SCHEMA") from None
                 if created.tzinfo is None: raise RuntimeError("FBS_ARCHIVE_DATE_ZONE")
                 day=created.astimezone(dt.timezone(dt.timedelta(hours=3))).date()
                 if target[oid]!=day:
