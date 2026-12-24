@@ -41,3 +41,13 @@ test("new integrated deploy only runs its own offline proof; normal deploy keeps
  assert.deepEqual(selected("normal"),["wb-current-funnel-light.yml"]);
  assert.deepEqual(selected("[fbs-capacity-guard-only]"),[]);
 });
+
+test("runtime downstream smoke only uses successful trusted default runtime; manual unchanged",()=>{
+ for(const file of ["wb-ai-manager-production-smoke.yml","wb-sheets-bridge-smoke.yml"]){const gate=expr(file,"smoke");
+   assert.equal(evalGate(gate,"workflow_dispatch","normal"),true,file+" manual");
+   for(const event of ["push","schedule","workflow_dispatch"])assert.equal(evalGate(gate,"workflow_run","normal",{runEvent:event}),true,file+" trusted "+event);
+   for(const conclusion of ["failure","cancelled","skipped","neutral","timed_out","action_required","stale"])assert.equal(evalGate(gate,"workflow_run","normal",{conclusion}),false,file+" "+conclusion);
+   for(const opt of [{branch:"other"},{headRepo:"outside/other"},{sourceRepo:"outside/other"}])assert.equal(evalGate(gate,"workflow_run","normal",opt),false,file+" "+JSON.stringify(opt));
+   for(const marker of ["[skip-wb-runtime]","[ozon-sku-accrual-private-probe-readonly]","[integrated-native-readonly-probes]","[fbs-capacity-guard-only]"])assert.equal(evalGate(gate,"workflow_run",marker),false,file+" "+marker);
+ }
+});
