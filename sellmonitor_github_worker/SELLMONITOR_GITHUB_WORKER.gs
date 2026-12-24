@@ -8619,6 +8619,9 @@ function doPost(e) {
       });
     }
 
+    // Authenticated, exact own Light orders timestamp only; no native writes or trigger changes.
+    if (action === 'ozon_light_orders_freshness_probe') return sellmonitorGithubWebJson_(ozLightOrdersFreshnessProbe_(body));
+
     if (action === 'health') {
       return sellmonitorGithubWebJson_({
         ok: true,
@@ -11140,3 +11143,66 @@ function fbsWdDispatch_(action,b){
   throw Error('FBS_WATCHDOG_ROUTE');
 }
 // END FBS_STATUS_NATIVE_WATCHDOG_V1
+
+
+// BEGIN OZON_LIGHT_ORDERS_FRESHNESS_PROBE_V1
+function ozLightOrdersFreshnessProbe_(body) {
+  // Existing sellmonitorGithubWebAuth_ has already validated this action.
+  // Never accept a spreadsheet locator, raw range, account ID, date or write mode.
+  var action='ozon_light_orders_freshness_probe',c=body&&body.target_cabinet;
+  var fail=function(code){return {ok:false,action:action,error:code};};
+  if(typeof c!=='string'||!['1','2'].includes(c)||!body||body.action!==action||
+     Object.keys(body).some(function(k){return !['token','key','action','target_cabinet'].includes(k);}))return fail('OZON_FRESHNESS_SCOPE');
+  var cfg=SMC_OZON_LIGHT_V1[c],now=new Date(),today=Utilities.formatDate(now,'Europe/Moscow','yyyy-MM-dd');
+  var head=['Дата','Заказы','Отправления','Штук','SKU','Строки','Статус','Срез UTC','Сумма заказов, ₽ (полное покрытие)','Единиц с подтверждённой ценой','Строк с полной ценой','Покрытие суммы','Срез цены UTC'];
+  function key(v){
+    if(v instanceof Date&&!isNaN(v.getTime()))return Utilities.formatDate(v,'Europe/Moscow','yyyy-MM-dd');
+    if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v+'T00:00:00Z'))||new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v)return '';
+    return v;
+  }
+  function stamp(v){
+    var d;
+    if(v instanceof Date)d=v;
+    else if(typeof v==='string'&&/(Z|[+-]\d\d:\d\d)$/.test(v))d=new Date(v);
+    else return null;
+    if(!Number.isFinite(d.getTime())||d.getTime()>now.getTime()+60000)return null;
+    return d;
+  }
+  try{
+    if(!cfg||!cfg.id)return fail('OZON_FRESHNESS_TARGET');
+    var ss=SpreadsheetApp.openById(cfg.id);
+    if(ss.getId()!==cfg.id)return fail('OZON_FRESHNESS_TARGET');
+    var sh=ss.getSheetByName('API_Заказы_магазин');
+    if(!sh||sh.getMaxColumns()<head.length)return fail('OZON_FRESHNESS_SCHEMA');
+    if(JSON.stringify(sh.getRange(1,1,1,head.length).getValues()[0])!==JSON.stringify(head))return fail('OZON_FRESHNESS_HEADER');
+    var last=sh.getLastRow();
+    if(!Number.isInteger(last)||last<1||last>2000)return fail('OZON_FRESHNESS_BOUNDS');
+    var seen=new Set(),at=0;
+    // Read keys only, never order quantities, prices, sales or individual postings.
+    if(last>1){
+      var keys=sh.getRange(2,1,last-1,1).getValues();
+      if(keys.length!==last-1)return fail('OZON_FRESHNESS_READ');
+      for(var i=0;i<keys.length;i++){
+        var raw=keys[i][0];if(raw===''||raw===null)return fail('OZON_FRESHNESS_BAD_AXIS');
+        var k=key(raw);
+        if(!k||k>today||seen.has(k))return fail('OZON_FRESHNESS_BAD_AXIS');
+        seen.add(k);if(k===today)at=i+2;
+      }
+    }
+    var out={ok:true,action:action,target:'LIGHT',cabinet:c,today:today,native_readback:true,
+      checked_at:now.toISOString(),row_found:!!at,state:'TODAY_ROW_MISSING',observed_at:null,price_state:null,price_observed_at:null};
+    if(!at)return out;
+    var state=sh.getRange(at,7,1,2).getValues()[0],price=sh.getRange(at,12,1,2).getValues()[0],d=stamp(state[1]);
+    if(!['CURRENT','ABSENT_IN_COMPLETE_EXPORT'].includes(state[0])||!d||Utilities.formatDate(d,'Europe/Moscow','yyyy-MM-dd')!==today)return fail('OZON_FRESHNESS_CURRENT_ROW');
+    var priceState=price[0],pd=price[1]===''||price[1]===null?null:stamp(price[1]);
+    if(!['COMPLETE_RUB','PARTIAL_RUB','LEGACY_V2','ABSENT_PRICE'].includes(priceState))return fail('OZON_FRESHNESS_PRICE_STATUS');
+    if((priceState==='LEGACY_V2'&&price[1]!==''&&price[1]!==null)||
+       (priceState!=='LEGACY_V2'&&!pd)||(pd&&pd.getTime()>d.getTime()+60000))return fail('OZON_FRESHNESS_PRICE_STAMP');
+    // Verify the exact same key/stamp again to reject a concurrently moving row.
+    var again=sh.getRange(at,7,1,2).getValues()[0],againDate=stamp(again[1]);
+    if(key(sh.getRange(at,1,1,1).getValues()[0][0])!==today||again[0]!==state[0]||!againDate||againDate.getTime()!==d.getTime())return fail('OZON_FRESHNESS_CHANGED_DURING_READ');
+    out.state=state[0];out.observed_at=d.toISOString();out.price_state=priceState;out.price_observed_at=pd?pd.toISOString():null;
+    return out;
+  }catch(e){return fail('OZON_FRESHNESS_NATIVE_READ_FAILED');} // No raw exception/IDs in public response.
+}
+// END OZON_LIGHT_ORDERS_FRESHNESS_PROBE_V1
