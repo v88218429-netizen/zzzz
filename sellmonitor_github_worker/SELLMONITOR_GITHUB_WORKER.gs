@@ -11786,6 +11786,11 @@ function ozaOrdersPreflight_(p,loaded){
     controlId=2026122498;while(loaded.ids.has(controlId)&&controlId<2026122598)controlId++;if(loaded.ids.has(controlId))ozaFail_('CONTROL_ID');
     create={addSheet:{properties:{sheetId:controlId,title:OZA_V1.control,hidden:true,gridProperties:{rowCount:32,columnCount:OZA_V1.head.length,frozenRowCount:1}}}};
   }
+  // Merge only contiguous changed rectangles with identical width/columns.
+  // Never bridge an unchanged/formula cell to reduce request count.
+  blocks.sort((a,b)=>a.name.localeCompare(b.name)||a.col-b.col||a.values[0].length-b.values[0].length||a.row-b.row);
+  let merged=[];blocks.forEach(b=>{let last=merged[merged.length-1];if(last&&last.name===b.name&&last.col===b.col&&last.values[0].length===b.values[0].length&&last.row+last.values.length===b.row)last.values.push(...b.values);else merged.push({name:b.name,row:b.row,col:b.col,values:b.values.slice()});});
+  blocks.splice(0,blocks.length,...merged);
   let witnessMatch=!!prior&&ozaRowEq_(prior,witness,OZA_V1.head.length);
   if(prior&&prior[3]===p.ts&&prior[4]===p.source&&!witnessMatch)ozaFail_('WITNESS_DIGEST_CONFLICT');
   if(witnessMatch&&blocks.length)ozaFail_('WITNESS_NATIVE_CONFLICT');
@@ -11810,10 +11815,9 @@ function ozaReadback_(plan,loaded){
     let part=plan.readBlocks.slice(off,off+80),filters=part.map(b=>({gridRange:{sheetId:b.name===OZA_V1.control?plan.controlId:loaded.tables.get(b.name).meta.sheetId,startRowIndex:b.row-1,endRowIndex:b.row-1+b.values.length,startColumnIndex:b.col-1,endColumnIndex:b.col-1+b.values[0].length}}));
     let out=Sheets.Spreadsheets.Values.batchGetByDataFilter({dataFilters:filters,valueRenderOption:'UNFORMATTED_VALUE',majorDimension:'ROWS'},plan.id);
     let vr=out&&out.valueRanges;if(!Array.isArray(vr)||vr.length!==part.length)ozaFail_('READBACK_COUNT');
-    part.forEach((b,i)=>{let x=vr[i],f=x.dataFilters&&x.dataFilters[0]&&x.dataFilters[0].gridRange;if(JSON.stringify(f)!==JSON.stringify(filters[i].gridRange)) {
-      // Google may reorder grid-range object keys; compare explicit coordinates.
-      let q=filters[i].gridRange;if(!f||Object.keys(q).some(k=>f[k]!==q[k]))ozaFail_('READBACK_SCOPE');
-    }let rows=x.valueRange&&x.valueRange.values||[];if(b.values.some((row,j)=>!ozaRowEq_(rows[j],row,row.length)))ozaFail_('READBACK_VALUE');});
+    let key=f=>JSON.stringify([f.sheetId,f.startRowIndex||0,f.endRowIndex,f.startColumnIndex||0,f.endColumnIndex]),mapped=new Map();
+    vr.forEach(x=>{let fs=x.dataFilters;if(!Array.isArray(fs)||fs.length!==1||!fs[0].gridRange)ozaFail_('READBACK_SCOPE');let k=key(fs[0].gridRange);if(mapped.has(k))ozaFail_('READBACK_DUPLICATE');mapped.set(k,x.valueRange&&x.valueRange.values||[]);});
+    part.forEach((b,i)=>{let rows=mapped.get(key(filters[i].gridRange));if(!rows||b.values.some((row,j)=>!ozaRowEq_(rows[j],row,row.length)))ozaFail_('READBACK_VALUE');});
   }
   return true;
 }
