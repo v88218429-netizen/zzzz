@@ -9995,10 +9995,18 @@ function wbCurrentOpsPayload_(body, now, today) {
     v.forEach(function(x,j){ wbCurrentOpsNeed_(typeof x==='number'&&isFinite(x)&&x>=0&&(j===1||Math.floor(x)===x),'WB_CURRENT_NUMERIC'); });
     rows[k]=v;
   });
+  var metadata=Object.create(null);
+  wbCurrentOpsNeed_(Array.isArray(body.metadata)&&body.metadata.length===Object.keys(observed).length,'WB_CURRENT_METADATA_SIZE');
+  body.metadata.forEach(function(r){
+    wbCurrentOpsNeed_(Array.isArray(r)&&r.length===3,'WB_CURRENT_METADATA');
+    var k=wbCurrentOpsId_(r[0]);wbCurrentOpsNeed_(observed[k]&&!metadata[k],'WB_CURRENT_METADATA_DUP_OR_FOREIGN');
+    wbCurrentOpsNeed_(typeof r[1]==='string'&&r[1].length<=500&&typeof r[2]==='string'&&r[2].length<=500,'WB_CURRENT_METADATA_TEXT');
+    metadata[k]=r.slice(1).map(function(v){return /^[=+@-]/.test(v)?"'"+v:v;});
+  });
   var union=Object.assign({},catalog,observed), count=Object.keys(rows).length, requested=Object.keys(union).length;
   var full=count===requested&&Object.keys(catalog).every(function(k){return !!observed[k];});
   var coverage=(full?'Весь ассортимент API':'Наблюдаемая сумма, неполное покрытие')+' · '+count+'/'+requested+' SKU · текущий день';
-  return {alias:alias,day:day,stamp:stamp,probe:body.probe,catalog:catalog,observed:observed,rows:rows,count:count,requested:requested,full:full,coverage:coverage};
+  return {alias:alias,day:day,stamp:stamp,probe:body.probe,catalog:catalog,observed:observed,rows:rows,metadata:metadata,union:union,count:count,requested:requested,full:full,coverage:coverage};
 }
 function wbCurrentOpsKnown_(sheet) {
   wbCurrentOpsNeed_(sheet&&sheet.getName()==='01_Дни','WB_CURRENT_RNP_TAB');
@@ -10065,7 +10073,9 @@ function wbCurrentOpsViewPlan_(values,state,known,capacity) {
 }
 function wbCurrentOpsEqual_(a,b) {
   if(typeof a==='number'&&typeof b==='number')return Math.abs(a-b)<1e-8;
-  return String(a==null?'':a)===String(b==null?'':b);
+  if(a instanceof Date&&typeof b==='string'&&isFinite(Date.parse(b))) return a.getTime()===Date.parse(b);
+  var x=String(a==null?'':a), y=String(b==null?'':b);
+  return x===y||(y.charAt(0)==="'"&&x===y.slice(1));
 }
 function wbCurrentOpsReadback_(actual,expected,dayAt) {
   wbCurrentOpsNeed_(actual.length===expected.length,'WB_CURRENT_READBACK_WIDTH');
@@ -10092,7 +10102,8 @@ function sellmonitorGithubPublishWbCurrentOps_(body) {
     wbCurrentOpsNeed_(view&&view.getLastRow()>=4,'WB_CURRENT_VIEW_MISSING');
     var plan=wbCurrentOpsViewPlan_(view.getRange(1,1,view.getLastRow(),19).getValues(),state,known,view.getMaxRows());
     var source=book.getSheetByName('119_WB_Текущий_API');
-    var rawHeaders=['Дата','Кабинет','nmId','Заказы ВБ, шт','Заказы ВБ, ₽','Переходы','Корзины','Наблюдение МСК','Покрытие','Источник'];
+    var rawHeaders=['Дата','Кабинет','nmId','Артикул WB','Название WB','Заказы ВБ, шт','Заказы ВБ, ₽','Переходы','Корзины',
+      'Последнее наблюдение МСК','Проверка МСК','Каталог цен ожидает SKU','Воронка вернула SKU','Свежие показатели','Есть в РНП','Покрытие','Источник'];
     var rawIndex=Object.create(null), rawLast=1;
     if(source){
       wbCurrentOpsNeed_(source.getLastRow()>=1&&JSON.stringify(source.getRange(1,1,1,rawHeaders.length).getValues()[0])===JSON.stringify(rawHeaders),'WB_CURRENT_RAW_HEADER');
@@ -10101,37 +10112,47 @@ function sellmonitorGithubPublishWbCurrentOps_(body) {
         if(wbCurrentOpsDay_(r[0])!==state.day)return;
         wbCurrentOpsNeed_(String(r[1])===state.alias,'WB_CURRENT_RAW_SCOPE');
         var k=wbCurrentOpsId_(r[2]);wbCurrentOpsNeed_(!rawIndex[k],'WB_CURRENT_RAW_DUP');
-        var ts=r[7] instanceof Date?r[7].getTime():Date.parse(String(r[7]));
+        var ts=r[10] instanceof Date?r[10].getTime():Date.parse(String(r[10]));
         wbCurrentOpsNeed_(isFinite(ts)&&ts<=Date.parse(state.stamp),'WB_CURRENT_RAW_NEWER');
-        rawIndex[k]=i+2;
+        rawIndex[k]={r:i+2,row:r};
       });
     }
-    var rawWrites=Object.keys(state.rows).map(function(k){
-      return {r:rawIndex[k]||++rawLast,row:[state.day,state.alias,Number(k)].concat(state.rows[k],[state.stamp,state.coverage,'WB_ANALYTICS_PRODUCTS_PERIOD_V1'])};
+    var rawWrites=Object.keys(state.union).map(function(k){
+      var prev=rawIndex[k], prior=prev?prev.row:[], names=state.metadata[k]||[prior[3]||'',prior[4]||''];
+      // For missing current metrics keep the older observation explicitly dated; never invent zero.
+      var fresh=!!state.rows[k], metrics=fresh?state.rows[k]:(prev?prior.slice(5,9):['','','','']);
+      var observedAt=fresh?state.stamp:(prior[9]||'');
+      return {r:prev?prev.r:++rawLast,row:[state.day,state.alias,Number(k),names[0],names[1]].concat(metrics,
+        [observedAt,state.stamp,!!state.catalog[k],!!state.observed[k],fresh,!!known[k],state.coverage,'WB_ANALYTICS_PRODUCTS_PERIOD_V1'])};
     });
+    function writeGroups(sheet,writes,col,project,dayAt) {
+      var sorted=writes.slice().sort(function(a,b){return a.r-b.r;}), groups=[];
+      sorted.forEach(function(w){
+        var group=groups[groups.length-1];
+        if(!group||group.start+group.rows.length!==w.r){group={start:w.r,rows:[]};groups.push(group);}
+        group.rows.push(project(w));
+      });
+      groups.forEach(function(g){sheet.getRange(g.start,col,g.rows.length,g.rows[0].length).setValues(g.rows);});
+      SpreadsheetApp.flush();
+      groups.forEach(function(g){
+        var back=sheet.getRange(g.start,col,g.rows.length,g.rows[0].length).getValues();
+        g.rows.forEach(function(row,i){wbCurrentOpsReadback_(back[i],row,dayAt);});
+      });
+    }
     if(!state.probe){
       if(!source){
         source=book.insertSheet('119_WB_Текущий_API');
+        if(source.getMaxColumns()<rawHeaders.length)source.insertColumnsAfter(source.getMaxColumns(),rawHeaders.length-source.getMaxColumns());
         source.getRange(1,1,1,rawHeaders.length).setValues([rawHeaders]); source.hideSheet();
       }
       if(rawLast>source.getMaxRows())source.insertRowsAfter(source.getMaxRows(),rawLast-source.getMaxRows());
-      rawWrites.forEach(function(w){source.getRange(w.r,1,1,rawHeaders.length).setValues([w.row]);});
-      SpreadsheetApp.flush();
-      rawWrites.forEach(function(w){wbCurrentOpsReadback_(source.getRange(w.r,1,1,rawHeaders.length).getValues()[0],w.row,0);});
-      plan.work.forEach(function(w){
-        if(w.head)view.getRange(w.r,1,1,7).setValues([w.head.concat(w.values)]);
-        else view.getRange(w.r,4,1,4).setValues([w.values]);
-        view.getRange(w.r,19).setValue(w.status);
-      });
-      SpreadsheetApp.flush();
-      plan.work.forEach(function(w){
-        wbCurrentOpsReadback_(view.getRange(w.r,4,1,4).getValues()[0],w.values,-1);
-        wbCurrentOpsReadback_(view.getRange(w.r,19,1,1).getValues()[0],[w.status],-1);
-        if(w.head)wbCurrentOpsReadback_(view.getRange(w.r,1,1,3).getValues()[0],w.head,0);
-      });
+      writeGroups(source,rawWrites,1,function(w){return w.row;},0);
+      writeGroups(view,plan.work.filter(function(w){return !!w.head;}),1,function(w){return w.head.concat(w.values);},0);
+      writeGroups(view,plan.work.filter(function(w){return !w.head;}),4,function(w){return w.values;},-1);
+      writeGroups(view,plan.work,19,function(w){return [w.status];},-1);
     }
     return {ok:true,action:'publish_wb_current_ops',alias:state.alias,day:state.day,observed_at:state.stamp,probe:state.probe,
-      source_rows:state.count,requested:state.requested,matched:plan.matched,full:state.full,readback:!state.probe};
+      source_rows:state.count,requested:state.requested,matched:plan.matched,raw_rows:rawWrites.length,full:state.full,readback:!state.probe};
   } finally {if(lock)try{lock.releaseLock();}catch(ignored){}}
 }
 // WB_CURRENT_OPS_V1_END
