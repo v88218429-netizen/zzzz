@@ -1,0 +1,36 @@
+name: WB receipt prefix private aggregate probe
+on:
+  workflow_run:
+    workflows: ["Sellmonitor GitHub worker deploy"]
+    types: [completed]
+    branches: [mainggg]
+permissions:
+  contents: read
+jobs:
+  source:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[wb-receipt-prefix-aggregate-probe]') }}
+    name: "Receipt source ${{ matrix.account }}"
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        account: [ap, aa, yv]
+    concurrency:
+      group: wb-receipt-read-only-${{ matrix.account }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WB_RECEIPT_ACCOUNT: ${{ matrix.account }}
+      WB_API_TOKEN_AP: ${{ matrix.account == 'ap' && secrets.WB_API_TOKEN_AP || '' }}
+      WB_API_TOKEN_AA: ${{ matrix.account == 'aa' && secrets.WB_API_TOKEN_AA || '' }}
+      WB_API_TOKEN_YV: ${{ matrix.account == 'yv' && secrets.WB_API_TOKEN_YV || '' }}
+      GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - run: python3 -m pip install --disable-pip-version-check httpx
+      - name: Verify private aggregate target and append plan without writes
+        run: python3 wb_worker/wb_private_receipt_prefix_aggregate_probe.py
