@@ -81,4 +81,27 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(httpx.HTTPStatusError):
                 await m.read_json(client,"synthetic","GET","https://example.invalid")
         self.assertEqual(client.request.await_count,1)
+class LeaseRetryTests(unittest.TestCase):
+    def fresh_source(self):
+        stamp=datetime.now(m.MOS)
+        return {"day":stamp.date().isoformat(),"observed":stamp.isoformat()}
+    def test_only_prewrite_busy_retried(self):
+        from unittest.mock import patch
+        with patch.object(m,"bridge",side_effect=[ValueError("WB_CURRENT_BUSY"),ValueError("WB_CURRENT_BUSY"),{"ok":True}]) as b, patch.object(m.time,"sleep") as sleep:
+            self.assertEqual(m.bridge_retry("aa",self.fresh_source(),False),{"ok":True})
+            self.assertEqual(b.call_count,3)
+            self.assertEqual([x.args[0] for x in sleep.call_args_list],[10,20])
+    def test_uncertain_write_or_schema_not_retried(self):
+        from unittest.mock import patch
+        for err in (ValueError("WB_CURRENT_READBACK_CELL"),ValueError("WB_CURRENT_VIEW_HEADER"),TimeoutError()):
+            with patch.object(m,"bridge",side_effect=err) as b, patch.object(m.time,"sleep"):
+                with self.assertRaises(type(err)): m.bridge_retry("aa",self.fresh_source(),False)
+                self.assertEqual(b.call_count,1)
+    def test_stale_not_sent(self):
+        from unittest.mock import patch
+        stale=datetime.now(m.MOS)-m.timedelta(minutes=21)
+        with patch.object(m,"bridge") as b:
+            with self.assertRaisesRegex(ValueError,"SOURCE_STALE"):
+                m.bridge_retry("aa",{"day":stale.date().isoformat(),"observed":stale.isoformat()},False)
+            b.assert_not_called()
 if __name__=="__main__": unittest.main()

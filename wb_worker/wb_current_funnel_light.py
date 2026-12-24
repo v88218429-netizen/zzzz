@@ -3,7 +3,7 @@ No business figures, credentials, spreadsheet IDs or HTTP bodies in logs.
 Manual dry run default: an explicit --apply is required for a native write.
 """
 from __future__ import annotations
-import argparse, asyncio, json, os, re, sys, urllib.parse, urllib.error, urllib.request
+import argparse, asyncio, json, os, re, sys, urllib.parse, urllib.error, urllib.request, time
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -225,7 +225,7 @@ BRIDGE_CODES={"WB_CURRENT_"+s for s in (
     "METADATA_SIZE METADATA METADATA_DUP_OR_FOREIGN METADATA_TEXT RNP_TAB DUP_RNP_SKU EMPTY_RNP "
     "ACCOUNT_SCOPE OTHER_ACCOUNT NEWER_EXISTS VIEW_HEADER DUP_VIEW STORE_ROW NO_MATCHED "
     "UNVERSIONED_OR_NEWER VIEW_CAPACITY READBACK_WIDTH READBACK_CELL BUSY DESTINATION "
-    "VIEW_MISSING RAW_HEADER RAW_SCOPE RAW_DUP RAW_NEWER").split()}
+    "VIEW_MISSING RAW_HEADER RAW_SCOPE RAW_DUP RAW_NEWER GRID_INPUT GRID_LIMIT VIEW_CAPACITY_LIMIT").split()}
 def bridge_code(raw):
     # GAS returns the error stack. Extract only a predefined code; never log raw content.
     for code in re.findall(r"\bWB_CURRENT_[A-Z_]{1,60}\b",str(raw)):
@@ -256,6 +256,21 @@ def bridge(alias,source,probe):
          result["matched"]>0 and result.get("readback") is (not probe),"BRIDGE_READBACK_MISMATCH")
     return result
 
+def bridge_retry(alias, source, probe):
+    # A busy lease is a proven pre-write rejection. Never retry transport, schema,
+    # readback, freshness failures, or any outcome that might have written cells.
+    stamp=datetime.fromisoformat(source["observed"])
+    for delay in (0,10,20,40,80):
+        now=datetime.now(MOS)
+        need(source["day"]==now.date().isoformat() and timedelta(0)<=now-stamp<=timedelta(minutes=20)-timedelta(seconds=delay),"SOURCE_STALE")
+        if delay: time.sleep(delay)
+        try:
+            return bridge(alias,source,probe)
+        except ValueError as exc:
+            if str(exc)!="WB_CURRENT_BUSY" or delay==80: raise
+            print(f"WB_CURRENT_{alias.upper()}_LEASE_BUSY_RETRY",flush=True)
+    raise ValueError("WB_CURRENT_BUSY")
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--apply", action="store_true")
@@ -274,7 +289,7 @@ def main():
             # Read-only source verification never returns or logs business rows.
             print(f"WB_CURRENT_{alias.upper()}_SOURCE_ONLY=PASS coverage={len(source['rows'])}/{len(source['catalog'])}",flush=True)
             if args.source_only: continue
-            result=bridge(alias,source,probe=not args.apply)
+            result=bridge_retry(alias,source,probe=not args.apply)
             print(f"WB_CURRENT_{alias.upper()}_{'READBACK' if args.apply else 'PROBE'}=PASS scope={result['matched']} coverage={result['source_rows']}/{result['requested']}",flush=True)
         except Exception as exc:
             print(f"WB_CURRENT_{alias.upper()}_BLOCKED={safe_error(exc)}",flush=True)
