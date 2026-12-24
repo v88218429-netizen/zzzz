@@ -220,6 +220,18 @@ def safe_error(exc):
     if isinstance(exc,ValueError) and re.fullmatch(r"[A-Z_]{1,60}",str(exc)): return str(exc)
     return type(exc).__name__
 
+BRIDGE_CODES={"WB_CURRENT_"+s for s in (
+    "SKU CATALOG DUP_CATALOG SCOPE DATE STALE MODE ROWS ROW_WIDTH DUP_OR_FOREIGN NUMERIC "
+    "METADATA_SIZE METADATA METADATA_DUP_OR_FOREIGN METADATA_TEXT RNP_TAB DUP_RNP_SKU EMPTY_RNP "
+    "ACCOUNT_SCOPE OTHER_ACCOUNT NEWER_EXISTS VIEW_HEADER DUP_VIEW STORE_ROW NO_MATCHED "
+    "UNVERSIONED_OR_NEWER VIEW_CAPACITY READBACK_WIDTH READBACK_CELL BUSY DESTINATION "
+    "VIEW_MISSING RAW_HEADER RAW_SCOPE RAW_DUP RAW_NEWER").split()}
+def bridge_code(raw):
+    # GAS returns the error stack. Extract only a predefined code; never log raw content.
+    for code in re.findall(r"\bWB_CURRENT_[A-Z_]{1,60}\b",str(raw)):
+        if code in BRIDGE_CODES: return code
+    return "BRIDGE_REJECTED"
+
 def bridge(alias,source,probe):
     deployment=os.environ.get("WEBAPP_DEPLOYMENT_ID","")
     secret=os.environ.get("WEBHOOK_SECRET","")
@@ -237,8 +249,7 @@ def bridge(alias,source,probe):
         raw=response.read(32769); need(len(raw)<=32768,"BRIDGE_RESPONSE_TOO_LARGE")
         result=json.loads(raw)
     if not (result.get("ok") is True and result.get("action")=="publish_wb_current_ops"):
-        error=str(result.get("error","BRIDGE_REJECTED"))
-        raise ValueError(error if re.fullmatch(r"WB_CURRENT_[A-Z_]{1,60}",error) else "BRIDGE_REJECTED")
+        raise ValueError(bridge_code(result.get("error","BRIDGE_REJECTED")))
     need(result.get("alias")==alias and result.get("day")==source["day"] and
          result.get("observed_at")==source["observed"] and result.get("probe") is probe and
          result.get("source_rows")==len(source["rows"]) and isinstance(result.get("matched"),int) and
@@ -249,10 +260,11 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--source-only", action="store_true")
+    parser.add_argument("--stores", nargs="+", choices=list(SHOPS), default=list(SHOPS))
     args=parser.parse_args()
     need(not(args.apply and args.source_only),"CURRENT_MODE_CONFLICT")
     failed=False
-    aliases=list(SHOPS)
+    aliases=list(dict.fromkeys(args.stores))
     async def every_source():
         return await asyncio.gather(*(collect(a,os.environ.get(SHOPS[a][1],"")) for a in aliases),return_exceptions=True)
     results=asyncio.run(every_source())
