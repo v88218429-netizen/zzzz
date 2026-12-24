@@ -24,7 +24,7 @@ def validate(r):
     need(status is None or isinstance(status,str) and re.fullmatch(r"[A-Z0-9_]{1,70}",status),"STATUS")
     observed=r.get("last_observed_at")
     need(observed is None or isinstance(observed,str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T[0-9:.]+Z",observed),"STAMP")
-    return {"client":"SANYCH",**{k:r[k] for k in keys},"warning":r["warning"],"tail_proof":r["tail_proof"],
+    return {"client":"SANYCH","headroom":r["headroom"],"reserve_cells":r["reserve_cells"],"max_events":r["max_events"],"warning":r["warning"],"tail_proof":r["tail_proof"],
             "trigger_count":1,"enabled":True,"last_status":status,"last_observed_at":observed,"native_writes":0,"source_requests":0}
 def run():
     secret=os.environ.get("GOOGLE_BRIDGE_KEY","")
@@ -41,10 +41,11 @@ def run():
     print("FBS_SANYCH_CAPACITY_PROOF="+json.dumps(validate(r)),flush=True)
 def check():
     r={"ok":True,"action":"fbs_status_capacity_probe","client":"SANYCH","native_writes":0,"source_requests":0,
-        "allocated_cells":9_961_656,"headroom":38_344,"order_rows":56680,"order_columns":88,"history_rows":122769,
-        "history_columns":19,"reserve_cells":10000,"max_events":1491,"tail_proof":"CONSERVATIVE_FULL_GRID","warning":True,
+        "allocated_cells":9_950_000,"headroom":50_000,"order_rows":50000,"order_columns":80,"history_rows":100000,
+        "history_columns":20,"reserve_cells":10000,"max_events":2000,"tail_proof":"CONSERVATIVE_FULL_GRID","warning":True,
         "trigger_count":1,"enabled":True,"last_status":"READBACK_PASS","last_observed_at":"2026-12-24T15:00:00.000Z"}
-    assert validate(r)["max_events"]==1491
+    assert validate(r)["max_events"]==2000
+    assert "order_rows" not in validate(r) and "allocated_cells" not in validate(r) and "history_rows" not in validate(r)
     for bad in [{"native_writes":1},{"source_requests":1},{"client":"AIR"},{"max_events":9999},{"trigger_count":2}]:
         try:validate({**r,**bad})
         except RuntimeError:pass
