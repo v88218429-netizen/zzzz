@@ -99,3 +99,37 @@ test("observed foreign subset is rejected even when full catalog overlap passes"
  const catalog={...map(104),...other},observed={...map(10),...other};
  assert.throws(()=>context.wbCurrentOpsScope_({catalog,observed},known,[other]),/WB_CURRENT_OTHER_ACCOUNT/);
 });
+
+test("fast native plan owns only exact raw and view values, preserves literal strings, typed dates and unknowns",()=>{
+  const source={getName:()=>"119_WB_Текущий_API",getSheetId:()=>11},view={getName:()=>"00_Оперативный_срез",getSheetId:()=>22};
+  const raws=[{r:2,rawNames:["0021","=literal"],row:[day,"aa",100,"0021","'=literal",2,3,4,0,"","2026-12-24T11:00:00+03:00",true,true,true,false,"partial","WB_ANALYTICS_PRODUCTS_PERIOD_V1"]},
+    {r:3,rawNames:null,row:[day,"aa",101,"'=-real","title","","","","","", "2026-12-24T11:00:00+03:00",true,false,false,true,"partial","WB_ANALYTICS_PRODUCTS_PERIOD_V1"]}];
+  const work=[{r:5,head:null,values:[2,3,4,0],status:"existing"},{r:7,head:[day,101,"=literal"],values:[0,0,0,0],status:"added"}];
+  const p=context.wbCurrentOpsBatchPlan_(source,view,raws,work);
+  const values=p.requests.filter(r=>r.updateCells).map(r=>r.updateCells),format=p.requests.filter(r=>r.repeatCell).map(r=>r.repeatCell);
+  assert.deepEqual(JSON.parse(JSON.stringify(values.map(r=>[r.start.sheetId,r.start.rowIndex,r.start.columnIndex,r.rows.length,r.rows[0].values.length,r.fields]))),[
+    [11,1,0,2,17,"userEnteredValue"],[22,6,0,1,7,"userEnteredValue"],[22,4,3,1,4,"userEnteredValue"],
+    [22,4,18,1,1,"userEnteredValue"],[22,6,18,1,1,"userEnteredValue"]]);
+  assert.equal(values[0].rows[0].values[0].userEnteredValue.numberValue,Date.parse(day+"T00:00:00Z")/86400000+25569);
+  assert.equal(values[0].rows[0].values[3].userEnteredValue.stringValue,"0021");
+  assert.equal(values[0].rows[0].values[4].userEnteredValue.stringValue,"=literal");
+  assert.equal(values[0].rows[1].values[3].userEnteredValue.stringValue,"'=-real");
+  assert.equal(values[0].rows[1].values[5].userEnteredValue,undefined);
+  assert.equal(values[0].rows[0].values[8].userEnteredValue.numberValue,0);
+  assert.equal(values[0].rows[0].values[11].userEnteredValue.boolValue,true);
+  assert.equal(values[1].rows[0].values[2].userEnteredValue.stringValue,"=literal");
+  assert.equal(format.length,3);assert.ok(format.every(r=>r.fields==="userEnteredFormat.numberFormat"));
+  const clean=()=>({valueRanges:p.expected.map(e=>({values:JSON.parse(JSON.stringify(e.rows))}))});
+  assert.equal(context.wbCurrentOpsBatchReadback_(clean(),p),true);
+  const bad=clean();bad.valueRanges[0].values[1][5]=0;assert.throws(()=>context.wbCurrentOpsBatchReadback_(bad,p),/READBACK_CELL/);
+  const wrongText=clean();wrongText.valueRanges[0].values[0][3]=21;assert.throws(()=>context.wbCurrentOpsBatchReadback_(wrongText,p),/READBACK_CELL/);
+  const wrongDate=clean();wrongDate.valueRanges[0].values[0][0]=day;assert.throws(()=>context.wbCurrentOpsBatchReadback_(wrongDate,p),/READBACK_CELL/);
+  let calls=[];
+  context.Sheets={Spreadsheets:{batchUpdate(body,book){calls.push(["write",book,body.requests.length]);},
+    Values:{batchGet(book,opts){calls.push(["read",book,opts.valueRenderOption,opts.dateTimeRenderOption]);return clean();}}}};
+  context.wbCurrentOpsFastWrite_({getId:()=>"synthetic"},source,view,raws,work);
+  assert.deepEqual(calls.map(x=>x[0]),["write","read"]);
+  calls=[];context.Sheets.Spreadsheets.batchUpdate=()=>{calls.push(["write"]);throw Error("ambiguous");};
+  assert.throws(()=>context.wbCurrentOpsFastWrite_({getId:()=>"synthetic"},source,view,raws,work),/ambiguous/);
+  assert.deepEqual(calls,[["write"]]);delete context.Sheets;
+});
