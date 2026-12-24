@@ -1,0 +1,36 @@
+name: WB non-trash roster read-only source probe
+
+on:
+  push:
+    branches: [wb-content-roster-source-probe]
+    paths:
+      - "wb_worker/wb_content_roster_current.py"
+      - ".github/workflows/wb-content-roster-source-probe.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wb-content-roster-source-probe
+  cancel-in-progress: false
+
+jobs:
+  source:
+    if: github.repository == 'v88218429-netizen/zzzz' && github.ref == 'refs/heads/wb-content-roster-source-probe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - run: python -m py_compile wb_worker/wb_content_roster_current.py
+      - name: Current official regular Content catalog, counts only
+        env:
+          WB_API_TOKEN_AA: ${{ secrets.WB_API_TOKEN_AA }}
+          WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
+        run: python wb_worker/wb_content_roster_current.py --stores aa yv
