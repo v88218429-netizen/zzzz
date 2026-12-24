@@ -1,0 +1,70 @@
+name: WB official non-trash roster private reconciliation
+
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/wb_content_roster_current.py"
+      - "wb_worker/test_wb_content_roster_current.py"
+      - "sellmonitor_github_worker/WB_CONTENT_MANAGER_SYNC.gs"
+      - "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
+      - "sellmonitor_github_worker/wb_content_roster.test.cjs"
+      - ".github/workflows/wb-content-roster-private-light.yml"
+  workflow_run:
+    workflows: ["Sellmonitor GitHub worker deploy"]
+    types: [completed]
+    branches: [mainggg]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wb-content-roster-private-light
+  cancel-in-progress: false
+
+jobs:
+  offline:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      contains(github.event.workflow_run.head_commit.message, '[wb-content-roster-capture]'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - run: python -m unittest discover -s wb_worker -p test_wb_content_roster_current.py
+      - run: node --test sellmonitor_github_worker/wb_content_roster.test.cjs
+  capture:
+    if: >-
+      github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'mainggg' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      contains(github.event.workflow_run.head_commit.message, '[wb-content-roster-capture]')
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - name: Fetch complete regular roster; private target probe then verified capture separately
+        env:
+          WB_API_TOKEN_AA: ${{ secrets.WB_API_TOKEN_AA }}
+          WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
+          WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python wb_worker/wb_content_roster_current.py --stores aa yv --capture
