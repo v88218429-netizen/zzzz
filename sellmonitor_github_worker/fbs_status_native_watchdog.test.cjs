@@ -1,0 +1,61 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{test}=require('node:test');
+const whole=fs.readFileSync(process.env.FBS_POLL_WORKER||path.join(__dirname,'SELLMONITOR_GITHUB_WORKER.gs'),'utf8');
+const code=whole.split('// BEGIN FBS_STATUS_NATIVE_WATCHDOG_V1')[1].split('// END FBS_STATUS_NATIVE_WATCHDOG_V1')[0];
+function fixture(reply){
+ const props=new Map(),trig=[],calls=[],writes=[];
+ const ids=[['1234567'],['1234567'],['2345678'],['3456789']];
+ const env={
+  FBS_STATUS_POLL_SELLER:{complete:'Complete'},FBS_STATUS_POLL_WB:{sold:'Sold',waiting:'Waiting'},
+  wbCurrentWatchdogToken_:alias=>{calls.push(['token',alias]);return 'synthetic-tok';},
+  fbsPollMeta_:b=>({client:b.client,id:'synthetic',orders:{gridProperties:{rowCount:5}}}),
+  Sheets:{Spreadsheets:{Values:{get:()=>({values:ids})}}},
+  fbsPollCandidates_:b=>{calls.push(['scan',b]);return {client:b.client,scanned:4,next_row:null,candidates:[{id:'1234567',row:2,checked:0},{id:'2345678',row:4,checked:1},{id:'3456789',row:5,checked:2}]};},
+  UrlFetchApp:{fetch:(url,opt)=>{calls.push(['source',url,JSON.parse(opt.payload)]);let data=reply||{orders:[{id:2345678,supplierStatus:'complete',wbStatus:'sold'},{id:3456789,supplierStatus:'complete',wbStatus:'waiting'}]};return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(data)};}},
+  fbsPollApply_:b=>{writes.push(b);return {ok:true,state_readback:true,history_readback:true,received:b.observations.length,checked:b.observations.length,changed:1};},
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},
+  LockService:{getUserLock:()=>({tryLock:()=>true,releaseLock(){}})},Utilities:{getUuid:()=> 'synthetic-run'},
+  ScriptApp:{getProjectTriggers:()=>trig.map(handler=>({getHandlerFunction:()=>handler})),newTrigger:handler=>({timeBased:()=>({everyMinutes:n=>({create:()=>{assert.equal(n,15);trig.push(handler);}})})})}
+ };
+ const api=new Function(...Object.keys(env),code+';return {config:fbsWdConfig_,dups:fbsWdDuplicates_,select:fbsWdSelect_,parse:fbsWdParse_,dispatch:fbsWdDispatch_,run:fbsWdRun_};')(...Object.values(env));
+ return {api,props,trig,calls,writes};
+}
+test('exact source proof scoped per client and duplicate global exclusion; zero writes',()=>{
+ let {api,calls,writes,trig,props}=fixture();let r=api.dispatch('fbs_status_watchdog_probe',{client:'AIR'});
+ assert.equal(r.matched,2);assert.equal(r.native_writes,0);assert.equal(writes.length,0);assert.equal(trig.length,0);assert.equal(props.size,0);
+ assert.deepEqual(calls.find(x=>x[0]==='token'),['token','aa']);
+ assert.deepEqual(calls.find(x=>x[0]==='source')[2].orders,[2345678,3456789]);
+ assert.throws(()=>api.dispatch('fbs_status_watchdog_probe',{client:'UNKNOWN'}),/FBS_WATCHDOG_CLIENT/);
+});
+test('reject foreign and duplicate status IDs; missing source never inferred',()=>{
+ let {api}=fixture();const rows=[{id:'2345678',row:4},{id:'3456789',row:5}],stamp=new Date().toISOString();
+ assert.throws(()=>api.parse(rows,{orders:[{id:9999999}]},stamp),/SOURCE_SCOPE/);
+ assert.throws(()=>api.parse(rows,{orders:[{id:2345678},{id:2345678}]},stamp),/SOURCE_SCOPE/);
+ let x=api.parse(rows,{orders:[{id:2345678,supplierStatus:'complete',wbStatus:'sold'},{id:3456789,supplierStatus:'complete',wbStatus:'unknown'}]},stamp);
+ assert.equal(x.missing,1);assert.deepEqual(x.observations.map(o=>o.id),['2345678']);
+});
+test('run only enabled exact client, stale native W gate, shared lease and atomic writer',()=>{
+ let {api,props,writes,calls}=fixture();
+ api.run('SANYCH');assert.equal(writes.length,0);
+ props.set('FBS_STATUS_WATCHDOG_ENABLED_SANYCH','1');
+ props.set('GITHUB_FBS_INGEST_LEASE_SANYCH',JSON.stringify({expiresAt:Date.now()+60000}));
+ let skipped=api.run('SANYCH');assert.equal(skipped.status,'SKIPPED_ACTIVE_LEASE');assert.equal(writes.length,0);
+ props.delete('GITHUB_FBS_INGEST_LEASE_SANYCH');
+ let r=api.run('SANYCH');assert.equal(r.status,'READBACK_PASS');assert.equal(r.checked,2);assert.equal(writes.length,1);
+ assert.equal(writes[0].client,'SANYCH');assert.equal(writes[0].source,'wb_marketplace_status');
+ assert.equal(calls.find(x=>x[0]==='scan')[1].stale_hours,0.75);
+ assert.equal(props.get('FBS_STATUS_WATCHDOG_CURSOR_SANYCH'),'2');assert.equal(props.has('FBS_STATUS_WATCHDOG_RUN_LEASE_SANYCH'),false);
+});
+test('partial real source applies only confirmed observations and records missing',()=>{
+ let {api,props,writes}=fixture({orders:[{id:2345678,supplierStatus:'complete',wbStatus:'sold'}]});
+ props.set('FBS_STATUS_WATCHDOG_ENABLED_AIR','1');
+ let r=api.run('AIR');assert.equal(r.status,'PARTIAL_SOURCE');assert.equal(r.missing,1);assert.equal(writes[0].observations.length,1);
+ assert.equal(writes[0].observations[0].id,'2345678');
+});
+test('install explicit per-client confirm, re-prove source, exactly one handler, preserve others',()=>{
+ let {api,trig,props,writes}=fixture();trig.push('unrelatedHandler');
+ assert.throws(()=>api.dispatch('fbs_status_watchdog_install',{client:'HOZYAYUSHKA'}),/CONFIRM/);
+ let b={client:'HOZYAYUSHKA',confirm:'FBS_STATUS_WATCHDOG_V1'};
+ let r=api.dispatch('fbs_status_watchdog_install',b);assert.equal(r.trigger_count,1);assert.equal(r.interval_minutes,15);assert.equal(r.stale_minutes,45);
+ api.dispatch('fbs_status_watchdog_install',b);assert.deepEqual(trig,['unrelatedHandler','fbsStatusWatchdogHozy_']);
+ assert.equal(props.get('FBS_STATUS_WATCHDOG_ENABLED_HOZYAYUSHKA'),'1');assert.equal(writes.length,0);
+});
