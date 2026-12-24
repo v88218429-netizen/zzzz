@@ -4,6 +4,10 @@ on:
     - cron: "2,32 * * * *"
     - cron: "12,42 * * * *"
     - cron: "22,52 * * * *"
+  workflow_run:
+    workflows: ["WB FBS GitHub recovery", "WB FBS supply sync via GitHub"]
+    types: [completed]
+    branches: [mainggg]
   push:
     branches: [mainggg]
     paths:
@@ -11,10 +15,11 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   poll:
-    if: ${{ github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[fbs-status-schedule-arm]')) }}
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[fbs-status-schedule-arm]')) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_branch == 'mainggg') }}
     name: "FBS status ${{ matrix.client }}"
     strategy:
       fail-fast: false
@@ -22,7 +27,7 @@ jobs:
       matrix:
         # Schedule is per store (staggered 10 minutes); explicit arm runs a
         # bounded independent proof for each store without a shared queue.
-        client: ${{ fromJSON(github.event_name == 'push' && '["HOZYAYUSHKA","AIR","SANYCH"]' || github.event.schedule == '2,32 * * * *' && '["HOZYAYUSHKA"]' || github.event.schedule == '12,42 * * * *' && '["SANYCH"]' || '["AIR"]') }}
+        client: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'workflow_run') && '["HOZYAYUSHKA","AIR","SANYCH"]' || github.event.schedule == '2,32 * * * *' && '["HOZYAYUSHKA"]' || github.event.schedule == '12,42 * * * *' && '["SANYCH"]' || '["AIR"]') }}
     concurrency:
       # Same store key as the manual pilot; server reuses the legacy ingest lease.
       group: wb-fbs-status-only-${{ matrix.client }}
@@ -46,7 +51,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Check last verified client poll before fallback
+        if: ${{ github.event_name == 'workflow_run' }}
+        id: freshness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python wb_worker/fbs_status_fallback_guard.py
       - name: Validate scoped status source
+        if: ${{ github.event_name != 'workflow_run' || steps.freshness.outputs.run == 'yes' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -54,5 +66,6 @@ jobs:
           test -n "$GOOGLE_BRIDGE_KEY"
           test "${#WB_FBS_STATUS_TOKEN}" -ge 30
       - name: Read current statuses and publish independently verified observations
+        if: ${{ github.event_name != 'workflow_run' || steps.freshness.outputs.run == 'yes' }}
         shell: bash
         run: python wb_worker/fbs_status_only_poll.py
