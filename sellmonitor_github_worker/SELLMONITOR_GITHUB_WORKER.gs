@@ -8515,6 +8515,10 @@ function doPost(e) {
     var action = String(body.action || 'tick');
 
     sellmonitorGithubWebAuth_(body.token || body.key, action);
+    // Authenticated Ozon ads route: only compact Light workbooks, no archive mutations.
+    if (action === 'publish_ozon_performance_daily' || action === 'publish_ozon_performance_sku_daily') {
+      return sellmonitorGithubWebJson_(ozPerfLightPublish_(body, action === 'publish_ozon_performance_sku_daily', action));
+    }
     // Existing authenticated source payload; cabinet-specific Light destinations only.
     if (['1','2'].includes(String(body.target_cabinet||'')) && (action === 'publish_ozon_api_orders' || action === 'publish_ozon_api_finance')) {
       body.mode='COMPACT_LIVE';
@@ -8651,9 +8655,6 @@ function doPost(e) {
       });
     }
 
-    if (action === 'publish_ozon_performance_daily') {
-      return sellmonitorGithubWebJson_(sellmonitorGithubPublishOzonPerformanceDaily_(body));
-    }
 
     if (action === 'publish_ozon_api_orders') {
       return sellmonitorGithubWebJson_(sellmonitorGithubPublishOzonSummaryOrders_(body));
@@ -9953,3 +9954,100 @@ function ozLightPublish_(b,kind,action){
     return{ok:true,action,source_fallback_used:false,stores:[item]};
   });
 }
+
+// BEGIN OZON_LIGHT_PERFORMANCE_V1
+function ozPerfLightPlan_(b,sku){
+  var c=({DOM:'1',HOZYAIKA:'2'})[String(b.store||'')],cfg=SMC_OZON_LIGHT_V1[c];
+  if(!cfg||b.source!=='ozon_performance_api')throw Error('OZPL_SCOPE');
+  var today=Utilities.formatDate(new Date(),'Europe/Moscow','yyyy-MM-dd'), stamp=String(b.exported_at||'');
+  var valid=x=>/^\d{4}-\d{2}-\d{2}$/.test(x)&&isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+  if(!isFinite(Date.parse(stamp)))throw Error('OZPL_TIMESTAMP');
+  var safe=x=>{var t=String(x??'');if(/^=/.test(t))throw Error('OZPL_FORMULA');return t;};
+  var id=x=>{var t=safe(x).trim();if(!/^\d+$/.test(t))throw Error('OZPL_ID');return t;};
+  var num=(x,neg)=>{if(typeof x==='boolean')throw Error('OZPL_NUMBER');return sellmonitorGithubOzonPerfNumber_(x,'light_metric',neg===true);};
+  var metrics=x=>[num(x.views),num(x.clicks),num(x.moneySpent,true),num(x.orders),num(x.ordersMoney,true),num(x.toCart)];
+  var mh=['Показы','Клики','Расход ₽','Рекламные заказы','Рекламные заказы ₽','Корзины'];
+  var ratios=m=>[m[0]>0&&m[1]!==''?m[1]/m[0]:'',m[1]>0&&m[2]!==''?m[2]/m[1]:'',m[4]>0&&m[2]!==''?m[2]/m[4]:''];
+  var rh=['CTR доля','CPC ₽','ДРР доля'];
+  var sum=rows=>mh.map((_,i)=>rows.length&&rows.every(r=>typeof r[i]==='number')?rows.reduce((s,r)=>s+r[i],0):'');
+  var spec=(name,head,rows,keyWidth,textWidth)=>({name,head,rows,keyWidth,textWidth});
+  var checked=(rows,width)=>{var set=new Set();rows.forEach(r=>{var key=JSON.stringify(r.slice(0,width));if(set.has(key))throw Error('OZPL_DUPLICATE');set.add(key);});return rows;};
+  var period=(day,mode)=>{var a=new Date(day+'T00:00:00Z');if(mode==='W')a.setUTCDate(a.getUTCDate()-((a.getUTCDay()+6)%7));else if(mode==='M')a.setUTCDate(1);
+    var z=new Date(a);if(mode==='W')z.setUTCDate(z.getUTCDate()+6);else if(mode==='M'){z.setUTCMonth(z.getUTCMonth()+1);z.setUTCDate(0);}return [a.toISOString().slice(0,10),z.toISOString().slice(0,10)];};
+  var from,to, tables=[];
+  if(!sku){
+    from=safe(b.coverage_from);to=safe(b.coverage_to);
+    if(b.complete!==true||!valid(from)||!valid(to)||from>to||to>=today||!Array.isArray(b.daily_rows)||!b.daily_rows.length||!Array.isArray(b.period_rows)||!b.period_rows.length)throw Error('OZPL_DAILY_SCOPE');
+    var daily=checked(b.daily_rows.map(x=>{var d=safe(x.date),i=id(x.id),m=metrics(x);if(!valid(d)||d<from||d>to)throw Error('OZPL_DATE');
+      return [d,i,safe(x.title),...m,...ratios(m),m.some(v=>v==='')?'OBSERVED_FIELDS_PARTIAL':'OBSERVED','Ozon Performance daily/json',stamp];}),2);
+    var days=new Map();daily.forEach(r=>{var v=days.get(r[0])||[];v.push(r.slice(3,9));days.set(r[0],v);});
+    if(days.size!==Math.round((Date.parse(to)-Date.parse(from))/86400000)+1)throw Error('OZPL_DAY_GAP');
+    var periods=checked(b.period_rows.map(x=>{var f=safe(x.from),t=safe(x.to),i=id(x.id),m=metrics(x);if(!valid(f)||!valid(t)||f>t||f<from||t>to)throw Error('OZPL_PERIOD');
+      return [f,t,i,safe(x.title),safe(x.status),safe(x.placement),safe(x.objectType),...m,...ratios(m),num(x.budget),num(x.weeklyBudget),m.some(v=>v==='')?'OBSERVED_FIELDS_PARTIAL':'OBSERVED','Ozon Performance campaign/product/json',stamp];}),3);
+    var store=[];['D','W','M'].forEach(mode=>{var groups=new Map();days.forEach((v,d)=>{var p=period(d,mode),key=p.join('|'),g=groups.get(key)||{p,values:[],days:0};g.values.push(...v);g.days++;groups.set(key,g);});
+      groups.forEach(g=>{var m=sum(g.values),expected=Math.round((Date.parse(g.p[1])-Date.parse(g.p[0]))/86400000)+1;store.push([mode,...g.p,g.days,expected,g.values.length,...m,...ratios(m),g.days===expected&&m.every(x=>x!=='')?'COMPLETE':'OBSERVED_PARTIAL','Ozon Performance campaign daily; sums over observed windows',stamp]);});});
+    tables.push(spec('API_Реклама_кампании_дни',['Дата','Кампания','Название',...mh,...rh,'Статус','Источник','Срез UTC'],daily,2,3));
+    tables.push(spec('API_Реклама_кампании_периоды',['Начало','Конец','Кампания','Название','Статус кампании','Площадка','Тип',...mh,...rh,'Бюджет ₽','Недельный бюджет ₽','Статус','Источник','Срез UTC'],periods,3,7));
+    tables.push(spec('API_Реклама_магазин',['Период','Начало','Конец','Наблюдаемых дней','Всего дней','Кампаний-дней',...mh,...rh,'Статус','Источник','Срез UTC'],store,3,3));
+  }else{
+    from=to=safe(b.date);if(!valid(from)||from>=today)throw Error('OZPL_SKU_DATE');
+    var req=(b.requested_campaign_ids||[]).map(id),conf=(b.confirmed_campaign_ids||[]).map(id),rs=new Set(req),cs=new Set(conf);
+    if(rs.size!==req.length||cs.size!==conf.length||conf.some(x=>!rs.has(x))||!Array.isArray(b.sku_rows)||!Array.isArray(b.sku_errors))throw Error('OZPL_SKU_SCOPE');
+    var status=safe(b.source_status);if(!['COMPLETE','COMPLETE_EMPTY','NO_CPC_CAMPAIGNS','PARTIAL_RETRY_REQUIRED','CAMPAIGN_PAYMENT_TYPE_UNRESOLVED'].includes(status))throw Error('OZPL_SKU_STATUS');
+    var complete=b.complete===true, full=['COMPLETE','COMPLETE_EMPTY','NO_CPC_CAMPAIGNS'].includes(status);
+    if(complete!==full||(complete&&(b.sku_errors.length||cs.size!==rs.size))||(status==='NO_CPC_CAMPAIGNS'&&(req.length||b.sku_rows.length))||(status==='COMPLETE_EMPTY'&&b.sku_rows.length)||(status==='COMPLETE'&&!b.sku_rows.length))throw Error('OZPL_SKU_COMPLETENESS');
+    var rows=checked(b.sku_rows.map(x=>{var d=safe(x.date),i=id(x.campaignId),s=id(x.sku),m=metrics(x);if(d!==from||!cs.has(i))throw Error('OZPL_SKU_ROW_SCOPE');
+      return [d,i,s,safe((b.campaign_names||{})[i]||''),...m,...ratios(m),complete&&m.every(v=>v!=='')?'OBSERVED_CPC':'OBSERVED_CPC_PARTIAL','Ozon Performance products/sku; CPC only',stamp];}),3);
+    tables.push(spec('API_Реклама_SKU_дни',['Дата','Кампания','SKU','Название кампании',...mh,...rh,'Статус','Источник','Срез UTC'],rows,3,4));
+    tables.push(spec('API_Реклама_SKU_сырье',['Дата','Кампания','SKU','Ответ API JSON','Срез UTC'],b.sku_rows.map(x=>{var raw=JSON.stringify(x);if(raw.length>45000)throw Error('OZPL_SKU_RAW_SIZE');return [safe(x.date),id(x.campaignId),id(x.sku),raw,stamp];}),3,4));
+    tables.push(spec('API_Реклама_SKU_охват',['Дата','Статус','Полный CPC запрос','Запрошено кампаний','Подтверждено кампаний','SKU×кампания строк','Ошибок','Источник','Срез UTC'],[[from,status,complete,req.length,conf.length,rows.length,b.sku_errors.length,'Ozon Performance products/sku; CPC only; не вся реклама',stamp]],1,2));
+  }
+  return {c,cfg,from,to,stamp,tables,sku,sourceStatus:sku?String(b.source_status):'OBSERVED',sum,ratios,period,mh,rh,spec};
+}
+function ozPerfLightPublish_(b,sku,action){
+  var p=ozPerfLightPlan_(b,sku),ss=SpreadsheetApp.openById(p.cfg.id);
+  if(ss.getId()!==p.cfg.id)throw Error('OZPL_TARGET');
+  return sellmonitorGithubWithOzonSummaryLock_(p.c,action,function(){
+    var plans=[],out={};
+    function stage(t){
+      var sh=ss.getSheetByName(t.name),map=new Map(),orig=new Map(),key=r=>JSON.stringify(r.slice(0,t.keyWidth).map(String)),eq=(a,b)=>a.length===b.length&&a.every((v,i)=>String(v)===String(b[i])||(typeof v==='number'&&typeof b[i]==='number'&&Math.abs(v-b[i])<1e-8));
+      if(sh&&sh.getLastRow()>0){
+        if(!eq(sh.getRange(1,1,1,t.head.length).getValues()[0],t.head))throw Error('OZPL_HEADER '+t.name);
+        if(sh.getLastRow()>1){
+          var rg=sh.getRange(2,1,sh.getLastRow()-1,t.head.length);
+          if(rg.getFormulas().some(r=>r.some(Boolean)))throw Error('OZPL_FORMULA_TARGET');
+          rg.getValues().forEach(r=>{var k=key(r);if(map.has(k)||!r[0])throw Error('OZPL_EXISTING_DUP');map.set(k,r);orig.set(k,r.slice());});
+        }
+      }
+      var added=0,changed=0,keys=new Set(t.rows.map(key));
+      t.rows.forEach(r=>{var k=key(r),old=map.get(k);if(old&&Date.parse(old[old.length-1])>Date.parse(p.stamp))throw Error('OZPL_STALE');
+        if(!old)added++;else if(!eq(old,r))changed++;map.set(k,r);});
+      // Preserve old rows, never zero absent records. Flag absence within a newly observed scope.
+      if(t.name==='API_Реклама_кампании_дни'||t.name==='API_Реклама_SKU_дни'||t.name==='API_Реклама_SKU_периоды'){
+        map.forEach((r,k)=>{if(!keys.has(k)&&(t.name==='API_Реклама_SKU_периоды'?(String(r[1])<=p.to&&String(r[2])>=p.from):(String(r[0])>=p.from&&String(r[0])<=p.to))){
+          if(Date.parse(r[r.length-1])>Date.parse(p.stamp))throw Error('OZPL_STALE');var v=r.slice();v[v.length-3]='NOT_RETURNED_IN_LATEST_EXPORT';v[v.length-1]=p.stamp;map.set(k,v);
+        }});
+      }
+      var rows=Array.from(map.values()).sort((a,b)=>key(a).localeCompare(key(b))),v={t,sh,rows,eq,added,changed};plans.push(v);out[t.name]=v;return v;
+    }
+    p.tables.forEach(stage);
+    if(sku){
+      var sk=out['API_Реклама_SKU_дни'].rows,cov=out['API_Реклама_SKU_охват'].rows,coverage=new Map(cov.map(r=>[String(r[0]),r])), groups=new Map();
+      sk.forEach(r=>{if(r[13]==='NOT_RETURNED_IN_LATEST_EXPORT')return;['W','M'].forEach(mode=>{var q=p.period(String(r[0]),mode),k=[mode,...q,String(r[2])].join('|'),v=groups.get(k)||{mode,q,sku:String(r[2]),rows:[],days:new Set()};v.rows.push(r.slice(4,10));v.days.add(String(r[0]));groups.set(k,v);});});
+      var rows=[];groups.forEach(v=>{var m=p.sum(v.rows),obs=Array.from(coverage.values()).filter(r=>r[0]>=v.q[0]&&r[0]<=v.q[1]),full=obs.filter(r=>r[2]===true||String(r[2])==='true').length;
+        var exp=Math.round((Date.parse(v.q[1])-Date.parse(v.q[0]))/86400000)+1;rows.push([v.mode,...v.q,v.sku,v.days.size,full,exp,...m,...p.ratios(m),'CPC observed rows only; '+(full===exp?'coverage complete':'coverage partial'),'Ozon Performance products/sku',p.stamp]);});
+      stage(p.spec('API_Реклама_SKU_периоды',['Период','Начало','Конец','SKU','Дней с SKU','Полных CPC дней','Всего дней',...p.mh,...p.rh,'Статус','Источник','Срез UTC'],rows,4,4));
+    }
+    // All schemas/keys validated before writes. Keep technical tables separate from confirmed SellMonitor P&L.
+    plans.forEach(v=>{var t=v.t,sh=v.sh||ss.insertSheet(t.name),n=v.rows.length+1,w=t.head.length;
+      if(n>sh.getMaxRows())sh.insertRowsAfter(sh.getMaxRows(),n-sh.getMaxRows());if(w>sh.getMaxColumns())sh.insertColumnsAfter(sh.getMaxColumns(),w-sh.getMaxColumns());
+      sh.getRange(1,1,n,t.textWidth).setNumberFormat('@');
+      sh.getRange(1,1,n,w).setValues([t.head,...v.rows]);v.sh=sh;});
+    SpreadsheetApp.flush();plans.forEach(v=>{var a=v.sh.getRange(1,1,v.rows.length+1,v.t.head.length).getValues(),want=[v.t.head,...v.rows];if(a.length!==want.length||a.some((r,i)=>!v.eq(r,want[i])))throw Error('OZPL_READBACK '+v.t.name);});
+    var result={ok:true,action,store:String(b.store),coverage_from:p.from,coverage_to:p.to,target:'LIGHT',readback:true,archived_rows:0,charts:null,chart_ranges_readback:null};
+    if(!sku){var d=out['API_Реклама_кампании_дни'],r=out['API_Реклама_кампании_периоды'],s=out['API_Реклама_магазин'];Object.assign(result,{daily_readback:true,period_readback:true,store_readback:true,source_daily_rows:b.daily_rows.length,source_period_rows:b.period_rows.length,daily_added:d.added,daily_changed:d.changed,period_added:r.added,period_changed:r.changed,store_rows:s.rows.length,daily_sha256:sellmonitorGithubOzonPerfDigest_(d.rows),period_sha256:sellmonitorGithubOzonPerfDigest_(r.rows)});}
+    else {var d=out['API_Реклама_SKU_дни'],r=out['API_Реклама_SKU_периоды'];Object.assign(result,{date:p.from,source_status:p.sourceStatus,source_rows:b.sku_rows.length,daily_readback:true,coverage_readback:true,sku_readback:true,weekly_readback:true,monthly_readback:true,daily_added:d.added,daily_changed:d.changed,daily_removed:0,weekly_rows:r.rows.filter(x=>x[0]==='W').length,monthly_rows:r.rows.filter(x=>x[0]==='M').length});}
+    return result;
+  });
+}
+// END OZON_LIGHT_PERFORMANCE_V1
