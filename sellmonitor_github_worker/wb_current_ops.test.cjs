@@ -61,3 +61,25 @@ test("new current SKU append, existing later or unversioned WB not clobbered",()
   curr[18]="unknown";
   assert.throws(()=>context.wbCurrentOpsViewPlan_([[""],[],[],headers,curr],s,{"100":"SKU"},400),/WB_CURRENT_UNVERSIONED_OR_NEWER/);
 });
+
+test("per-cabinet lease allows different scopes, blocks same scope, verifies token on release",()=>{
+  const props=new Map();let seq=0,held=false;
+  context.PropertiesService={getScriptProperties:()=>({
+    getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)
+  })};
+  context.LockService={getUserLock:()=>({tryLock:()=>{if(held)return false;held=true;return true;},releaseLock:()=>{held=false;}})};
+  context.Utilities.getUuid=()=>String(++seq);
+  const a=context.wbCurrentOpsClaim_("aa"), b=context.wbCurrentOpsClaim_("yv");
+  assert.notEqual(a.key,b.key); assert.throws(()=>context.wbCurrentOpsClaim_("aa"),/WB_CURRENT_BUSY/);
+  context.wbCurrentOpsRelease_({key:a.key,token:"stale"});assert.ok(props.has(a.key));
+  context.wbCurrentOpsRelease_(a);assert.ok(!props.has(a.key));assert.ok(props.has(b.key));
+  const next=context.wbCurrentOpsClaim_("aa");assert.notEqual(next.token,a.token);
+  context.wbCurrentOpsRelease_(next);context.wbCurrentOpsRelease_(b);
+});
+test("growth preserves existing rows, reserves bounded space and refuses cap before writes",()=>{
+  assert.equal(context.wbCurrentOpsViewGrowth_(2000,1999,19,8000000,0),2000);
+  assert.equal(context.wbCurrentOpsViewGrowth_(2000,2010,19,8000000,0),2500);
+  assert.equal(context.wbCurrentOpsViewGrowth_(2000,2010,19,9899700,0),2015);
+  assert.throws(()=>context.wbCurrentOpsViewGrowth_(2000,2010,19,9899900,0),/WB_CURRENT_VIEW_CAPACITY_LIMIT/);
+  assert.throws(()=>context.wbCurrentOpsViewGrowth_(2000,1999,19,9899900,200),/WB_CURRENT_GRID_LIMIT/);
+});
