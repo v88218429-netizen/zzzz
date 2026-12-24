@@ -21,11 +21,17 @@ def main():
     now=dt.datetime.now(dt.timezone.utc);today=now.astimezone(dt.timezone(dt.timedelta(hours=3))).date()
     first=max(dt.date(2026,12,1),today-dt.timedelta(days=30));last=today
     proof.require(first<=last and (last-first).days<31,"DATE_RANGE")
-    daily=[]
+    daily=[];seen_accrual_ids=set()
     for i in range((last-first).days+1):
         day=(first+dt.timedelta(days=i)).isoformat()
-        daily.append(aggregate(day,accrual_day(fetch,day),roster))
-    payload=make_payload(store,roster,daily,secret,observed=dt.datetime.now(dt.timezone.utc))
+        rows=accrual_day(fetch,day)
+        for row in rows:
+            aid=str(row.get("accrual_id") or "") if isinstance(row,dict) else ""
+            proof.require(bool(aid) and aid not in seen_accrual_ids,"ACCRUAL_ID_CROSS_DAY");seen_accrual_ids.add(aid)
+        daily.append(aggregate(day,rows,roster))
+    finished=dt.datetime.now(dt.timezone.utc)
+    proof.require(finished.astimezone(dt.timezone(dt.timedelta(hours=3))).date()==today,"SOURCE_MIDNIGHT_RESTART")
+    payload=make_payload(store,roster,daily,secret,observed=finished)
     proof.require(payload["mode"]=="PROBE","MODE")
     # Use only the already-established protected bridge configuration, not
     # a caller-provided arbitrary destination or a new published locator.
