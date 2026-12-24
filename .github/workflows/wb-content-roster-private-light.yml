@@ -10,6 +10,10 @@ on:
       - "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
       - "sellmonitor_github_worker/wb_content_roster.test.cjs"
       - ".github/workflows/wb-content-roster-private-light.yml"
+  push:
+    branches: [mainggg]
+    paths:
+      - ".github/workflows/wb-content-roster-private-light.yml"
   workflow_run:
     workflows: ["Sellmonitor GitHub worker deploy"]
     types: [completed]
@@ -26,6 +30,7 @@ jobs:
   offline:
     if: >-
       github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/mainggg' && contains(github.event.head_commit.message, '[wb-content-roster-retry-aa]')) ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.repository.full_name == github.repository &&
@@ -44,18 +49,19 @@ jobs:
       - run: node --test sellmonitor_github_worker/wb_content_roster.test.cjs
   capture:
     if: >-
-      github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'mainggg' &&
+      github.repository == 'v88218429-netizen/zzzz' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/mainggg' && contains(github.event.head_commit.message, '[wb-content-roster-retry-aa]')) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'mainggg' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.repository.full_name == github.repository &&
-      contains(github.event.workflow_run.head_commit.message, '[wb-content-roster-capture]')
+      contains(github.event.workflow_run.head_commit.message, '[wb-content-roster-capture]')))
     needs: offline
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -67,4 +73,9 @@ jobs:
           WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
           WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
-        run: python wb_worker/wb_content_roster_current.py --stores aa yv --capture
+          AIR_ONLY: ${{ github.event_name == 'push' }}
+        run: |
+          set -euo pipefail
+          stores=(aa yv)
+          [[ "$AIR_ONLY" != true ]] || stores=(aa)
+          python wb_worker/wb_content_roster_current.py --stores "${stores[@]}" --capture
