@@ -431,7 +431,7 @@ async def _safe_ad_read(agent: BaseAgent, tool: str, **kwargs: Any) -> Any:
 
 
 def _catalog_observation(agent: BaseAgent) -> dict[str, Any]:
-    getter = getattr(agent.ctx.wb, "advert_list_observation", None)
+    getter = getattr(getattr(agent.ctx, "wb", None), "advert_list_observation", None)
     if not callable(getter):
         return {}
     meta = getter()

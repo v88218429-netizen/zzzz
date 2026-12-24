@@ -1,0 +1,24 @@
+name: Marketplace offline CI fanout guard tests
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/wb-current-funnel-light.yml"
+      - ".github/workflows/wb-current-watchdog-admin.yml"
+      - ".github/workflows/wb-campaign-v3-private-probe.yml"
+      - ".github/workflows/wb-mature-cohort-private-probe.yml"
+      - ".github/workflows/integrated-private-probes.yml"
+      - ".github/workflows/wb-current-roster-read-probe.yml"
+      - ".github/workflows/integrated-native-readonly-probes.yml"
+      - ".github/workflows/ozon-sku-accrual-private-probe.yml"
+      - ".github/workflows/marketplace-offline-fanout-ci.yml"
+      - "sellmonitor_github_worker/marketplace_offline_fanout.test.cjs"
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --test sellmonitor_github_worker/marketplace_offline_fanout.test.cjs
