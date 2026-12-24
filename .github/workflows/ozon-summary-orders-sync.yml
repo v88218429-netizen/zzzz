@@ -122,8 +122,9 @@ jobs:
                   summary.write('ДОМ: повтор источника остановлен после неоднозначной записи; требуется проверка нативной проекции, публикация не подтверждена.\n')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write('run=' + ('true' if selected else 'false') + chr(10))
-              output.write('atomic_marker=' + ('true' if atomic_marker else 'false') + chr(10))
-              output.write('atomic_plan=' + ('true' if atomic_plan else 'false') + chr(10))
+              if atomic_marker:
+                  output.write('atomic_marker=true' + chr(10))
+                  output.write('atomic_plan=' + ('true' if atomic_plan else 'false') + chr(10))
           print('OZON_SCOPE=store=' + matrix_store + ';run=' + str(selected).lower(), flush=True)
           PY
       - name: Check configured authorization
@@ -144,8 +145,10 @@ jobs:
           echo "OZON_SCHEDULE_SYNC=run;reason=scheduled;защита от пересечений=отдельные очереди по кабинетам"
 
       - name: Check Ozon Seller API secret configuration
+        if: ${{ steps.scope.outputs.atomic_marker != 'true' || steps.scope.outputs.run == 'true' }}
         shell: bash
         env:
+          ATOMIC_PLAN_ONLY: ${{ steps.scope.outputs.atomic_plan }}
           OZON_DOM_CLIENT_ID: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
           OZON_DOM_API_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
           OZON_HOZYAYUSHKA_CLIENT_ID: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID }}
@@ -159,6 +162,8 @@ jobs:
               "OZON_HOZYAYUSHKA_CLIENT_ID",
               "OZON_HOZYAYUSHKA_API_KEY",
           )
+          if os.environ.get("ATOMIC_PLAN_ONLY") == "true":
+              names = names[:2] # Probe only DOM configuration; no HZ input read.
           for name in names:
               value = os.environ.get(name, "")
               if value:
