@@ -38,4 +38,21 @@ class Test(unittest.TestCase):
         self.assertEqual(roster,{"11"})
         self.assertEqual(len(accrual_day(fetch,"2026-12-23")),1)
         self.assertEqual(calls,["/v3/product/list","/v3/product/info/list","/v1/finance/accrual/by-day"])
+    def test_short_page_with_cursor_and_total_is_not_truncated(self):
+        def fetch(path,body):
+            if path=="/v3/product/list":
+                if body["last_id"]=="":return {"result":{"items":[{"product_id":"21"}],"last_id":"next","total_items":2}}
+                return {"result":{"items":[{"product_id":"22"}],"last_id":"","total_items":2}}
+            if path=="/v3/product/info/list":return {"items":[{"id":"21","sku":"11","sources":[{"sku":"11"}]},{"id":"22","sku":"12","sources":[{"sku":"12"}]}]}
+            raise AssertionError(path)
+        roster,*_=own_roster(fetch)
+        self.assertEqual(roster,{"11","12"})
+    def test_duplicate_cross_product_sku_and_total_mismatch_rejected(self):
+        def fetch(path,body):
+            if path=="/v3/product/list":return {"result":{"items":[{"product_id":"21"},{"product_id":"22"}],"last_id":"","total_items":2}}
+            return {"items":[{"id":"21","sku":"11"},{"id":"22","sku":"11"}]}
+        with self.assertRaisesRegex(RuntimeError,"CATALOG_SKU_AMBIGUOUS"):own_roster(fetch)
+        def wrong(path,body):
+            return {"result":{"items":[{"product_id":"21"}],"last_id":"","total_items":2}}
+        with self.assertRaisesRegex(RuntimeError,"CATALOG_TOTAL_MATCH"):own_roster(wrong)
 if __name__=="__main__":unittest.main()
