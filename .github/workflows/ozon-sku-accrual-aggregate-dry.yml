@@ -1,10 +1,6 @@
 name: Ozon SKU accrual canonical dry proof
-# Earlier closed Dec1-20 and own tariff-field shape, no publishing
 on:
-  push:
-    branches: [codex/ozon-own-finance-shape-proof]
-    paths:
-      - ".github/workflows/ozon-sku-accrual-aggregate-dry.yml"
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -16,7 +12,7 @@ jobs:
           persist-credentials: false
       - run: python3 wb_worker/test_ozon_sku_accrual_aggregate_proposal.py
   dry:
-    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[own-sku-aggregate-dry]') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/ozon-own-finance-shape-proof' }}
     needs: offline
     strategy:
       max-parallel: 1
