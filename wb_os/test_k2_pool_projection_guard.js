@@ -304,5 +304,16 @@ test('stale source blocks formula proposal',()=>{let x=copy();x.ivanovoHealthy=f
 test('unmapped positive source not silently dropped',()=>{let x=copy();x.k2.push({sku:'000777',stock:1});let r=plan(x);assert.ok(!r.stockReady);assert.equal(r.missingK2.length,1);});
 test('legacy catalog fails before any spreadsheet access',()=>{assert.throws(()=>context.k2EvolutionReconcileCatalogLegacyReviewed_([]),/REQUIRES_REVIEW/);});
 test('legacy row exclusions cannot parse old O10',()=>{assert.throws(()=>context.k2EvolutionExcludedSummaryRows_({}),/STABLE_ROLES/);});
-test('dynamic formula criterion and native totals proposal only',()=>{assert.match(context.k2EvolutionStableK2Formula_('C',13,{column:80}),/\$CB13/);assert.throws(()=>context.k2EvolutionStableK2Formula_('C',13),/REVIEW_REQUIRED/);assert.throws(()=>context.k2EvolutionRepairSummaryTotalFormula_({}),/REVIEW_REQUIRED/);let r=plan(copy());assert.equal(context.k2EvolutionRepairSummaryTotalFormula_({},r).N,r.formulas.N);});
+test('dynamic formula criterion and native totals proposal only',()=>{assert.match(context.k2EvolutionStableK2Formula_('C',13,{column:80}),/\$CB13/);assert.throws(()=>context.k2EvolutionStableK2Formula_('C',13),/REVIEW_REQUIRED/);assert.throws(()=>context.k2EvolutionRepairSummaryTotalFormula_({}),/REVIEW_REQUIRED/);let r=plan(copy());assert.throws(()=>context.k2EvolutionRepairSummaryTotalFormula_({},r),/REVIEW_REQUIRED/);});
+test('effective corrections: superseded, pending and unknown are distinct',()=>{
+ const source=[{sku:'000101',name:'A',sourceDate:46001},{sku:'000102',name:'B',sourceDate:46003}];
+ const rows=[{date:46000,name:'A',kind:'receipt',quantity:7,origin:'test',flag:true,created:'a',contour:'K2'},
+ {date:46004,name:'B',kind:'receipt',quantity:2,origin:'test',flag:true,created:'b',contour:'K2'},
+ {date:46000,name:'unknown',kind:'receipt',quantity:3,origin:'test',flag:true,created:'c',contour:'K2'}];
+ let r=context.k2ProjectionCorrectionState_(rows,source);
+ assert.equal(r.superseded,1);assert.equal(r.pending,1);assert.equal(r.pendingDelta,2);assert.equal(r.unresolved,1);assert.equal(r.effectiveUnsafe,2);
+ r=context.k2ProjectionCorrectionState_([rows[0],rows[0]],source);assert.equal(r.superseded,1);assert.equal(r.unresolved,1);assert.equal(r.effectiveUnsafe,1);
+ r=context.k2ProjectionCorrectionState_([rows[0]],[...source,{sku:'000999',name:'A',sourceDate:46001}]);assert.equal(r.unresolved,1);
+ r=context.k2ProjectionCorrectionState_([{...rows[0],flag:false,contour:'Ivanovo'}],source);assert.equal(r.effectiveUnsafe,0);
+});
 console.log(n+' tests passed');
