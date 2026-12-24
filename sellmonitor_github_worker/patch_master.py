@@ -147,7 +147,7 @@ if worker.exists():
         audit_code = """/* SELLMONITOR_GITHUB_FBS_ACCEPTANCE_AUDIT_V1 */
 function sellmonitorGithubFbsAcceptanceAuditV1_(body) {
   var targets=[
-    {client:'SANYCH',id:fbsSanychActiveBookId_()},
+    {client:'SANYCH',id:null},
     {client:'AIR',id:'1qJvhEOIku7sOMydfrUz0PR5dkcU0sLjv433pa1MFBcM'},
     {client:'HOZYAYUSHKA',id:'1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk'}
   ];
@@ -277,6 +277,7 @@ function sellmonitorGithubFbsAcceptanceAuditV1_(body) {
   targets.forEach(function(t){
     if(requested!=='ALL'&&requested!==t.client)return;
     try{
+      if(t.client==='SANYCH')t.id=fbsSanychActiveBookId_();
       var ss=SpreadsheetApp.openById(t.id),orders=scanOrders_(ss,orderTab,true);
       mainByClient[t.client]=orders.idSet||{};
       result.clients[t.client]={spreadsheetId:t.id,accessible:true,orders:orders,
