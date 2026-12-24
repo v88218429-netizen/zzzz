@@ -1,0 +1,19 @@
+name: Ozon private recovery witness plan synthetic CI
+on:
+  pull_request:
+    paths:
+      - 'sellmonitor_github_worker/ozon_private_recovery_witness_plan.cjs'
+      - 'sellmonitor_github_worker/test_ozon_private_recovery_witness_plan.cjs'
+      - '.github/workflows/ozon-private-recovery-witness-plan-ci.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test sellmonitor_github_worker/test_ozon_private_recovery_witness_plan.cjs
