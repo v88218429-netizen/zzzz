@@ -5,6 +5,11 @@ on:
     paths:
       - "wb_ai_manager/source/src/wb_control_center/optimizer_acceptance.py"
       - "wb_ai_manager/source/tests/test_optimizer_acceptance.py"
+      - "wb_ai_manager/source/tests/test_advert_list_cycle_memo.py"
+      - "wb_ai_manager/source/tests/test_runtime_phase_checkpoint.py"
+      - "wb_ai_manager/source/tests/test_runtime_phase_timing.py"
+      - "wb_ai_manager/source/src/wb_control_center/mcp_client.py"
+      - "wb_ai_manager/source/scripts/github_runtime.py"
       - "wb_ai_manager/source/src/wb_control_center/agents/advertising.py"
       - "wb_ai_manager/source/src/wb_control_center/decision_engine.py"
       - "wb_ai_manager/source/src/wb_control_center/engine.py"
@@ -28,6 +33,11 @@ on:
     paths:
       - "wb_ai_manager/source/src/wb_control_center/optimizer_acceptance.py"
       - "wb_ai_manager/source/tests/test_optimizer_acceptance.py"
+      - "wb_ai_manager/source/tests/test_advert_list_cycle_memo.py"
+      - "wb_ai_manager/source/tests/test_runtime_phase_checkpoint.py"
+      - "wb_ai_manager/source/tests/test_runtime_phase_timing.py"
+      - "wb_ai_manager/source/src/wb_control_center/mcp_client.py"
+      - "wb_ai_manager/source/scripts/github_runtime.py"
       - "wb_ai_manager/source/src/wb_control_center/agents/advertising.py"
       - "wb_ai_manager/source/src/wb_control_center/decision_engine.py"
       - "wb_ai_manager/source/src/wb_control_center/engine.py"
@@ -66,3 +76,4 @@ jobs:
           python -m unittest discover -s tests -p "test_optimizer_acceptance.py"
           python -m pytest -q tests/test_decision_engine.py tests/test_advertising_controller.py tests/test_cluster_advisor.py tests/test_release_integrity.py
           python -m pytest -q tests/test_optimizer_resilience.py tests/test_advertising_controller.py
+          python -m pytest -q tests/test_advert_list_cycle_memo.py tests/test_mcp_client.py tests/test_runtime_phase_checkpoint.py tests/test_runtime_phase_timing.py

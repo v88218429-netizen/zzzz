@@ -322,22 +322,35 @@ class ControlCenter:
         ]
         schedules = self.policy.schedules if isinstance(self.policy.schedules, dict) else {}
         results: list[dict[str, Any]] = []
-        for name in order:
-            if name not in self.agents:
-                continue
-            interval = max(1, int(interval_overrides.get(name, schedules.get(name, 10))))
-            last_started = self.db.last_run_started_at(name)
-            if not agent_run_due(last_started, interval):
-                results.append({
-                    "agent": name,
-                    "status": "skipped",
-                    "reason": "scheduled_interval_not_elapsed",
-                    "last_started_at": last_started,
-                    "interval_minutes": interval,
-                })
-                continue
-            results.append(await self.run_agent(name))
-            await asyncio.sleep(0.5)
+        token=None
+        begin=getattr(self.wb,"begin_advert_list_cycle",None)
+        finish=getattr(self.wb,"end_advert_list_cycle",None)
+        try:
+            for name in order:
+                if name=="advertising_monitor" and callable(begin) and callable(finish):
+                    token=begin()
+                try:
+                    if name not in self.agents:
+                        continue
+                    interval = max(1, int(interval_overrides.get(name, schedules.get(name, 10))))
+                    last_started = self.db.last_run_started_at(name)
+                    if not agent_run_due(last_started, interval):
+                        results.append({
+                            "agent": name,
+                            "status": "skipped",
+                            "reason": "scheduled_interval_not_elapsed",
+                            "last_started_at": last_started,
+                            "interval_minutes": interval,
+                        })
+                        continue
+                    results.append(await self.run_agent(name))
+                    await asyncio.sleep(0.5)
+                finally:
+                    if name=="advertising_optimizer" and token is not None:
+                        finish(token)
+                        token=None
+        finally:
+            if token is not None:finish(token)
         decisions = self.refresh_decisions()
         results.append({"system": "decision_engine", "status": "ok", "decisions": len(decisions)})
         return results
@@ -351,9 +364,22 @@ class ControlCenter:
             "documents", "competitors", "experiments", "portal_news", "seller_services", "supervisor",
         ]
         results = []
-        for name in order:
-            results.append(await self.run_agent(name))
-            await asyncio.sleep(0.5)
+        token=None
+        begin=getattr(self.wb,"begin_advert_list_cycle",None)
+        finish=getattr(self.wb,"end_advert_list_cycle",None)
+        try:
+            for name in order:
+                if name=="advertising_monitor" and callable(begin) and callable(finish):
+                    token=begin()
+                try:
+                    results.append(await self.run_agent(name))
+                    await asyncio.sleep(0.5)
+                finally:
+                    if name=="advertising_optimizer" and token is not None:
+                        finish(token)
+                        token=None
+        finally:
+            if token is not None:finish(token)
         decisions=self.refresh_decisions()
         results.append({"system":"decision_engine","status":"ok","decisions":len(decisions)})
         return results

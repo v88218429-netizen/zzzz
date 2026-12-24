@@ -6,6 +6,8 @@ import json
 import os
 import shutil
 import traceback
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -29,6 +31,47 @@ CABINETS = (
     ("air", "AIR", "WB_API_TOKEN_AA"),
     ("hozyushka", "Хозяюшка", "WB_API_TOKEN_YV"),
 )
+
+
+class RuntimePhaseMetrics:
+    """Aggregate elapsed time and invocation counts only; no request or SKU details."""
+    PHASES = frozenset({
+        "portfolio_source", "portfolio_fallback", "cabinet_connect",
+        "advertising_monitor", "advertising_optimizer", "other_agents",
+        "search_native_publish", "query_manager", "public_product_identity", "dashboard_native_publish",
+        "cabinet_agent_cycle",
+    })
+
+    def __init__(self, clock=None):
+        self.clock = clock or time.perf_counter
+        self.values: dict[str, dict[str, float | int]] = {}
+
+    @contextmanager
+    def measure(self, phase: str):
+        started = self.clock()
+        try:
+            yield
+        finally:
+            # Unknown labels never enter the telemetry. Counts are invocations,
+            # not API requests; concurrent cabinet sums can exceed wall time.
+            if phase in self.PHASES:
+                row = self.values.setdefault(phase, {"invocations": 0, "elapsed_seconds": 0.0})
+                row["invocations"] += 1
+                row["elapsed_seconds"] += max(0.0, self.clock() - started)
+
+    def summary(self) -> dict[str, dict[str, float | int]]:
+        return {
+            phase: {"invocations": row["invocations"], "elapsed_seconds": round(row["elapsed_seconds"], 3)}
+            for phase, row in sorted(self.values.items())
+        }
+
+
+def measure_runtime_agent(original, metrics: RuntimePhaseMetrics):
+    async def timed(name, *args, **kwargs):
+        phase = {"advertising_monitor": "advertising_monitor", "advertising_optimizer": "advertising_optimizer"}.get(name, "other_agents")
+        with metrics.measure(phase):
+            return await original(name, *args, **kwargs)
+    return timed
 
 
 def dump(name: str, value: Any) -> None:
@@ -75,6 +118,8 @@ def optimizer_sweep_progress(optimizer_state: dict[str, Any]) -> dict[str, dict[
         sweep = sweep if isinstance(sweep, dict) else {}
         progress[str(code)] = {
             "sweep_id": sweep.get("sweep_id"),
+            "catalog_complete": sweep.get("catalog_complete"),
+            "catalog_changed": sweep.get("catalog_changed"),
             "campaigns_seen": sweep.get("sweep_campaigns_seen", 0),
             "campaigns_total": sweep.get("sweep_campaigns_total", 0),
             "products_seen": sweep.get("sweep_products_seen", 0),
@@ -148,17 +193,25 @@ def should_continue_optimizer_sweep(
     current_health: dict[str, Any],
     continuation_depth: int = 0,
 ) -> bool:
-    """Continue an incomplete sweep on measurable cursor or coverage progress, within its budget."""
+    """Accelerate only a needed sweep with genuine pair coverage or new completion.
+
+    Economics/source acceptance remains separately blocked; no cursor motion or
+    new sweep ID is evidence of progress by itself. A catalog change waits for a
+    scheduled baseline unless another cabinet genuinely advances independently.
+    """
     current = current_health.get("optimizer_sweep_progress")
     if not isinstance(current, dict) or not current:
         return False
     previous = previous_health.get("optimizer_sweep_progress")
     previous = previous if isinstance(previous, dict) else {}
-    incomplete = any(
-        isinstance(row, dict) and row.get("complete") is not True
-        for row in current.values()
-    )
-    if not incomplete:
+    phase = current_health.get("acceptance_phase_checkpoint")
+    phase = phase if isinstance(phase, dict) and "sweep_pending_shops" in phase else None
+    pending = set(phase["sweep_pending_shops"]) if phase is not None else {
+        code for code, row in current.items()
+        if isinstance(row, dict) and row.get("complete") is not True
+    }
+    source_blocked = set(phase.get("source_blocked_shops") or []) if phase is not None else set()
+    if not pending or pending <= source_blocked:
         return False
     try:
         depth = max(0, int(continuation_depth))
@@ -167,27 +220,49 @@ def should_continue_optimizer_sweep(
     if depth >= optimizer_sweep_continuation_limit(current, continuation_depth=depth):
         return False
 
+    def coverage(row: dict[str, Any]) -> tuple[int, int] | None:
+        try:
+            seen = int(row["campaign_product_pairs_seen"])
+            total = int(row["campaign_product_pairs_total"])
+            return (seen, total) if 0 <= seen <= total else None
+        except (KeyError, TypeError, ValueError):
+            return None
+
     for code, row in current.items():
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or code in source_blocked:
+            continue
+        if (phase is not None and row.get("catalog_complete") is not True) or row.get("catalog_complete") is False or row.get("scan_error_count"):
             continue
         old = previous.get(code) if isinstance(previous.get(code), dict) else {}
+        new_pairs = coverage(row)
+        old_pairs = coverage(old)
+        if new_pairs is None:
+            continue
         if row.get("complete") is True:
-            if old.get("complete") is not True:
+            # Empty catalog may be a valid complete pass, but don't treat a
+            # previously complete checkpoint as a fresh completion repeatedly.
+            new_at, old_at = row.get("last_completed_at"), old.get("last_completed_at")
+            if new_pairs[0] == new_pairs[1] and row.get("catalog_complete") is True and (
+                (bool(new_at) and bool(old_at) and str(new_at) > str(old_at))
+                or (old.get("complete") is not True and bool(new_at) and new_at != old_at)
+            ):
                 return True
             continue
-        if not old and any(int(row.get(key) or 0) > 0 for key in (
-            "campaigns_seen", "products_seen", "campaign_product_pairs_seen"
-        )):
-            return True
-        if row.get("sweep_id") is not None and row.get("sweep_id") != old.get("sweep_id"):
-            return True
-        before = row.get("cursor_before")
-        after = row.get("cursor_after")
-        if after is not None and after != before and after != old.get("cursor_after"):
-            return True
-        for key in ("campaigns_seen", "products_seen", "campaign_product_pairs_seen"):
-            if int(row.get(key) or 0) > int(old.get(key) or 0):
+        if code not in pending or row.get("catalog_changed") is True:
+            continue
+        if not old:
+            if depth == 0 and row.get("catalog_complete") is True and new_pairs[0] > 0:
                 return True
+            continue
+        if old_pairs is None or new_pairs[1] != old_pairs[1]:
+            continue
+        # Older health snapshots did not carry catalog_complete/changed. In
+        # that case require the same sweep ID in addition to pair coverage.
+        known_unchanged = row.get("catalog_complete") is True and row.get("catalog_changed") is False
+        if not known_unchanged and row.get("sweep_id") != old.get("sweep_id"):
+            continue
+        if new_pairs[0] > old_pairs[0]:
+            return True
     return False
 
 
@@ -283,6 +358,7 @@ async def run_cabinet(
     token: str,
     portfolio_snapshot: dict[str, Any],
     shared_live_path: Path,
+    metrics: RuntimePhaseMetrics | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     cab_dir = DATA_ROOT / "cabinets" / slug
     cab_dir.mkdir(parents=True, exist_ok=True)
@@ -311,24 +387,28 @@ async def run_cabinet(
         operation_mode="shadow",
     )
     center = ControlCenter(settings)
+    metrics = metrics or RuntimePhaseMetrics()
+    center.run_agent = measure_runtime_agent(center.run_agent, metrics)
     errors: list[dict[str, str]] = []
     wb_connected = False
     run_results: list[dict[str, Any]] = []
     snap: dict[str, Any] = {}
     try:
         try:
-            await center.wb.start()
+            with metrics.measure("cabinet_connect"):
+                await center.wb.start()
             wb_connected = True
         except Exception as exc:
             errors.append({"stage": "wb.start", "error": str(exc)})
         # Continue the cursor-based ad scan every runtime cycle, while all other
         # agents follow their persisted policy cadence (prices: 30 min, finance: 6 h, etc.).
         continuation_depth = os.environ.get("OPTIMIZER_SWEEP_CONTINUATION_DEPTH", "0")
-        run_results = await center.run_due_once(
-            interval_overrides={
-                "advertising_optimizer": optimizer_run_interval_minutes(continuation_depth)
-            }
-        )
+        with metrics.measure("cabinet_agent_cycle"):
+            run_results = await center.run_due_once(
+                interval_overrides={
+                    "advertising_optimizer": optimizer_run_interval_minutes(continuation_depth)
+                }
+            )
         snap = snapshots(center)
         decisions = center.db.current_decisions(limit=500) or center.refresh_decisions()
         events = center.db.recent_events(hours=48, limit=500)
@@ -377,6 +457,7 @@ async def run() -> int:
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
     generated_at = datetime.now(timezone.utc).isoformat()
     source_errors: list[dict[str, str]] = []
+    metrics = RuntimePhaseMetrics()
 
     shared_dir = DATA_ROOT / "shared"
     shared_dir.mkdir(parents=True, exist_ok=True)
@@ -391,9 +472,11 @@ async def run() -> int:
     )
     portfolio_service = PortfolioService(shared_settings)
     try:
-        portfolio_snapshot = portfolio_service.refresh()
+        with metrics.measure("portfolio_source"):
+            portfolio_snapshot = portfolio_service.refresh()
     except Exception as exc:
-        portfolio_snapshot = portfolio_service.snapshot()
+        with metrics.measure("portfolio_fallback"):
+            portfolio_snapshot = portfolio_service.snapshot()
         source_errors.append({"stage": "portfolio.refresh", "error": str(exc)})
     for error in (portfolio_snapshot or {}).get("bridge_source_errors") or []:
         if isinstance(error, dict):
@@ -432,6 +515,7 @@ async def run() -> int:
                 token,
                 portfolio_snapshot,
                 portfolio_service.live_path,
+                metrics,
             )),
         ))
     if jobs:
@@ -464,7 +548,8 @@ async def run() -> int:
             search_publish[slug] = {"ok": True, "skipped": True, "reason": "no_search_positions_snapshot"}
             continue
         try:
-            search_publish[slug] = publish_runtime_search(slug, position_snapshot)
+            with metrics.measure("search_native_publish"):
+                search_publish[slug] = publish_runtime_search(slug, position_snapshot)
         except Exception as exc:
             search_publish[slug] = {"ok": False, "error": str(exc)}
             source_errors.append({"stage": f"search.publish.{slug}", "error": str(exc)})
@@ -521,6 +606,10 @@ async def run() -> int:
             "status": cabinet.get("status", "missing"),
             "wb_connected": cabinet.get("wb_connected") is True,
             "observed_at": optimizer_snapshot.get("created_at"),
+            "catalog_observed_at": deep_scan.get("catalog_observed_at"),
+            "catalog_list_reused": deep_scan.get("catalog_reused") is True,
+            "catalog_source_calls": deep_scan.get("catalog_source_calls"),
+            "catalog_cache_hits": deep_scan.get("catalog_cache_hits"),
             "economics_observed_at": (portfolio_snapshot or {}).get("generated_at"),
             "campaigns": campaigns,
             "advertised_nm_ids": sorted({
@@ -533,6 +622,8 @@ async def run() -> int:
             "decisions": decisions,
             "sweep": {
                 **cache["sweep"],
+                "catalog_complete": deep_scan.get("catalog_complete"),
+                "catalog_changed": deep_scan.get("catalog_changed"),
                 "sweep_complete": cache["sweep_complete"],
                 "last_completed_sweep": cache.get("last_completed_sweep"),
                 "sweep_campaigns_seen": deep_scan.get("sweep_campaigns_seen", 0),
@@ -597,7 +688,8 @@ async def run() -> int:
         if live_details:
             shop_state["live_product_details_by_nm_id"] = live_details
 
-    q = query_manager(portfolio_snapshot, cabinet_snapshots.get("sanych") or {})
+    with metrics.measure("query_manager"):
+        q = query_manager(portfolio_snapshot, cabinet_snapshots.get("sanych") or {})
     optimizer_state["query_manager"] = q
     # Enrich unmatched advertised nmIDs with public identity only. This never supplies price,
     # cost, profit, or any other input to a monetary decision.
@@ -630,7 +722,8 @@ async def run() -> int:
                 looked_up = {}
                 for nm_id in unique_missing:
                     try:
-                        card = await public_client.product_card_by_nm_id(nm_id)
+                        with metrics.measure("public_product_identity"):
+                            card = await public_client.product_card_by_nm_id(nm_id)
                     except Exception:
                         card = None
                     if isinstance(card, dict):
@@ -668,7 +761,8 @@ async def run() -> int:
     }
     dashboard = owner_dashboard(payload)
     try:
-        dashboard_publish = publish_private_dashboard(dashboard)
+        with metrics.measure("dashboard_native_publish"):
+            dashboard_publish = publish_private_dashboard(dashboard)
     except Exception as exc:
         dashboard_publish = {"ok": False, "error": str(exc)}
         source_errors.append({"stage": "dashboard.publish", "error": str(exc)})
@@ -692,6 +786,7 @@ async def run() -> int:
         "acceptance_ready": bool(acceptance.get("ready")),
         "acceptance_status": acceptance.get("status"),
         "acceptance_blockers": acceptance.get("blockers") or [],
+        "acceptance_phase_checkpoint": acceptance.get("phase_checkpoint") or {},
         "optional_data_warnings": acceptance.get("warnings") or [],
         "acceptance_economics": acceptance.get("economics") or {},
         "acceptance_query_facts": acceptance.get("query_facts") or {},
@@ -716,6 +811,7 @@ async def run() -> int:
         "ready_query_actions": (q.get("summary") or {}).get("ready_query_actions"),
         "search_publish": search_publish,
         "source_error_stages": [x.get("stage") for x in source_errors],
+        "phase_timing": metrics.summary(),
     }
     dump("health.json", public_health)
     print(json.dumps(public_health, ensure_ascii=False, indent=2))
