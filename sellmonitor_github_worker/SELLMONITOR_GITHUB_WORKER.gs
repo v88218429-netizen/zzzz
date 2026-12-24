@@ -8515,8 +8515,8 @@ function doPost(e) {
     var action = String(body.action || 'tick');
 
     sellmonitorGithubWebAuth_(body.token || body.key, action);
-    // Existing authenticated source payload; DOM only. HZ legacy source continues until Light proof.
-    if (String(body.target_cabinet||'') === '1' && (action === 'publish_ozon_api_orders' || action === 'publish_ozon_api_finance')) {
+    // Existing authenticated source payload; cabinet-specific Light destinations only.
+    if (['1','2'].includes(String(body.target_cabinet||'')) && (action === 'publish_ozon_api_orders' || action === 'publish_ozon_api_finance')) {
       body.mode='COMPACT_LIVE';
       return sellmonitorGithubWebJson_(ozLightPublish_(body,action==='publish_ozon_api_orders'?'orders':'finance',action));
     }
@@ -9824,7 +9824,7 @@ function sellmonitorGithubFbsIngestBatchV1Core_(body, mark) {
 // Version capacity cleanup trigger 2026-12-14
 
 
-/** Ozon Light independent store-specific publisher; DOM first, HZ explicit dry only until verified. */
+/** Ozon Light independent store-specific publisher; both cabinets independently scoped. */
 var SMC_OZON_LIGHT_V1=Object.freeze({'1':{name:'ДОМ',id:'13hpXsVJjuTsjx7aseCHBgcgmglI1UWdhTT0j6Ce-pIc'},'2':{name:'Хозяюшка',id:'1ccLKvHf6mqdwFQVAGPjfash7QNAA3cszW-oHKw2eWTc'}});
 function ozLightParse_(b,kind){
   var c=String(b.target_cabinet||''),cfg=SMC_OZON_LIGHT_V1[c];
@@ -9921,7 +9921,7 @@ function ozLightPublish_(b,kind,action){
   var p=ozLightParse_(b,kind),ss=SpreadsheetApp.openById(p.cfg.id);
   if(ss.getId()!==p.cfg.id)throw Error('OZON_LIGHT_TARGET');
   if(b.mode==='DRY_RUN')return{ok:true,action,mode:'DRY_RUN',store:p.cfg.name,target_id:p.cfg.id,source_rows:p.n,readback:false,sha256:p.digest};
-  if(b.mode!=='COMPACT_LIVE'||p.c!=='1')throw Error('OZON_LIGHT_MODE_REQUIRED');
+  if(b.mode!=='COMPACT_LIVE'||!['1','2'].includes(p.c))throw Error('OZON_LIGHT_MODE_REQUIRED');
   return sellmonitorGithubWithOzonSummaryLock_(p.c,action,function(){
     var readback=0;
     p.tables.forEach(t=>{
