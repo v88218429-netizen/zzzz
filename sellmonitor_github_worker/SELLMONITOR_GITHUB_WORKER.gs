@@ -8696,6 +8696,7 @@ function doPost(e) {
     if(action==='fbs_status_poll_apply')return sellmonitorGithubWebJson_(fbsPollApply_(body));
     if(['fbs_status_watchdog_probe','fbs_status_watchdog_status','fbs_status_watchdog_install'].includes(action))return sellmonitorGithubWebJson_(fbsWdDispatch_(action,body));
     if(action==='publish_ozon_receipt_cohort_aggregate'){if(body.mode!=='PROBE')throw Error('OZON_RC_PROBE_ONLY_RELEASE');return sellmonitorGithubWebJson_(ozRcPublish_(body));}
+    if(action==='publish_wb_receipt_prefix_aggregate'){if(body.mode!=='PROBE')throw Error('WB_RC_PROBE_ONLY_RELEASE');return sellmonitorGithubWebJson_(wbRcPublish_(body));}
     // Authenticated Ozon ads route: only compact Light workbooks, no archive mutations.
     if (action === 'publish_ozon_performance_daily' || action === 'publish_ozon_performance_sku_daily') {
       return sellmonitorGithubWebJson_(ozPerfLightPublish_(body, action === 'publish_ozon_performance_sku_daily', action));
@@ -11681,3 +11682,191 @@ function ozLightOrdersFreshnessProbe_(body) {
 }
 // END OZON_LIGHT_ORDERS_FRESHNESS_PROBE_V1
 
+
+// BEGIN WB_RECEIPT_PREFIX_AGGREGATE_V1
+const WB_RC_PREFIX_SCHEMA='WB_RECEIPT_PREFIX_AGGREGATE_V1';
+function wbRcNeed_(v,code){if(!v)throw Error('WB_RC_'+code);}
+function wbRcDate_(x){return typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString().slice(0,10)===x;}
+function wbRcShift_(d,n){return new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);}
+function wbRcInt_(x){return typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;}
+function wbRcHex_(bytes){return bytes.map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');}
+function wbRcParse_(b,now){
+  var alias=String(b.alias||''),route=wbCurrentWatchdogRoute_(alias),mode=b.mode,a=b.canonical,ts=b.observed_at;
+  wbRcNeed_(route&&route.book&&['PROBE','COMPACT_LIVE'].includes(mode)&&b.source===WB_RC_PREFIX_SCHEMA&&b.original_date_cohort_complete===false,'SCOPE');
+  wbRcNeed_(Array.isArray(a)&&a.length===13&&a[0]===WB_RC_PREFIX_SCHEMA&&a[1]===alias,'CANONICAL');
+  wbRcNeed_(typeof ts==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/.test(ts)&&isFinite(Date.parse(ts))&&Date.parse(ts)<=now+60000&&now-Date.parse(ts)<2*3600000,'STAMP');
+  var today=Utilities.formatDate(new Date(Date.parse(ts)),'Europe/Moscow','yyyy-MM-dd');
+  var from=a[2],to=a[3],sourceSnapshot=a[4],catCount=a[5],catHash=a[6],boundary=a[7],stats=a[8],pr=a[9],pc=a[10],or=a[11],oc=a[12];
+  wbRcNeed_([from,to,boundary].every(wbRcDate_)&&to===today&&from===wbRcShift_(to,-30)&&boundary>=from&&boundary<to,'WINDOW');
+  wbRcNeed_(/^[a-f0-9]{64}$/.test(sourceSnapshot)&&/^[a-f0-9]{64}$/.test(catHash)&&wbRcInt_(catCount)&&catCount>0&&catCount<=5000,'IDENTITY');
+  wbRcNeed_(Array.isArray(stats)&&stats.length===5&&stats.every(wbRcInt_)&&stats[0]===({ap:5000,aa:2000,yv:5000}[alias])&&stats[4]<=1,'STATS');
+  wbRcNeed_([pr,pc,or,oc].every(Array.isArray)&&pr.length<=20000&&or.length<=20000&&pc.length===Math.round((Date.parse(to)-Date.parse(boundary))/86400000),'ROW_LIMIT');
+  function validate(rows,cov,first,quality,expectedCount,expectedSource){
+    var seen=new Set(),byDay=new Map(),total=0,sourceTotal=0;
+    rows.forEach(r=>{
+      wbRcNeed_(Array.isArray(r)&&r.length===4&&wbRcDate_(r[0])&&r[0]>=first&&r[0]<=to&&wbRcDate_(r[1])&&r[1]<=r[0]&&typeof r[2]==='string'&&/^[1-9]\d{0,14}$/.test(r[2])&&wbRcInt_(r[3])&&r[3]>0,'ROW');
+      var k=JSON.stringify(r.slice(0,3));wbRcNeed_(!seen.has(k),'DUP');seen.add(k);byDay.set(r[0],(byDay.get(r[0])||0)+r[3]);total+=r[3];
+    });
+    cov.forEach((r,i)=>{
+      var day=wbRcShift_(first,i),label=quality==='PREFIX'?(day===to?'VALIDATED_PREFIX_CURRENT_PARTIAL':'VALIDATED_PREFIX_FULL_CLOSED_DAY'):(day===to?'OBSERVED_IDENTICAL_REPLAY_NO_ECHO_CURRENT_PARTIAL':'OBSERVED_IDENTICAL_REPLAY_NO_ECHO_CLOSED_DAY');
+      wbRcNeed_(Array.isArray(r)&&r.length===4&&r[0]===day&&r[1]===label&&wbRcInt_(r[2])&&wbRcInt_(r[3])&&r[3]<=r[2]&&r[3]===(byDay.get(day)||0),'COVERAGE');
+      sourceTotal+=r[2];
+    });
+    wbRcNeed_(total===expectedCount&&(quality==='PREFIX'?sourceTotal<=expectedSource:sourceTotal===expectedSource),'TOTAL');
+  }
+  var pf=wbRcShift_(boundary,1);
+  validate(pr,pc,pf,'PREFIX',stats[1],stats[0]);
+  if(stats[4]===1){
+    wbRcNeed_(oc.length===31&&stats[2]>=stats[0],'OBSERVED_SCOPE');
+    validate(or,oc,from,'OBSERVED',stats[3],stats[2]);
+    wbRcNeed_(JSON.stringify(or.filter(r=>r[0]>=pf))===JSON.stringify(pr),'OBSERVED_PREFIX_CUBE_MISMATCH');
+    wbRcNeed_(JSON.stringify(oc.filter(r=>r[0]>=pf).map(r=>[r[0],r[2],r[3]]))===JSON.stringify(pc.map(r=>[r[0],r[2],r[3]])),'OBSERVED_PREFIX_COVERAGE_MISMATCH');
+  }else wbRcNeed_(!or.length&&!oc.length&&stats[2]===0&&stats[3]===0,'OBSERVED_ABSENT');
+  var digest=sellmonitorGithubSha256Hex_(JSON.stringify(a)),sig=wbRcHex_(Utilities.computeHmacSha256Signature(digest+'|'+ts+'|'+mode,String(b.token||'')));
+  wbRcNeed_(digest===b.source_digest&&sig===b.signature,'AUTH_DIGEST');
+  var rows=[],cov=[];
+  function append(rr,cc,quality){
+    var coverage=new Map(cc.map(r=>[r[0],r[1]]));
+    rr.forEach(r=>rows.push([digest,alias,...r,coverage.get(r[0]),ts,'WB Order Feed cancel + receipt',quality,'ORIGINAL_COHORT_INCOMPLETE']));
+    cc.forEach(r=>cov.push([digest,alias,...r,boundary,from,to,ts,'WB Order Feed cancel + receipt',quality,'ORIGINAL_COHORT_INCOMPLETE']));
+  }
+  append(pr,pc,'VALIDATED_PREFIX_COMPLETE_EVENT_DAYS');
+  if(stats[4])append(or,oc,'OBSERVED_IDENTICAL_REPLAY_NO_ECHO');
+  return {alias,route,mode,ts,digest,catCount,catHash,today,stats,specs:[
+    {name:'API_WB_Отказы_Получение_Срезы',head:['Срез ID','Кабинет','Дата события МСК','Дата заказа МСК','nmId','Отказы при получении шт','Покрытие','Наблюдение UTC','Источник','Качество','Когорта заказа'],stamp:7,key:r=>JSON.stringify([r[0],r[1],r[2],r[3],r[4],r[9]]),rows},
+    {name:'API_WB_Отказы_Получение_Контроль',head:['Срез ID','Кабинет','Дата события МСК','Покрытие','Строки статусов источника','Отказы при получении шт','Граничный день исключён','Период с','Период по','Наблюдение UTC','Источник','Качество','Когорта заказа'],stamp:9,key:r=>JSON.stringify([r[0],r[1],r[2],r[11]]),rows:cov}
+  ]};
+}
+function wbRcVerifyCatalog_(p){
+  var ss=SpreadsheetApp.openById(p.route.book);
+  wbRcNeed_(ss.getId()===p.route.book,'TARGET');
+  var sh=ss.getSheetByName('119_WB_Текущий_API');
+  wbRcNeed_(sh&&sh.getLastRow()>1,'CATALOG_SOURCE');
+  var all=sh.getRange(1,1,sh.getLastRow(),17).getValues(),h=all.shift();
+  wbRcNeed_(h[0]==='Дата'&&h[1]==='Кабинет'&&h[2]==='nmId'&&h[10]==='Проверка МСК'&&h[11]==='Каталог цен ожидает SKU','CATALOG_HEADER');
+  var latest=all.reduce((d,r)=>{var x=wbCurrentOpsDay_(r[0]);return x>d?x:d;},'');
+  wbRcNeed_(latest===p.today,'CATALOG_DATE');
+  var rows=all.filter(r=>wbCurrentOpsDay_(r[0])===latest),ids=[],stamps=new Set();
+  rows.forEach(r=>{
+    wbRcNeed_(String(r[1])===p.alias,'CATALOG_OTHER_ACCOUNT');
+    if(r[11]!==true&&r[11]!=='TRUE')return;
+    ids.push(wbCurrentOpsId_(r[2]));
+    var stamp=r[10] instanceof Date?r[10].getTime():Date.parse(String(r[10]));
+    wbRcNeed_(isFinite(stamp),'CATALOG_STAMP');stamps.add(stamp);
+  });
+  wbRcNeed_(ids.length===p.catCount&&ids.length===new Set(ids).size&&stamps.size===1,'CATALOG_COUNT');
+  var checked=[...stamps][0];
+  wbRcNeed_(checked<=Date.now()+60000&&Date.now()-checked<=4*3600000,'CATALOG_STALE');
+  wbRcNeed_(sellmonitorGithubSha256Hex_(JSON.stringify(ids.sort()))===p.catHash,'CATALOG_DIGEST');
+}
+function wbRcEqual_(actual,expected,stamp,ignoreStamp){
+  var norm=(r,i)=>r[i]===undefined||r[i]===null?'':r[i];
+  return actual.length===expected.length&&actual.every((r,i)=>expected[i].every((v,k)=>(ignoreStamp&&k===stamp)?typeof r[k]==='string'&&isFinite(Date.parse(r[k])):norm(r,k)===v));
+}
+const WB_RC_STORAGE_SCHEMA='WB_RECEIPT_PREFIX_AGGREGATE_V2';
+const WB_RC_SOURCE_TITLES={ap:'WB — Саныч — приватный источник отказов при получении',aa:'WB — Эйр — приватный источник отказов при получении',yv:'WB — Хозяюшка — приватный источник отказов при получении'};
+const WB_RC_STORAGE_HEADERS={
+ 'Манифест':['schema','account','scope','original_order_cohort_complete'],
+ 'Дни_события':['Кабинет','Дата события МСК','Качество','Покрытие','Строки статусов','Отказы при получении шт','Проверка UTC','Снимок источника SHA256','Версия дня SHA256','Когорта заказа','Источник'],
+ 'Дни_наблюдение':['Кабинет','Дата события МСК','Качество','Покрытие','Строки статусов','Отказы при получении шт','Проверка UTC','Снимок источника SHA256','Версия дня SHA256','Когорта заказа','Источник'],
+ 'Версии_дней':['Кабинет','Дата события МСК','Качество','Покрытие','Отказы при получении шт','Версия дня SHA256','Предыдущая версия SHA256','Первое наблюдение UTC','Снимок источника SHA256','Когорта заказа','Источник'],
+ 'Версии_SKU':['Кабинет','Дата события МСК','Дата заказа МСК','nmId','Отказы при получении шт','Качество','Версия дня SHA256','Наблюдение UTC','Когорта заказа','Источник']
+};
+function wbRcPlan_(p,tables){
+  var exact='VALIDATED_PREFIX_COMPLETE_EVENT_DAYS',observed='OBSERVED_IDENTICAL_REPLAY_NO_ECHO',cohort='ORIGINAL_COHORT_INCOMPLETE',source='WB Order Feed cancel + receipt';
+  var latest={},archive=new Set(),versions=new Map(),cataloguedSkus=new Map(),newVersionEvents=[],newSkuRows=[],updates=[];
+  Object.keys(WB_RC_STORAGE_HEADERS).forEach(name=>{
+    var rows=tables[name]||[];
+    wbRcNeed_(rows.length&&JSON.stringify(rows[0])===JSON.stringify(WB_RC_STORAGE_HEADERS[name]),'PRIVATE_SCHEMA');
+  });
+  wbRcNeed_(tables['Манифест'].length===2&&JSON.stringify(tables['Манифест'][1])===JSON.stringify([WB_RC_STORAGE_SCHEMA,p.alias,'receipt_event_daily_private_source',false]),'PRIVATE_MANIFEST');
+  function hash(x){return typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);}
+  function qual(q){return q===exact||q===observed;}
+  function key(day,q,dig){return JSON.stringify([day,q,dig]);}
+  ['Дни_события','Дни_наблюдение'].forEach((name,ix)=>{
+    var q=ix?observed:exact,map=new Map();
+    tables[name].slice(1).forEach((r,i)=>{
+      wbRcNeed_(r[0]===p.alias&&wbRcDate_(r[1])&&r[2]===q&&typeof r[3]==='string'&&wbRcInt_(r[4])&&wbRcInt_(r[5])&&r[5]<=r[4]&&isFinite(Date.parse(r[6]))&&hash(r[7])&&hash(r[8])&&r[9]===cohort&&r[10]===source&&!map.has(r[1]),'PRIVATE_LATEST_SCOPE');
+      map.set(r[1],{i:i+2,r});
+    });
+    latest[q]={name,map};
+  });
+  tables['Версии_дней'].slice(1).forEach(r=>{
+    wbRcNeed_(r[0]===p.alias&&wbRcDate_(r[1])&&qual(r[2])&&typeof r[3]==='string'&&wbRcInt_(r[4])&&hash(r[5])&&(r[6]===''||hash(r[6]))&&isFinite(Date.parse(r[7]))&&hash(r[8])&&r[9]===cohort&&r[10]===source,'PRIVATE_VERSION_SCOPE');
+    var k=key(r[1],r[2],r[5]),event=JSON.stringify([k,r[7]]);
+    wbRcNeed_(!archive.has(event),'PRIVATE_VERSION_DUP');archive.add(event);
+    if(versions.has(k))wbRcNeed_(versions.get(k)===r[4],'PRIVATE_VERSION_COUNT');
+    versions.set(k,r[4]);
+  });
+  tables['Версии_SKU'].slice(1).forEach(r=>{
+    wbRcNeed_(r[0]===p.alias&&wbRcDate_(r[1])&&wbRcDate_(r[2])&&r[2]<=r[1]&&typeof r[3]==='string'&&/^[1-9]\d{0,14}$/.test(r[3])&&wbRcInt_(r[4])&&r[4]>0&&qual(r[5])&&hash(r[6])&&isFinite(Date.parse(r[7]))&&r[8]===cohort&&r[9]===source,'PRIVATE_SKU_SCOPE');
+    var k=key(r[1],r[5],r[6]),map=cataloguedSkus.get(k)||new Map(),skuKey=JSON.stringify([r[2],r[3]]);
+    wbRcNeed_(versions.has(k)&&!map.has(skuKey),'PRIVATE_SKU_DUP_OR_ORPHAN');map.set(skuKey,r[4]);cataloguedSkus.set(k,map);
+  });
+  versions.forEach((v,k)=>wbRcNeed_([...((cataloguedSkus.get(k)||new Map()).values())].reduce((n,x)=>n+x,0)===v,'PRIVATE_VERSION_RECONCILE'));
+  Object.values(latest).forEach(x=>x.map.forEach(v=>wbRcNeed_(versions.get(key(v.r[1],v.r[2],v.r[8]))===v.r[5],'PRIVATE_LATEST_VERSION')));
+  var cube=p.specs[0].rows,coverage=p.specs[1].rows;
+  coverage.forEach(c=>{
+    var day=c[2],q=c[11],cover=c[3],sourceRows=c[4],count=c[5],rows=cube.filter(r=>r[2]===day&&r[9]===q).map(r=>[r[3],r[4],r[5]]);
+    // Changed receipt counts, SKU/original-date breakdown or coverage are immutable versions.
+    // Unrelated status-count movement affects only latest check metadata, never archive growth.
+    var dig=sellmonitorGithubSha256Hex_(JSON.stringify([p.alias,day,q,cover,count,rows]));
+    var k=key(day,q,dig),target=latest[q],old=target.map.get(day);
+    if(old){
+      wbRcNeed_(Date.parse(p.ts)>=Date.parse(old.r[6]),'PRIVATE_STALE_DAY');
+      wbRcNeed_(!(old.r[3].endsWith('CLOSED_DAY')&&cover.endsWith('CURRENT_PARTIAL')),'PRIVATE_CLOSED_REGRESSION');
+    }
+    var changed=!old||old.r[8]!==dig;
+    if(changed){
+      newVersionEvents.push([p.alias,day,q,cover,count,dig,old?old.r[8]:'',p.ts,p.digest,cohort,source]);
+      if(!versions.has(k)){
+        rows.forEach(r=>newSkuRows.push([p.alias,day,...r,q,dig,p.ts,cohort,source]));
+      }else{
+        var prior=cataloguedSkus.get(k)||new Map();
+        wbRcNeed_(prior.size===rows.length&&rows.every(r=>prior.get(JSON.stringify(r.slice(0,2)))===r[2]),'PRIVATE_REUSE_VERSION');
+      }
+    }
+    var next=[p.alias,day,q,cover,sourceRows,count,p.ts,p.digest,dig,cohort,source];
+    var rowIndex=old?old.i:tables[target.name].length+updates.filter(x=>x.name===target.name&&x.insert).length+1;
+    updates.push({name:target.name,rowIndex,insert:!old,changed,values:next});
+  });
+  return {latestUpdates:updates,versionEvents:newVersionEvents,skuRows:newSkuRows};
+}
+function wbRcPublish_(b){
+  var p=wbRcParse_(b,Date.now());
+  wbRcNeed_(p.mode==='PROBE','PROBE_ONLY_RELEASE');
+  wbRcVerifyCatalog_(p); // exact current Light catalogue identity; this workbook is read-only here
+  var registry=PropertiesService.getScriptProperties(),aliases=['ap','aa','yv'];
+  var targets=aliases.map(a=>String(registry.getProperty('WB_RECEIPT_SOURCE_BOOK_'+a.toUpperCase())||''));
+  wbRcNeed_(targets.every(x=>/^[A-Za-z0-9_-]{30,}$/.test(x))&&new Set(targets).size===3,'PRIVATE_REGISTRY');
+  var forbidden=aliases.flatMap(a=>{var r=wbCurrentWatchdogRoute_(a);return [r.book,r.source];});
+  wbRcNeed_(!targets.some(x=>forbidden.includes(x)),'PRIVATE_NOT_LIGHT_OR_LEGACY');
+  var id=targets[aliases.indexOf(p.alias)];
+  var meta=Sheets.Spreadsheets.get(id,{fields:'spreadsheetId,properties(title),sheets(properties(sheetId,title,gridProperties))'});
+  wbRcNeed_(meta.spreadsheetId===id&&meta.properties.title===WB_RC_SOURCE_TITLES[p.alias],'PRIVATE_TARGET_TITLE');
+  var tabs=new Map((meta.sheets||[]).map(x=>[x.properties.title,x.properties]));
+  var names=Object.keys(WB_RC_STORAGE_HEADERS);
+  wbRcNeed_(tabs.size===names.length&&names.every(n=>tabs.has(n)),'PRIVATE_TARGET_TABS');
+  var cells=[...tabs.values()].reduce((s,t)=>s+t.gridProperties.rowCount*t.gridProperties.columnCount,0);
+  wbRcNeed_(cells<=500000,'PRIVATE_GRID_LIMIT'); // intentionally compact; future expansion is separate review
+  var ranges=names.map(n=>"'"+n+"'!A1:"+String.fromCharCode(64+WB_RC_STORAGE_HEADERS[n].length));
+  var got=Sheets.Spreadsheets.Values.batchGet(id,{ranges,valueRenderOption:'UNFORMATTED_VALUE'}).valueRanges||[];
+  wbRcNeed_(got.length===names.length,'PRIVATE_READBACK_COUNT');
+  var tables={};names.forEach((n,i)=>{tables[n]=got[i].values||[];});
+  var plan=wbRcPlan_(p,tables);
+  var growth=0;
+  ['Дни_события','Дни_наблюдение'].forEach(n=>{
+    var last=plan.latestUpdates.filter(u=>u.name===n).reduce((m,u)=>Math.max(m,u.rowIndex),0);
+    growth+=Math.max(0,last-tabs.get(n).gridProperties.rowCount)*tabs.get(n).gridProperties.columnCount;
+  });
+  [['Версии_дней',plan.versionEvents],['Версии_SKU',plan.skuRows]].forEach(([n,r])=>{
+    growth+=Math.max(0,tables[n].length+r.length-tabs.get(n).gridProperties.rowCount)*tabs.get(n).gridProperties.columnCount;
+  });
+  wbRcNeed_(cells+growth<=500000&&JSON.stringify(plan).length<=3*1024*1024,'PRIVATE_PLAN_CAP');
+  // No live write path in this release. Existing latest tables are never modified by PROBE.
+  return {ok:true,action:'publish_wb_receipt_prefix_aggregate',alias:p.alias,probe:true,readback:false,
+    catalogue_identity_verified:true,private_target_verified:true,native_writes:0,planned_latest:plan.latestUpdates.length,
+    changed_days:plan.latestUpdates.filter(x=>x.changed).length,planned_versions:plan.versionEvents.length,
+    planned_sku_rows:plan.skuRows.length,planned_grid_growth:growth,source_digest:p.digest};
+}
+// END WB_RECEIPT_PREFIX_AGGREGATE_V1
