@@ -9913,7 +9913,11 @@ function ozLightProject_(ss,p){
     allowed.forEach(c=>{let start=-1,vals=[];function end(){if(start!==-1)blocks.push({t,row:start+4,col:c+1,values:vals});start=-1;vals=[];}for(let i=0;i<a;i++){if(!eq(t.orig[i][c],t.rows[i][c])){if(start===-1)start=i;vals.push([t.rows[i][c]]);}else end();}end();});
   });
   [day,week,month].forEach(t=>{let n=t.rows.length+3;if(n>t.sh.getMaxRows())t.sh.insertRowsAfter(t.sh.getMaxRows(),n-t.sh.getMaxRows());});
-  blocks.forEach(x=>x.t.sh.getRange(x.row,x.col,x.values.length,x.values[0].length).setValues(x.values));SpreadsheetApp.flush();
+  blocks.forEach(x=>{
+    // Sheets auto-parses ISO dates and numeric SKU in a newly appended row unless identity fields are text.
+    if(x.col===1&&x.values[0].length===29)x.t.sh.getRange(x.row,1,x.values.length,6).setNumberFormat('@');
+    x.t.sh.getRange(x.row,x.col,x.values.length,x.values[0].length).setValues(x.values);
+  });SpreadsheetApp.flush();
   blocks.forEach(x=>{let actual=x.t.sh.getRange(x.row,x.col,x.values.length,x.values[0].length).getValues();if(!actual.every((r,i)=>r.every((v,j)=>eq(v,x.values[i][j]))))throw Error('OZP_READBACK '+x.t.sh.getName());});
   return {ok:true,closed_days:[...touched].filter(x=>x<today),current_day:touched.has(today),blocks:blocks.length,verified:true};
 }
