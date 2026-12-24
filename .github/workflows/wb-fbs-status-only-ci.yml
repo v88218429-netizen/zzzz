@@ -6,6 +6,7 @@ on:
       - "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
       - "sellmonitor_github_worker/fbs_status_only_poll.test.cjs"
       - "sellmonitor_github_worker/fbs_status_native_watchdog.test.cjs"
+      - "sellmonitor_github_worker/fbs_status_wal_plan.test.cjs"
       - "wb_worker/fbs_status_native_watchdog_probe.py"
       - ".github/workflows/wb-fbs-native-watchdog-proof.yml"
       - "wb_worker/fbs_status_only_poll.py"
@@ -27,9 +28,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test sellmonitor_github_worker/fbs_status_only_poll.test.cjs sellmonitor_github_worker/fbs_status_native_watchdog.test.cjs
+      - run: node --test sellmonitor_github_worker/fbs_status_only_poll.test.cjs sellmonitor_github_worker/fbs_status_native_watchdog.test.cjs sellmonitor_github_worker/fbs_status_wal_plan.test.cjs
       - run: python3 -m py_compile wb_worker/fbs_status_only_poll.py wb_worker/fbs_status_fallback_guard.py wb_worker/fbs_status_native_watchdog_probe.py
       - run: python3 wb_worker/test_fbs_status_autonomous.py
+      - run: python3 wb_worker/fbs_sanych_capacity_probe.py --check
       - name: Check compiled worker and scoped route after deployment transforms
         shell: bash
         run: |
@@ -46,4 +48,4 @@ jobs:
           python3 sellmonitor_github_worker/patch_ozon_article_append.py "$temp"
           cp "$temp/SELLMONITOR_GITHUB_WORKER.gs" "$temp/worker.js"
           node --check "$temp/worker.js"
-          FBS_POLL_WORKER="$temp/worker.js" node --test sellmonitor_github_worker/fbs_status_only_poll.test.cjs sellmonitor_github_worker/fbs_status_native_watchdog.test.cjs
+          FBS_POLL_WORKER="$temp/worker.js" node --test sellmonitor_github_worker/fbs_status_only_poll.test.cjs sellmonitor_github_worker/fbs_status_native_watchdog.test.cjs sellmonitor_github_worker/fbs_status_wal_plan.test.cjs
