@@ -10661,18 +10661,21 @@ function hzOrderFeedManifest_(body){
     if(!id&&num(nm)&&sid(srid)&&s(report[0][i]?.[3])==='Возврат брака'&&s(report[2][i]?.[0])==='Брак, нет ID заказа'&&s(report[2][i]?.[1])==='Нет истории заказа'){excludedNoOrderDefects++;continue;}
     if(!num(id)||!num(nm)||!sid(srid))throw Error('HZOF_REPORT_ROW');
     var k=id+'|'+nm;if(keys.has(k))throw Error('HZOF_REPORT_DUP');keys.add(k);wanted.add(k);
-    rows.push([i+1,id,nm,srid,'','']);
+    rows.push([i+1,id,nm,srid,'','','']);
   }
   if(rows.length!==411||excludedNoOrderDefects!==12)throw Error('HZOF_REPORT_SCOPE_COUNT');
-  var fbs=get(fbsId,["'📦 FBS Заказы'!A1:A30001","'📦 FBS Заказы'!I1:I30001","'📦 FBS Заказы'!P1:Q30001"]);
-  if(String(fbs[0][0]?.[0])!=='ID заказа'||String(fbs[1][0]?.[0])!=='Артикул WB'||String(fbs[2][0]?.[0])!=='orderUid'||String(fbs[2][0]?.[1])!=='rid')throw Error('HZOF_FBS_HEADER');
+  var fbs=get(fbsId,["'📦 FBS Заказы'!A1:A30001","'📦 FBS Заказы'!I1:I30001","'📦 FBS Заказы'!P1:Q30001","'📦 FBS Заказы'!B1:B30001"]);
+  if(String(fbs[0][0]?.[0])!=='ID заказа'||String(fbs[1][0]?.[0])!=='Артикул WB'||String(fbs[2][0]?.[0])!=='orderUid'||String(fbs[2][0]?.[1])!=='rid'||String(fbs[3][0]?.[0])!=='Дата заказа')throw Error('HZOF_FBS_HEADER');
+  var nativeMeta=Sheets.Spreadsheets.get(fbsId,{fields:'spreadsheetId,properties(timeZone)'});if(nativeMeta.spreadsheetId!==fbsId||nativeMeta.properties?.timeZone!=='Europe/Moscow')throw Error('HZOF_NATIVE_TIMEZONE');
+  // WB FBS Date order is a native Google Sheet serial, displayed in Moscow (UTC+3 in this scope).
+  var nativeCreated=x=>typeof x==='number'&&Number.isFinite(x)&&x>45000&&x<50000?new Date(Math.round((x-25569)*86400000)-3*3600000).toISOString():'';
   var matches=new Map(),dupes=new Set();
   for(var i=1;i<fbs[0].length;i++){
     var k=s(fbs[0][i]?.[0])+'|'+s(fbs[1][i]?.[0]);if(!wanted.has(k))continue;
     if(matches.has(k)){dupes.add(k);continue;}
-    matches.set(k,[s(fbs[2][i]?.[1]),s(fbs[2][i]?.[0])]);
+    matches.set(k,[s(fbs[2][i]?.[1]),s(fbs[2][i]?.[0]),nativeCreated(fbs[3][i]?.[0])]);
   }
-  rows.forEach(r=>{var k=r[1]+'|'+r[2],m=matches.get(k);if(m&&!dupes.has(k)){r[4]=sid(m[0])?m[0]:'';r[5]=sid(m[1])?m[1]:'';}});
+  rows.forEach(r=>{var k=r[1]+'|'+r[2],m=matches.get(k);if(m&&!dupes.has(k)){r[4]=sid(m[0])?m[0]:'';r[5]=sid(m[1])?m[1]:'';r[6]=m[2];}});
   return {reportId,rows,digest:sellmonitorGithubSha256Hex_(JSON.stringify(rows))};
 }
 function hzOrderFeedPrivate_(body){
@@ -10688,23 +10691,28 @@ function hzOrderFeedPrivate_(body){
   var p=hzOrderFeedManifest_(body);
   {
     if(body.manifest_sha256!==p.digest||body.complete!==true||!Array.isArray(body.rows)||body.rows.length!==p.rows.length||body.facts_sha256!==sellmonitorGithubSha256Hex_(JSON.stringify(body.rows)))throw Error('HZOF_MANIFEST_MISMATCH');
-    var from=String(body.period_from||''),to=String(body.period_to||''),snapshot=String(body.snapshot_time||''),now=Date.now();
-    var validTs=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T/.test(x)&&Number.isFinite(Date.parse(x));
-    if(![from,to,snapshot].every(validTs)||Date.parse(from)>=Date.parse(to)||Date.parse(to)-Date.parse(from)>31*86400000||Date.parse(to)>now+60000||Date.parse(snapshot)>now+60000)throw Error('HZOF_PERIOD');
-    var header=['ID заказа WB','Артикул WB','Строка исходного возврата','Путь точной сверки','SRID Order Feed','Статус Order Feed','Тип отмены','createdAt · WB','updatedAt · WB (текущий статус)','Факт отказа при получении','Snapshot WB','Начало окна статусов','Конец окна статусов','Источник / версия','Кабинет','Примечание'];
-    var source='WB POST /api/analytics/v1/order-feed · HZOF_V1 · status-time selection';
-    var used=new Set(),out=[header],stats={receipt:0,other:0,unmatched:0,ambiguous:0};
+    var from=String(body.period_from||''),to=String(body.period_to||''),snapshot=String(body.snapshot_token||''),collected=String(body.collected_at||''),now=Date.now();
+    var validTs=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T/.test(x)&&/(?:Z|[+-]\d{2}:\d{2})$/i.test(x)&&Number.isFinite(Date.parse(x));
+    // The API labels its pagination token Z despite observed +3h wall-clock offset. Keep raw token as opaque; never interpret as event/capture time.
+    if(![from,to,collected].every(validTs)||Date.parse(from)>=Date.parse(to)||Date.parse(to)-Date.parse(from)>31*86400000||Date.parse(to)>Date.parse(collected)||Date.parse(collected)>now+60000||now-Date.parse(collected)>20*60000||Date.parse(collected)-Date.parse(to)>15*60000)throw Error('HZOF_PERIOD');
+    if(!validTs(snapshot)||body.snapshot_consistent!==true||Math.min(Math.abs(Date.parse(snapshot)-Date.parse(to)),Math.abs(Date.parse(snapshot)-Date.parse(to)-3*3600000))>120000)throw Error('HZOF_SNAPSHOT_TOKEN');
+    var header=['ID заказа WB','Артикул WB','Строка исходного возврата','Путь точной сверки','SRID Order Feed','Статус Order Feed','Тип отмены','createdAt · WB','updatedAt · WB (текущий статус)','Факт отказа при получении','WB snapshot token (не время)','Начало окна статусов','Конец окна статусов','Источник / версия','Кабинет','Примечание','UTC сбора','Проверка времени createdAt / FBS'];
+    var source='WB POST /api/analytics/v1/order-feed · HZOF_V2 · status-time selection';
+    var used=new Set(),out=[header],stats={receipt:0,receiptTimeUnverified:0,other:0,unmatched:0,ambiguous:0};
     var allow=['created','buyout','cancel','return','returnDefective'],cancel=['app','receipt','expire','other'];
     var map=new Map(p.rows.map(r=>[r[1]+'|'+r[2],r])),seen=new Set();
     body.rows.forEach(x=>{
       var id=String(x.id||''),nm=String(x.nmId||''),k=id+'|'+nm,r=map.get(k);
       if(!r||seen.has(k))throw Error('HZOF_OUTPUT_SCOPE');seen.add(k);
-      var path=String(x.path||''),srid=String(x.srid||''),status=String(x.status||''),type=String(x.cancelType||''),created=String(x.createdAt||''),updated=String(x.updatedAt||''),refusal='',note='';
+      var path=String(x.path||''),srid=String(x.srid||''),status=String(x.status||''),type=String(x.cancelType||''),created=String(x.createdAt||''),updated=String(x.updatedAt||''),refusal='',note='',timeProof='';
       if(path==='REPORT_SRID'||path==='NATIVE_RID'||path==='NATIVE_UID'){
         var expected=path==='REPORT_SRID'?r[3]:path==='NATIVE_RID'?r[4]:r[5];
-        if(!expected||expected!==srid||x.isMp!==true||!allow.includes(status)||(status==='cancel'?!cancel.includes(type):type!=='')||!validTs(created)||!validTs(updated)||Date.parse(created)>Date.parse(updated)||Date.parse(updated)<Date.parse(from)||Date.parse(updated)>Date.parse(to)||used.has(nm+'|'+srid))throw Error('HZOF_EXACT_RESULT');
+        if(!expected||expected!==srid||x.isMp!==true||!allow.includes(status)||(status==='cancel'?!cancel.includes(type):type!=='')||!validTs(created)||!validTs(updated)||Date.parse(created)>Date.parse(updated)||Date.parse(updated)<Date.parse(from)-3*3600000-2000||Date.parse(updated)>Date.parse(to)+3*3600000+2000||used.has(nm+'|'+srid))throw Error('HZOF_EXACT_RESULT');
         used.add(nm+'|'+srid);
-        if(status==='cancel'&&type==='receipt'){refusal=updated;stats.receipt++;note='Точное время текущего статуса отказа при получении';}
+        var zone=x=>x.match(/(Z|[+-]\d{2}:\d{2})$/i)?.[1];
+        var aligned=!!r[6]&&Math.abs(Date.parse(created)-Date.parse(r[6]))<=2000&&zone(created)===zone(updated)&&Date.parse(updated)>=Date.parse(from)&&Date.parse(updated)<=Date.parse(to);
+        timeProof=aligned?'CREATED_AT_MATCH_NATIVE_MSK':'TIMEZONE_OR_ORDER_TIME_UNVERIFIED';
+        if(status==='cancel'&&type==='receipt'){if(aligned){refusal=updated;stats.receipt++;note='Точное время текущего статуса отказа при получении; createdAt сверено с заказом FBS';}else{stats.receiptTimeUnverified++;note='Отказ receipt подтверждён, сырое updatedAt сохранено; точность времени не доказана';}}
         else{stats.other++;note='Иной текущий статус; факт отказа при получении не доказан';}
         if(path!=='REPORT_SRID')note+='; SRID отчёта отличается, точное совпадение с native FBS по ID+nmId';
       }else if(['NOT_RETURNED_IN_WINDOW','AMBIGUOUS_EXACT','SCHEME_MISMATCH'].includes(path)){
@@ -10712,7 +10720,7 @@ function hzOrderFeedPrivate_(body){
         if(path==='NOT_RETURNED_IN_WINDOW'){stats.unmatched++;note='В полном окне текущих статусов точной записи не найдено';}
         else{stats.ambiguous++;note='Точные кандидаты не однозначны либо не подтверждена схема FBS';}
       }else throw Error('HZOF_PATH');
-      out.push([id,nm,String(r[0]),path,srid,status,type,created,updated,refusal,snapshot,from,to,source,'HOZYAYUSHKA',note]);
+      out.push([id,nm,String(r[0]),path,srid,status,type,created,updated,refusal,snapshot,from,to,source,'HOZYAYUSHKA',note,collected,timeProof]);
     });
     if(seen.size!==p.rows.length)throw Error('HZOF_OUTPUT_GAP');
     var title='Order Feed — факт отказа',meta=Sheets.Spreadsheets.get(p.reportId,{fields:'spreadsheetId,sheets(properties(sheetId,title,gridProperties))'});
@@ -10720,7 +10728,7 @@ function hzOrderFeedPrivate_(body){
     var exists=(meta.sheets||[]).find(x=>x.properties.title===title);
     if(exists){
       // Exactly idempotent retry only. Never replace existing private notes or rows.
-      var previous=Sheets.Spreadsheets.Values.get(p.reportId,"'"+title+"'!A1:P412",{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+      var previous=Sheets.Spreadsheets.Values.get(p.reportId,"'"+title+"'!A1:R412",{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
       if(JSON.stringify(previous)!==JSON.stringify(out))throw Error('HZOF_TARGET_EXISTS_DIFFERENT');
       return{ok:true,action:'hz_order_feed_private',mode,readback:true,idempotent:true,rows:out.length-1,stats};
     }
@@ -10732,7 +10740,7 @@ function hzOrderFeedPrivate_(body){
       {updateCells:{start:{sheetId:gid,rowIndex:0,columnIndex:0},rows:values,fields:'userEnteredValue'}},
       {repeatCell:{range:{sheetId:gid,startRowIndex:0,endRowIndex:1},cell:{userEnteredFormat:{backgroundColor:{red:0.14,green:0.25,blue:0.35},textFormat:{bold:true,foregroundColor:{red:1,green:1,blue:1}},wrapStrategy:'WRAP'}},fields:'userEnteredFormat'}}
     ]},p.reportId);
-    var actual=Sheets.Spreadsheets.Values.get(p.reportId,"'"+title+"'!A1:P412",{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+    var actual=Sheets.Spreadsheets.Values.get(p.reportId,"'"+title+"'!A1:R412",{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
     if(JSON.stringify(actual)!==JSON.stringify(out))throw Error('HZOF_READBACK');
     return{ok:true,action:'hz_order_feed_private',mode,readback:true,rows:out.length-1,stats};
   }
