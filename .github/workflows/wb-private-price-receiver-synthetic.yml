@@ -1,0 +1,19 @@
+name: Private seller price receiver synthetic validation only
+on:
+  push:
+    branches: [codex/wb-private-price-receiver-plan]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Synthetic receiver plan tests without secrets or network
+        run: node wb_os/test_private_seller_price_receiver_plan.js
