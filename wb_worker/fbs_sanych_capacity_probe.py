@@ -35,11 +35,11 @@ def sanitized_response(r):
              "FBS_WATCHDOG_CAPACITY_SCOPE","FBS_WATCHDOG_CLIENT","FBS_WATCHDOG_ROUTE",
              "FBS_POLL_TARGET_OR_TIMEZONE","FBS_POLL_SCHEMA","FBS_POLL_SHEETS_MISSING",
              "FBS_WATCHDOG_INTERNAL","UNKNOWN_ACTION","UNAUTHORIZED","SELLMONITOR_WEBHOOK_HASH_NOT_COMPILED")
-    code=next((x for x in allowed if re.search(r"\\b"+re.escape(x)+r"\\b",err)),"")
+    code=next((x for x in allowed if re.search(r"\b"+re.escape(x)+r"\b",err)),"")
     if not code:
-        if re.search(r"\\bTypeError\\b",err):code="TYPE_ERROR"
-        elif re.search(r"\\bReferenceError\\b",err):code="REFERENCE_ERROR"
-        elif re.search(r"GoogleJsonResponseException|Service Spreadsheets failed|API call to sheets\\.",err,re.I):code="SHEETS_SERVICE_ERROR"
+        if re.search(r"\bTypeError\b",err):code="TYPE_ERROR"
+        elif re.search(r"\bReferenceError\b",err):code="REFERENCE_ERROR"
+        elif re.search(r"GoogleJsonResponseException|Service Spreadsheets failed|API call to sheets\.",err,re.I):code="SHEETS_SERVICE_ERROR"
         elif re.search(r"authorization is required|permission to call|not have permission",err,re.I):code="SERVICE_AUTHORIZATION_ERROR"
         else:code="OTHER_SERVER_ERROR" if err else "NO_ERROR_FIELD"
     return {"response_object":obj,"ok_true":obj and r.get("ok") is True,
