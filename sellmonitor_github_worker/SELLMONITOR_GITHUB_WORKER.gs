@@ -11219,19 +11219,20 @@ function fbsCapacityRequire_(client,id,newOrders,events,legacyInsert){
   if(!cap.allowed)throw Error('FBS_POLL_GRID_CAPACITY');
   return cap;
 }
-function fbsPollCandidates_(b){
-  var p=fbsPollMeta_(b),start=Number(b.start_row||2),size=Number(b.page_rows||3000),staleHours=Number(b.stale_hours===undefined?1:b.stale_hours),now=Date.now();
+function fbsPollCandidates_(b){return fbsPollCandidatePage_(fbsPollMeta_(b),b,Date.now());}
+function fbsPollCandidatePage_(p,b,now){
+  var start=Number(b.start_row||2),size=Number(b.page_rows||3000),staleHours=Number(b.stale_hours===undefined?1:b.stale_hours);
   if(b.archive_only!==undefined&&typeof b.archive_only!=='boolean')throw Error('FBS_POLL_ARCHIVE_MODE');
   var archiveOnly=b.archive_only===true;
   if(!Number.isInteger(start)||start<2||!Number.isInteger(size)||size<1||size>5000||!isFinite(staleHours)||staleHours<0||staleHours>168)throw Error('FBS_POLL_PAGE');
   var end=Math.min(p.orders.gridProperties.rowCount,start+size-1),cutoff=fbsPollCutoff_(now),fresh=fbsPollSerial_(new Date(now-staleHours*3600000).toISOString());
   if(start>end)return {ok:true,action:'fbs_status_poll_candidates',client:p.client,known:[],candidates:[],next_row:null,scanned:0,archive_required:0,invalid_date:0};
-  var values=Sheets.Spreadsheets.Values.batchGet(p.id,{ranges:["'📦 FBS Заказы'!A"+start+":F"+end,"'📦 FBS Заказы'!W"+start+":W"+end],valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'}).valueRanges||[];
-  if(values.length!==2)throw Error('FBS_POLL_PAGE_READ');
-  var rows=values[0].values||[],times=values[1].values||[],known=[],candidates=[],archive=0,invalid=0;
+  var values=Sheets.Spreadsheets.Values.batchGet(p.id,{ranges:["'📦 FBS Заказы'!A"+start+":B"+end,"'📦 FBS Заказы'!E"+start+":F"+end,"'📦 FBS Заказы'!W"+start+":W"+end],valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'}).valueRanges||[];
+  if(values.length!==3)throw Error('FBS_POLL_PAGE_READ');
+  var rows=values[0].values||[],states=values[1].values||[],times=values[2].values||[],known=[],candidates=[],archive=0,invalid=0;
   rows.forEach((r,i)=>{
     var id=String(r[0]||'');if(!/^\d{6,20}$/.test(id))return;known.push(id);
-    var seller=String(r[4]||''),wb=String(r[5]||'');if(FBS_STATUS_POLL_TERMINAL.has(wb))return;
+    var state=states[i]||[],seller=String(state[0]||''),wb=String(state[1]||'');if(FBS_STATUS_POLL_TERMINAL.has(wb))return;
     if(typeof r[1]!=='number'||!isFinite(r[1])){invalid++;return;}
     if(r[1]<cutoff){
       archive++;
@@ -11522,22 +11523,33 @@ function fbsWdScan_(cfg,start,pageLimit,limit,staleHours,started){
   var p=fbsPollMeta_({client:cfg.client}),grid=p.orders.gridProperties.rowCount;
   var raw=Sheets.Spreadsheets.Values.get(p.id,"'📦 FBS Заказы'!A2:A"+grid,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
   var duplicates=fbsWdDuplicates_(raw),cursor=Number(start);
-  if(!Number.isInteger(cursor)||cursor<2||cursor>grid)cursor=2;
-  var pages=0,visited=new Set(),selected=[],scanned=0;
-  while(pages<pageLimit&&!visited.has(cursor)&&selected.length<limit){
+  // Same fresh global ID index already required for duplicate exclusion. Skip
+  // only pages with no valid order ID and preallocated blank tail; never skip
+  // terminal/old/fresh rows before actual per-page date/state/W inspection.
+  var lastKnown=1;
+  raw.forEach((r,i)=>{if(/^\d{6,20}$/.test(String((r||[])[0]||'')))lastKnown=i+2;});
+  var effectiveEnd=Math.min(grid,lastKnown);
+  if(!Number.isInteger(cursor)||cursor<2||cursor>effectiveEnd)cursor=2;
+  var pages=0,visited=new Set(),selected=[],scanned=0,blankSkipped=Math.max(0,grid-effectiveEnd);
+  while(effectiveEnd>=2&&pages<pageLimit&&!visited.has(cursor)&&selected.length<limit){
     if(Date.now()-started>180000)throw Error('FBS_WATCHDOG_SCAN_TIMEOUT');
     visited.add(cursor);
-    var page=fbsPollCandidates_({client:cfg.client,start_row:cursor,page_rows:3000,stale_hours:staleHours});
+    var end=Math.min(effectiveEnd,cursor+2999),pageRows=end-cursor+1;
+    var hasId=false;
+    for(var k=cursor-2;k<end-1;k++){if(/^\d{6,20}$/.test(String((raw[k]||[])[0]||''))){hasId=true;break;}}
+    if(!hasId){blankSkipped+=pageRows;cursor=end>=effectiveEnd?2:end+1;continue;}
+    var page=fbsPollCandidatePage_(p,{client:cfg.client,start_row:cursor,page_rows:pageRows,stale_hours:staleHours},Date.now());
     if(page.client!==cfg.client||!Array.isArray(page.candidates))throw Error('FBS_WATCHDOG_SCAN_SCHEMA');
     selected=selected.concat(fbsWdSelect_(page.candidates,duplicates,limit-selected.length));
     pages++;scanned+=Number(page.scanned||0);
     var next=page.next_row;
     if(next!==null&&(!Number.isInteger(next)||next<=cursor))throw Error('FBS_WATCHDOG_CURSOR');
-    // Rotate through canonical pages. Missing source rows never gain freshness,
-    // but do not prevent the remainder of the queue from receiving attention.
-    cursor=next===null?2:next;
+    // Keep existing rotating fair cursor: no page is pinned by unchanged or
+    // missing statuses. New rows are seen by fresh index on next run.
+    cursor=next===null||next>effectiveEnd?2:next;
   }
-  return {candidates:selected,next:cursor,pages:pages,scanned:scanned,duplicates:duplicates.size,capacity_state:p.capacity_state};
+  return {candidates:selected,next:cursor,pages:pages,scanned:scanned,duplicates:duplicates.size,
+    id_index_rows:raw.length,blank_rows_skipped:blankSkipped,capacity_state:p.capacity_state};
 }
 function fbsWdParse_(rows,response,observedAt){
   if(!response||!Array.isArray(response.orders)||response.orders.length>rows.length)throw Error('FBS_WATCHDOG_SOURCE_SCHEMA');
