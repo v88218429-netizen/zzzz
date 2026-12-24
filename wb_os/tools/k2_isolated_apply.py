@@ -7,8 +7,10 @@ PINS={
     'old_whole':'7baa85821dd3c41746fce86dbee48e8e79c4d57e183e816a596d74bda8709558',
     'other':'9eb9e2b95840d5c87395cade0733296c78fd01f94f08d5deac905164247a8de6',
     'old_engine':'ff0862ff1218402b24e3edf081e4dc1f15d9055ccb51e2e0e846349619519831',
-    'new_engine':'364f3497ed42086e811b217bb8fe80f8463298d13a55a209d3925396b4bd1363',
-    'new_whole':'0cc3af1647064c6226c3c371a18cd53afe0a36765aec7d4ff176a836b4f1362c',
+    'new_engine':'ea8cfd66c6b091d8f8a6e07c2cfbb6de50a179545df4dfbfb0a59499ec378356',
+    # The earlier proof published aggregate manifests only. Derive prospective
+    # whole digest from exact pinned old files + pinned new engine in private preflight.
+    'new_whole':None,
     'count':30,
 }
 def fail(code):raise ValueError(code)
@@ -50,7 +52,7 @@ def plan(files,candidate,pins=PINS):
         b'NO_SAFE_FREE_ROWS',b'NEW_CARD_LINKS_PENDING_REVIEW']):fail('GUARD_CONTRACT_MISSING')
     updated=dict(files);updated[k2]=proposed
     _,new=inspect(updated,pins)
-    if new['whole']!=pins['new_whole'] or new['engine']!=pins['new_engine']:fail('PROSPECTIVE_MANIFEST_MISMATCH')
+    if (pins['new_whole'] is not None and new['whole']!=pins['new_whole']) or new['engine']!=pins['new_engine']:fail('PROSPECTIVE_MANIFEST_MISMATCH')
     if {k for k in files if files[k]!=updated[k]}!={k2}:fail('UNEXPECTED_FILE_DIFF')
     return k2,updated,new
 
@@ -69,7 +71,17 @@ def resolve_physical(root,logical):
     if len(paths)!=1:fail('PHYSICAL_ENGINE_PATH_AMBIGUOUS')
     return paths[0]
 
-def prepare(root,candidate):
+def pins_for_receipt(record,pins=PINS):
+    if (not isinstance(record,dict) or record.get('state')!='CANDIDATE_LOCAL_VERIFIED' or
+        record.get('other')!=pins['other'] or record.get('engine')!=pins['new_engine'] or
+        record.get('files')!=pins['count'] or record.get('non_k2_files')!=pins['count']-1 or
+        record.get('old_whole')!=pins['old_whole'] or
+        not isinstance(record.get('whole'),str) or not re.fullmatch(r'[a-f0-9]{64}',record['whole']) or
+        (pins['new_whole'] is not None and record['whole']!=pins['new_whole'])):
+        fail('PRIVATE_RECEIPT_INVALID')
+    return {**pins,'new_whole':record['whole']}
+
+def prepare(root,candidate,receipt):
     before=collect(root)
     k2,updated,new=plan(before,candidate.read_bytes())
     # Syntax and duplicate namespace checks happen before the local-only replacement.
@@ -78,7 +90,11 @@ def prepare(root,candidate):
     if target.read_bytes()!=before[k2]:fail('PRIVATE_LOCAL_DRIFT')
     target.write_bytes(updated[k2])
     if collect(root)!=updated:fail('PRIVATE_LOCAL_REPLACEMENT_MISMATCH')
-    return {'state':'CANDIDATE_LOCAL_VERIFIED','global_names':count,**new}
+    record={'state':'CANDIDATE_LOCAL_VERIFIED','global_names':count,'old_whole':PINS['old_whole'],**new}
+    pins_for_receipt(record)
+    if receipt.exists():fail('PRIVATE_RECEIPT_ALREADY_EXISTS')
+    with receipt.open('x') as out:json.dump(record,out,sort_keys=True)
+    return record
 
 def verify(root,wanted,pins=PINS):
     files=collect(root)
@@ -98,12 +114,18 @@ def main():
     parser.add_argument('mode',choices=['prepare','verify-old','verify-new','verify-either'])
     parser.add_argument('--root',required=True,type=pathlib.Path)
     parser.add_argument('--candidate',type=pathlib.Path)
+    parser.add_argument('--receipt',type=pathlib.Path)
     a=parser.parse_args()
     try:
         if a.mode=='prepare':
-            if a.candidate is None:fail('CANDIDATE_REQUIRED')
-            result=prepare(a.root,a.candidate)
-        else:result=verify(a.root,a.mode.removeprefix('verify-'))
+            if a.candidate is None or a.receipt is None:fail('CANDIDATE_AND_RECEIPT_REQUIRED')
+            result=prepare(a.root,a.candidate,a.receipt)
+        elif a.mode=='verify-old':
+            result=verify(a.root,'old')
+        else:
+            if a.receipt is None:fail('PRIVATE_RECEIPT_REQUIRED')
+            pins=pins_for_receipt(json.loads(a.receipt.read_text()))
+            result=verify(a.root,a.mode.removeprefix('verify-'),pins)
         print(json.dumps(result,sort_keys=True));return 0
     except ValueError as exc:
         code=str(exc)
