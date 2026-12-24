@@ -1,0 +1,62 @@
+name: HZ exact historical archive read-only proof
+on:
+  push:
+    branches: [codex/hz22-private-archive-proof]
+permissions:
+  contents: read
+concurrency:
+  group: hz22-private-archive-proof
+  cancel-in-progress: false
+jobs:
+  proof:
+    if: >-
+      github.ref == 'refs/heads/codex/hz22-private-archive-proof' &&
+      (github.event.head_commit.message == 'HZ22_ARCHIVE_PROOF_ONCE' ||
+       github.event.head_commit.message == 'HZ22_PRIVATE_HISTORY_PROBE_ONCE')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout reviewed proof branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout existing encrypted private source only
+        uses: actions/checkout@v4
+        with:
+          ref: 2e81c5cd38c9bfddc315c10e7a3642b9e5e66130
+          path: .hz22-encrypted
+          persist-credentials: false
+      - name: Exact own scope archive proof, no output files or append
+        if: github.event.head_commit.message == 'HZ22_ARCHIVE_PROOF_ONCE'
+        env:
+          STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          runtime="$(mktemp -d "$RUNNER_TEMP/hz22-proof.XXXXXX")"
+          trap 'rm -rf -- "$runtime"' EXIT
+          test -n "$STATE_SECRET"
+          test -s .hz22-encrypted/state/traffic.tar.gz.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_SECRET \
+            -in .hz22-encrypted/state/traffic.tar.gz.enc -out "$runtime/traffic.tar.gz"
+          unset STATE_SECRET
+          python3 wb_worker/wb_hz22_archive_proof.py --archive "$runtime/traffic.tar.gz"
+      - name: Optional separately approved historical receiver probe only
+        if: github.event.head_commit.message == 'HZ22_PRIVATE_HISTORY_PROBE_ONCE'
+        env:
+          STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          WB_RX_ENDPOINT: ${{ secrets.WB_RX_ENDPOINT }}
+          WB_RX_SECRET: ${{ secrets.WB_RX_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          runtime="$(mktemp -d "$RUNNER_TEMP/hz22-proof.XXXXXX")"
+          trap 'rm -rf -- "$runtime"' EXIT
+          test -n "$STATE_SECRET" && test -n "$WB_RX_ENDPOINT" && test -n "$WB_RX_SECRET"
+          test -s .hz22-encrypted/state/traffic.tar.gz.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_SECRET \
+            -in .hz22-encrypted/state/traffic.tar.gz.enc -out "$runtime/traffic.tar.gz"
+          unset STATE_SECRET
+          python3 wb_worker/wb_hz22_archive_proof.py --archive "$runtime/traffic.tar.gz" --private-probe
