@@ -65,23 +65,29 @@ def extract_period(raw, today):
     need(isinstance(data,dict) and data.get("currency")=="RUB","CURRENT_PERIOD_CURRENCY")
     products=data.get("products")
     need(isinstance(products,list),"BAD_PERIOD_PRODUCTS")
-    rows={}; seen=set()
+    rows={}; seen=set(); names={}
     for item in products:
         nm=sku(item["product"]["nmId"])
         need(nm not in seen,"DUP_PERIOD_SKU"); seen.add(nm)
+        product=item["product"]
+        def safe_text(value):
+            value="" if value is None else value
+            need(isinstance(value,str) and len(value)<=500,"BAD_PRODUCT_TEXT")
+            return value
+        names[nm]=[safe_text(product.get("vendorCode")),safe_text(product.get("title"))]
         stat=item["statistic"]["selected"]
         period=stat.get("period") or {}
         need(period.get("start")==today and period.get("end")==today,"WRONG_PERIOD")
         vals=[number(stat.get(f), i!=1) for i,f in enumerate(FIELDS)]
         if all(v is not None for v in vals): rows[nm]=vals
-    return rows,seen
+    return rows,seen,names
 
 async def collect(alias, token):
     start=datetime.now(MOS); day=start.date().isoformat()
     need(bool(token),"TOKEN_MISSING")
     async with httpx.AsyncClient(timeout=65) as client:
         catalog=set(await _catalog_nm_ids(client,token)); need(bool(catalog),"CATALOG_EMPTY")
-        rows={}; seen=set(); offset=0; limit=1000
+        rows={}; seen=set(); names={}; offset=0; limit=1000
         # Official WB /products endpoint with every filter empty returns all seller listings.
         # This is deliberately separate from historical per-day archive and does not ask
         # for a paid CSV export. The exact selected period must be returned per item.
@@ -91,16 +97,16 @@ async def collect(alias, token):
                 "selectedPeriod":{"start":day,"end":day},
                 "nmIds":[],"brandNames":[],"subjectIds":[],"tagIds":[],
                 "skipDeletedNm":True,"limit":limit,"offset":offset})
-            part,ids=extract_period(raw,day)
+            part,ids,meta=extract_period(raw,day)
             need(not(set(ids)&seen),"DUP_PERIOD_PAGE")
-            seen.update(ids); rows.update(part)
+            seen.update(ids); rows.update(part); names.update(meta)
             if len(ids)<limit: break
             offset+=limit
             need(offset<=100000,"PAGINATION_LIMIT")
     finish=datetime.now(MOS)
     need(finish.date()==start.date() and finish-start<timedelta(minutes=15) and bool(rows),"CURRENT_SOURCE_UNVERIFIED")
     full=bool(seen) and seen==set(rows) and catalog<=seen
-    return {"day":day,"observed":finish.isoformat(timespec="seconds"),"catalog":catalog,"rows":rows,"full":full,"observed_catalog":seen}
+    return {"day":day,"observed":finish.isoformat(timespec="seconds"),"catalog":catalog,"rows":rows,"full":full,"observed_catalog":seen,"metadata":names}
 
 def normalize_day(v):
     s=str(v or "")
@@ -189,7 +195,8 @@ def bridge(alias,source,probe):
              "source":"WB_ANALYTICS_PRODUCTS_PERIOD_V1","day":source["day"],
              "observed_at":source["observed"],"probe":probe,
              "catalog":sorted(source["catalog"]),"observed_catalog":sorted(source["observed_catalog"]),
-             "rows":[[n,*v] for n,v in sorted(source["rows"].items())]}
+             "rows":[[n,*v] for n,v in sorted(source["rows"].items())],
+             "metadata":[[n,*v] for n,v in sorted(source["metadata"].items())]}
     request=urllib.request.Request("https://script.google.com/macros/s/"+deployment+"/exec",
         data=json.dumps(payload,separators=(",",":")).encode(),
         headers={"Content-Type":"application/json","Accept":"application/json"},method="POST")
