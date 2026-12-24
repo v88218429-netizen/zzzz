@@ -541,14 +541,18 @@ jobs:
                   "http_503", "http_504", "rate limit", "temporarily unavailable", "service is currently unavailable",
                   "service spreadsheets", "urlerror", "httpexception",
               )
-              failure_class = "transient" if any(marker in failure_text for marker in transient_failure_markers) else "nontransient"
+              legacy_ap_axis_blocked = retry_store == "sanych_wb" and re.fullmatch(r"rnp_day_\d{4}_\d{2}_\d{2}_\d{2}", retry_phase) and re.search(r"\bwb_rnp_sanych_axis_archive_missing\b", failure_text)
+              failure_class = "legacy_ap_axis_blocked" if legacy_ap_axis_blocked else "transient" if any(marker in failure_text for marker in transient_failure_markers) else "nontransient"
               with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output_file:
                   output_file.write("resume_phase=" + retry_phase + "\n")
                   output_file.write("resume_store=" + retry_store + "\n")
                   output_file.write("resume_failure_class=" + failure_class + "\n")
               print("WB_FAILURE_CLASS=" + failure_class + ";store=" + retry_store + ";phase=" + retry_phase, flush=True)
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as checkpoint_file:
-                  checkpoint_file.write("\n| all | current | " + retry_phase + " | unknown | RETRY_REQUIRED | этап не прошёл проверку | повторить с этой фазы |\n")
+                  if legacy_ap_axis_blocked:
+                      checkpoint_file.write("\n| sanych_wb | current | " + retry_phase + " | unknown | LEGACY_AXIS_BLOCKED | отсутствует исходный архив оси | не повторять старую матрицу; отдельная проверка Light |\n")
+                  else:
+                      checkpoint_file.write("\n| all | current | " + retry_phase + " | unknown | RETRY_REQUIRED | этап не прошёл проверку | повторить с этой фазы |\n")
               raise SystemExit("WB finance phased publication incomplete: " + json.dumps({"verified": len(verified), "expected": len(expected), "errors": errors}, ensure_ascii=False))
           print("WB_FINANCE_PHASED_PUBLICATION_OK stores=" + str(len(verified)), flush=True)
           PY
@@ -625,6 +629,16 @@ jobs:
                       y, m = y + 1, 1
               weekly = ["rnp_week"]
               return ["summary_day", "summary_week", "summary_month", *daily, *weekly, "rnp_month", "dashboard"]
+          def blocked_legacy_ap_axis(failures):
+              """Recognize only the deterministic old AP daily-axis archive failure.
+              A stale/absent source, transport failure, or another shop is not this condition."""
+              return {
+                  match.group(1).strip()
+                  for match in failures
+                  if match.group(1).strip() == "sanych_wb"
+                  and re.fullmatch(r"rnp_day_\d{4}_\d{2}_\d{2}_\d{2}", match.group(2).strip())
+                  and re.search(r"\bWB_RNP_SANYCH_AXIS_ARCHIVE_MISSING\b", match.group(3))
+              }
           # Matrix legs publish independently. Retry only failed shops and
           # derive the longest wait from every failed leg before dispatching.
           recovery_stores = ["all"]
@@ -658,8 +672,13 @@ jobs:
                       print("WB_RECOVERY_MATRIX_LOG=unavailable;job:"+str(publish_job.get("name", ""))+";reason:"+type(log_error).__name__, flush=True)
               log_text = "\\n".join(log_parts)
               failures = list(re.finditer(r"STORE=([a-z_]+) PHASE=([a-z0-9_]+) OK=no ERROR=(.*)", log_text))
+              blocked_stores = blocked_legacy_ap_axis(failures)
+              if blocked_stores:
+                  print("WB_RECOVERY_LEGACY_AXIS_BLOCKED=store:sanych_wb;reason:WB_RNP_SANYCH_AXIS_ARCHIVE_MISSING;immediate_replay:no;scheduled_check:unchanged", flush=True)
               for match in failures:
                   failed_store = match.group(1).strip()
+                  if failed_store in blocked_stores:
+                      continue
                   phase_by_store[failed_store] = match.group(2).strip()
                   if phase == "summary":
                       phase = match.group(2).strip()
@@ -679,13 +698,17 @@ jobs:
                           recovery_wait_reason = "apps_script_retry_after"
                   except (TypeError, ValueError, json.JSONDecodeError):
                       pass
-              for fallback_store in failed_job_stores:
+              for fallback_store in failed_job_stores - blocked_stores:
                   if fallback_store not in failed_stores:
                       failed_stores.add(fallback_store)
                       phase_by_store[fallback_store] = "summary"
                       recovery_wait = max(recovery_wait, 610)
                       recovery_wait_reason = "ambiguous_apps_script_execution"
                       print("WB_RECOVERY_FAILED_STORE_FALLBACK=store:"+fallback_store+";phase:summary;wait:610;reason:job_log_unavailable", flush=True)
+              if blocked_stores and not failed_stores:
+                  # Never widen a known deterministic legacy failure into a whole-store/all-store replay.
+                  print("WB_RECOVERY_LEGACY_AXIS_BLOCKED: no immediate replay; scheduled checks unchanged", flush=True)
+                  raise SystemExit(0)
               if failed_stores:
                   recovery_stores = ["all"] if len(failed_stores) == 3 else sorted(failed_stores)
                   if recovery_stores == ["all"]:
