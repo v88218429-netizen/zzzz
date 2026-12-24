@@ -28,6 +28,9 @@ class TestManifest(unittest.TestCase):
         self.assertEqual(r['non_k2_manifest_sha256'],manifest({k:v for k,v in FILES.items() if k!='engine.js'}))
         self.assertNotEqual(r['live_manifest_sha256'],r['candidate_manifest_sha256'])
         self.assertEqual(r['mutations'],0)
+    def test_pinned_hash_mismatch(self):
+        with self.assertRaisesRegex(ValueError,'PINNED_CANDIDATE_HASH_MISMATCH'):
+            proof(FakeRoot(FILES),FakeFile('baseline.gs',OLD),FakeFile('candidate.gs',NEW),expected_candidate='invalid')
     def test_base_mismatch(self):
         with self.assertRaisesRegex(ValueError,'LIVE_K2_BASE_MISMATCH'):
             self.run_proof({**FILES,'engine.js':OLD+b'var changed=true;'})
