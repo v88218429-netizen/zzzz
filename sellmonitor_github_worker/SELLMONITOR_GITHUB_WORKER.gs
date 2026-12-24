@@ -8685,6 +8685,7 @@ function doPost(e) {
     if (action === 'wb_current_watchdog_probe') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'PROBE'));
     if (action === 'wb_current_watchdog_install') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'INSTALL'));
     if (action === 'wb_current_watchdog_status') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'STATUS'));
+    if (action === 'wb_current_watchdog_batch_plan_probe') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'BATCH_PLAN_PROBE'));
 
     if (action === 'publish_wb_current_ops') {
       return sellmonitorGithubWebJson_(sellmonitorGithubPublishWbCurrentOps_(body));
@@ -10212,20 +10213,20 @@ function wbCurrentOpsPayload_(body, now, today) {
     v.forEach(function(x,j){ wbCurrentOpsNeed_(typeof x==='number'&&isFinite(x)&&x>=0&&(j===1||Math.floor(x)===x),'WB_CURRENT_NUMERIC'); });
     rows[k]=v;
   });
-  var metadata=Object.create(null);
+  var metadata=Object.create(null), metadataOriginal=Object.create(null);
   wbCurrentOpsNeed_(Array.isArray(body.metadata)&&body.metadata.length===Object.keys(observed).length,'WB_CURRENT_METADATA_SIZE');
   body.metadata.forEach(function(r){
     wbCurrentOpsNeed_(Array.isArray(r)&&r.length===3,'WB_CURRENT_METADATA');
     var k=wbCurrentOpsId_(r[0]);wbCurrentOpsNeed_(observed[k]&&!metadata[k],'WB_CURRENT_METADATA_DUP_OR_FOREIGN');
     wbCurrentOpsNeed_(typeof r[1]==='string'&&r[1].length<=500&&typeof r[2]==='string'&&r[2].length<=500,'WB_CURRENT_METADATA_TEXT');
-    metadata[k]=r.slice(1).map(function(v){return /^[=+@-]/.test(v)?"'"+v:v;});
+    metadataOriginal[k]=r.slice(1);metadata[k]=r.slice(1).map(function(v){return /^[=+@-]/.test(v)?"'"+v:v;});
   });
   var union=Object.assign({},catalog,observed), count=Object.keys(rows).length, requested=Object.keys(union).length;
   var full=count===requested&&Object.keys(catalog).every(function(k){return !!observed[k];});
   var coverage=(full?'Весь ассортимент API':'Наблюдаемая сумма, неполное покрытие')+' · '+count+'/'+requested+' SKU · текущий день';
-  return {alias:alias,day:day,stamp:stamp,probe:body.probe,catalog:catalog,observed:observed,rows:rows,metadata:metadata,union:union,count:count,requested:requested,full:full,coverage:coverage};
+  return {alias:alias,day:day,stamp:stamp,probe:body.probe,catalog:catalog,observed:observed,rows:rows,metadata:metadata,metadataOriginal:metadataOriginal,union:union,count:count,requested:requested,full:full,coverage:coverage};
 }
-function wbCurrentOpsKnown_(sheet) {
+function wbCurrentOpsKnown_(sheet,rawText) {
   wbCurrentOpsNeed_(sheet&&sheet.getName()==='01_Дни','WB_CURRENT_RNP_TAB');
   var values=sheet.getRange(3,6,Math.max(1,sheet.getLastRow()-2),4).getValues(), out=Object.create(null);
   values.forEach(function(r){
@@ -10233,7 +10234,7 @@ function wbCurrentOpsKnown_(sheet) {
     var id=wbCurrentOpsId_(r[0]);wbCurrentOpsNeed_(!out[id],'WB_CURRENT_DUP_RNP_SKU');
     var name=String(r[1]||r[2]||id);
     // Product text, not a formula.
-    out[id]=/^[=+@-]/.test(name)?"'"+name:name;
+    out[id]=!rawText&&/^[=+@-]/.test(name)?"'"+name:name;
   });
   wbCurrentOpsNeed_(Object.keys(out).length>0,'WB_CURRENT_EMPTY_RNP');
   return out;
@@ -10344,6 +10345,80 @@ function wbCurrentOpsViewGrowth_(current,need,cols,totalCells,rawGrowth) {
   wbCurrentOpsNeed_(max>=need,'WB_CURRENT_VIEW_CAPACITY_LIMIT');
   return need<=current?current:Math.min(max,Math.max(need,current+500));
 }
+
+function wbCurrentOpsBatchPlan_(source,view,rawWrites,work) {
+  // Exactly the same four write surfaces as the legacy publisher. No finance/formula cells.
+  var requests=[], ranges=[], expected=[];
+  function serial(day){
+    wbCurrentOpsNeed_(/^\d{4}-\d{2}-\d{2}$/.test(day),'WB_CURRENT_BATCH_DATE');
+    var n=Date.parse(day+'T00:00:00Z')/86400000+25569;
+    wbCurrentOpsNeed_(isFinite(n)&&Math.floor(n)===n,'WB_CURRENT_BATCH_DATE');return n;
+  }
+  function cell(v){
+    if(v===''||v==null)return {};
+    if(typeof v==='number'){wbCurrentOpsNeed_(isFinite(v),'WB_CURRENT_BATCH_VALUE');return {userEnteredValue:{numberValue:v}};}
+    if(typeof v==='boolean')return {userEnteredValue:{boolValue:v}};
+    wbCurrentOpsNeed_(typeof v==='string','WB_CURRENT_BATCH_VALUE');
+    return {userEnteredValue:{stringValue:v}};
+  }
+  function col(n){var a='';for(;n>0;n=Math.floor((n-1)/26))a=String.fromCharCode(65+(n-1)%26)+a;return a;}
+  function add(sheet,writes,startCol,project,dateAt,textFrom,textTo){
+    var groups=[],sorted=writes.slice().sort(function(a,b){return a.r-b.r;});
+    sorted.forEach(function(w){
+      var group=groups[groups.length-1];
+      if(!group||group.start+group.rows.length!==w.r){group={start:w.r,rows:[]};groups.push(group);}
+      var row=project(w).slice();
+      if(dateAt>=0)row[dateAt]=serial(row[dateAt]);
+      row=row.map(function(v){return v instanceof Date?v.toISOString():v==null?'':v;});
+      group.rows.push(row);
+    });
+    groups.forEach(function(g){
+      var start=g.start-1,end=start+g.rows.length,width=g.rows[0].length,sid=sheet.getSheetId();
+      wbCurrentOpsNeed_(g.rows.every(function(r){return r.length===width;}),'WB_CURRENT_BATCH_WIDTH');
+      requests.push({updateCells:{start:{sheetId:sid,rowIndex:start,columnIndex:startCol-1},
+        rows:g.rows.map(function(r){return {values:r.map(cell)};}),fields:'userEnteredValue'}});
+      function format(c1,c2,numberFormat){requests.push({repeatCell:{range:{sheetId:sid,startRowIndex:start,endRowIndex:end,startColumnIndex:c1,endColumnIndex:c2},
+        cell:{userEnteredFormat:{numberFormat:numberFormat}},fields:'userEnteredFormat.numberFormat'}});}
+      if(dateAt>=0)format(startCol-1+dateAt,startCol+dateAt,{type:'DATE',pattern:'dd.mm.yyyy'});
+      if(textFrom!=null)format(textFrom,textTo,{type:'TEXT'});
+      ranges.push("'"+sheet.getName()+"'!"+col(startCol)+g.start+":"+col(startCol+width-1)+end);
+      expected.push({rows:g.rows,width:width});
+    });
+  }
+  add(source,rawWrites,1,function(w){var row=w.row.slice();if(w.rawNames){row[3]=w.rawNames[0];row[4]=w.rawNames[1];}return row;},0,3,5);
+  add(view,work.filter(function(w){return !!w.head;}),1,function(w){return w.head.concat(w.values);},0,null,null);
+  add(view,work.filter(function(w){return !w.head;}),4,function(w){return w.values;},-1,null,null);
+  add(view,work,19,function(w){return [w.status];},-1,null,null);
+  wbCurrentOpsNeed_(requests.length>0&&ranges.length===expected.length,'WB_CURRENT_BATCH_EMPTY');
+  return {requests:requests,ranges:ranges,expected:expected};
+}
+function wbCurrentOpsBatchReadback_(result,plan) {
+  wbCurrentOpsNeed_(result&&Array.isArray(result.valueRanges)&&result.valueRanges.length===plan.expected.length,'WB_CURRENT_BATCH_READBACK_COUNT');
+  plan.expected.forEach(function(g,i){
+    var a=result.valueRanges[i], got=a.values||[];
+    wbCurrentOpsNeed_(got.length<=g.rows.length,'WB_CURRENT_BATCH_READBACK_HEIGHT');
+    g.rows.forEach(function(row,j){
+      var back=got[j]||[];
+      wbCurrentOpsNeed_(back.length<=g.width,'WB_CURRENT_BATCH_READBACK_WIDTH');
+      row.forEach(function(v,k){
+        var x=back[k]==null?'':back[k];
+        wbCurrentOpsNeed_(typeof x===typeof v&&(typeof v==='number'?Math.abs(x-v)<1e-8:x===v),'WB_CURRENT_BATCH_READBACK_CELL');
+      });
+    });
+  });
+  return true;
+}
+function wbCurrentOpsFastWrite_(book,source,view,rawWrites,work) {
+  var plan=wbCurrentOpsBatchPlan_(source,view,rawWrites,work), started=Date.now();
+  // Atomic value + exact date/text formatting requests in one native request.
+  // Never fall back/retry on an ambiguous batch response. Native readback is mandatory.
+  Sheets.Spreadsheets.batchUpdate({requests:plan.requests},book.getId());
+  var written=Date.now();
+  var back=Sheets.Spreadsheets.Values.batchGet(book.getId(),{ranges:plan.ranges,valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'});
+  wbCurrentOpsBatchReadback_(back,plan);
+  return {batchWriteMs:written-started,batchReadbackMs:Date.now()-written};
+}
+
 function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
   var current=new Date(), today=Utilities.formatDate(current,'Europe/Moscow','yyyy-MM-dd');
   var state=wbCurrentOpsPayload_(body,current.getTime(),today);
@@ -10362,7 +10437,7 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
         return {ok:true,action:'publish_wb_current_ops',alias:state.alias,day:state.day,skippedFresh:true,readback:false};
       state.coverage+=' · резервный облачный таймер';
     }
-    var known=wbCurrentOpsKnown_(book.getSheetByName('01_Дни'));
+    var known=wbCurrentOpsKnown_(book.getSheetByName('01_Дни'),!!(internalOptions&&(internalOptions.fastBatch===true||internalOptions.fastBatchPlanProbe===true)));
     var others=Object.keys(routes).filter(function(k){return k!==state.alias;}).map(function(k){
       return wbCurrentOpsKnown_(SpreadsheetApp.openById(routes[k]).getSheetByName('01_Дни'));
     });
@@ -10391,7 +10466,7 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
       // For missing current metrics keep the older observation explicitly dated; never invent zero.
       var fresh=!!state.rows[k], metrics=fresh?state.rows[k]:(prev?prior.slice(5,9):['','','','']);
       var observedAt=fresh?state.stamp:(prior[9]||'');
-      return {r:prev?prev.r:++rawLast,row:[state.day,state.alias,Number(k),names[0],names[1]].concat(metrics,
+      return {r:prev?prev.r:++rawLast,rawNames:state.metadataOriginal[k]||null,row:[state.day,state.alias,Number(k),names[0],names[1]].concat(metrics,
         [observedAt,state.stamp,!!state.catalog[k],!!state.observed[k],fresh,!!known[k],state.coverage,'WB_ANALYTICS_PRODUCTS_PERIOD_V1'])};
     });
     var viewNeed=plan.work.reduce(function(n,w){return Math.max(n,w.r);},view.getLastRow()), viewRows=view.getMaxRows(),
@@ -10399,6 +10474,14 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
     if(viewNeed>viewRows||rawGrowth>0){
       var totalCells=book.getSheets().reduce(function(total,sh){return total+sh.getMaxRows()*sh.getMaxColumns();},0);
       viewRows=wbCurrentOpsViewGrowth_(viewRows,viewNeed,view.getMaxColumns(),totalCells,rawGrowth);
+    }
+    var batchTiming=null,batchPlanProof=null;
+    if(internalOptions&&internalOptions.fastBatchPlanProbe===true){
+      wbCurrentOpsNeed_(state.probe&&source,'WB_CURRENT_BATCH_PROBE_MODE');
+      var preview=wbCurrentOpsBatchPlan_(source,view,rawWrites,plan.work);
+      batchPlanProof={requestCount:preview.requests.length,readRanges:preview.ranges.length,
+        valueCells:preview.expected.reduce(function(n,g){return n+g.rows.length*g.width;},0),
+        gridGrowth:viewRows>view.getMaxRows()||rawLast>source.getMaxRows(),planningMs:Date.now()-current.getTime()};
     }
     function writeGroups(sheet,writes,col,project,dayAt) {
       var sorted=writes.slice().sort(function(a,b){return a.r-b.r;}), groups=[];
@@ -10420,20 +10503,27 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
     if(!state.probe){
       var beforeWrite=new Date();
       wbCurrentOpsNeed_(Utilities.formatDate(beforeWrite,'Europe/Moscow','yyyy-MM-dd')===state.day&&beforeWrite.getTime()-Date.parse(state.stamp)<=20*60*1000,'WB_CURRENT_STALE');
-      if(viewRows>view.getMaxRows())view.insertRowsAfter(view.getMaxRows(),viewRows-view.getMaxRows());
+      var gridChanged=false;
+      if(viewRows>view.getMaxRows()){view.insertRowsAfter(view.getMaxRows(),viewRows-view.getMaxRows());gridChanged=true;}
       if(!source){
-        source=book.insertSheet('119_WB_Текущий_API');
+        source=book.insertSheet('119_WB_Текущий_API');gridChanged=true;
         if(source.getMaxColumns()<rawHeaders.length)source.insertColumnsAfter(source.getMaxColumns(),rawHeaders.length-source.getMaxColumns());
         source.getRange(1,1,1,rawHeaders.length).setValues([rawHeaders]); source.hideSheet();
       }
-      if(rawLast>source.getMaxRows())source.insertRowsAfter(source.getMaxRows(),rawLast-source.getMaxRows());
+      if(rawLast>source.getMaxRows()){source.insertRowsAfter(source.getMaxRows(),rawLast-source.getMaxRows());gridChanged=true;}
+      // Explicit internal pilot only. Existing primary and watchdog behavior remains unchanged.
+      if(internalOptions&&internalOptions.fastBatch===true){
+        if(gridChanged)SpreadsheetApp.flush();
+        batchTiming=wbCurrentOpsFastWrite_(book,source,view,rawWrites,plan.work);
+      }else{
       writeGroups(source,rawWrites,1,function(w){return w.row;},0);
       writeGroups(view,plan.work.filter(function(w){return !!w.head;}),1,function(w){return w.head.concat(w.values);},0);
       writeGroups(view,plan.work.filter(function(w){return !w.head;}),4,function(w){return w.values;},-1);
       writeGroups(view,plan.work,19,function(w){return [w.status];},-1);
+      }
     }
     return {ok:true,action:'publish_wb_current_ops',alias:state.alias,day:state.day,observed_at:state.stamp,probe:state.probe,
-      source_rows:state.count,requested:state.requested,matched:plan.matched,raw_rows:rawWrites.length,full:state.full,readback:!state.probe};
+      source_rows:state.count,requested:state.requested,matched:plan.matched,raw_rows:rawWrites.length,full:state.full,readback:!state.probe,batchTiming:batchTiming,batchPlanProof:batchPlanProof};
   } finally {try{wbCurrentOpsRelease_(lease);}catch(ignored){}}
 }
 // WB_CURRENT_OPS_V1_END
@@ -10591,6 +10681,13 @@ function wbCurrentWatchdogAdmin_(body,mode) {
     var result=wbCurrentWatchdogNativeProbe_(alias);
     // Strictly read-only, including no proof/property writes.
     return {ok:true,action:'wb_current_watchdog_probe',alias:alias,source_rows:result.source_rows,requested:result.requested,matched:result.matched,probe:true};
+  }
+  if(mode==='BATCH_PLAN_PROBE'){
+    var started=Date.now(),payload=wbCurrentWatchdogCollect_(alias),sourceMs=Date.now()-started;
+    var proof=sellmonitorGithubPublishWbCurrentOps_(payload,{fastBatchPlanProbe:true});
+    wbCurrentOpsNeed_(proof.ok===true&&proof.alias===alias&&proof.probe===true&&proof.readback===false&&proof.batchPlanProof&&proof.matched>0,'WB_CURRENT_BATCH_PROBE_FAILED');
+    return {ok:true,action:'wb_current_watchdog_batch_plan_probe',alias:alias,probe:true,native_write:false,
+      source_rows:proof.source_rows,requested:proof.requested,matched:proof.matched,sourceMs:sourceMs,plan:proof.batchPlanProof};
   }
   function owned(){return ScriptApp.getProjectTriggers().filter(function(t){return t.getHandlerFunction()===r.handler;});}
   if(mode==='INSTALL'){
