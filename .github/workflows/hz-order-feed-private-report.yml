@@ -58,7 +58,7 @@ jobs:
             if(nmIds.size<1||nmIds.size>1000)err('MANIFEST_NM_SCOPE');
             const end=new Date(),start=new Date(end.getTime()-30*86400000);
             let pag=0,offset=0,total=0,snapshot='',done=false;
-            const limit=1000,seen=new Set();
+            const limit=5000,seen=new Set();
             for(let attempt=0;attempt<8;attempt++){
               if(attempt)await sleep(61000);
               const pagination={offset,limit,...(snapshot?{snapshotTime:snapshot}:{})};
@@ -90,7 +90,11 @@ jobs:
               if(f.length===1&&!f[0].duplicate&&f[0].isMp===true){let {duplicate,...v}=f[0];output.push({id:x.id,nmId:x.nmId,...v});}
               else output.push({id:x.id,nmId:x.nmId,path:f.length===0?'NOT_RETURNED_IN_WINDOW':f.length===1&&!f[0].duplicate&&f[0].isMp!==true?'SCHEME_MISMATCH':'AMBIGUOUS_EXACT'});
             }
-            const result=await relay({mode:'publish',manifest_sha256:m.manifest_sha256,complete:true,period_from:start.toISOString(),period_to:end.toISOString(),snapshot_time:snapshot,rows:output,facts_sha256:crypto.createHash('sha256').update(JSON.stringify(output)).digest('hex')});
+            const normalizedSnapshot=new Date(snapshot).toISOString();
+            console.log(JSON.stringify({period_start:start.toISOString(),period_end:end.toISOString(),snapshot_metadata:snapshot,snapshot_normalized:normalizedSnapshot,now:new Date().toISOString(),source_rows:total}));
+            if(!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(snapshot))err('UNVERIFIED_SNAPSHOT_TIMEZONE');
+            if(Date.parse(normalizedSnapshot)>Date.now()+60000)err('SOURCE_SNAPSHOT_FUTURE');
+            const result=await relay({mode:'publish',manifest_sha256:m.manifest_sha256,complete:true,period_from:start.toISOString(),period_to:end.toISOString(),snapshot_time:normalizedSnapshot,rows:output,facts_sha256:crypto.createHash('sha256').update(JSON.stringify(output)).digest('hex')});
             if(result.readback!==true||result.rows!==411)err('PRIVATE_READBACK_NOT_VERIFIED');
             console.log(JSON.stringify({result:'VERIFIED',rows:result.rows,stats:result.stats,source_rows:total,pages:pag}));
           })().catch(e=>{let s=String(e?.message||'');console.log('HZOF_STOP='+(/^[A-Z_0-9]+$/.test(s)?s:'IO_OR_SCHEMA'));process.exitCode=1;});
