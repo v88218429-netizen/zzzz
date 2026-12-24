@@ -1,0 +1,31 @@
+name: Ozon own finance shape proof (no publishing)
+on:
+  push:
+    branches: [codex/ozon-own-finance-shape-proof]
+    paths:
+      - ".github/workflows/ozon-own-finance-shape-proof.yml"
+      - "wb_worker/ozon_own_finance_shape_proof.py"
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[own-finance-shape-proof]') }}
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        store: [DOM, HOZYAYUSHKA]
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      OZON_STORE: ${{ matrix.store }}
+      OZON_DOM_CLIENT_ID: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_CLIENT_ID || '' }}
+      OZON_DOM_API_KEY: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_API_KEY || '' }}
+      OZON_HOZYAYUSHKA_CLIENT_ID: ${{ matrix.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID || '' }}
+      OZON_HOZYAYUSHKA_API_KEY: ${{ matrix.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile wb_worker/ozon_own_finance_shape_proof.py
+      - run: python3 wb_worker/ozon_own_finance_shape_proof.py
