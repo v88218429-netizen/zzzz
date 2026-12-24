@@ -39,14 +39,17 @@ def run(store):
         raise RuntimeError("OZON_RECEIPT_PROBE_REJECTED_"+(code.group(0) if code else "UNCLASSIFIED")) from None
     proof.need(result.get("action")==body["action"] and result.get("cabinet")==body["target_cabinet"]
                and result.get("source_digest")==body["source_digest"] and result.get("probe") is True
-               and result.get("readback") is False and type(result.get("new_rows")) is int,"PROBE_READBACK_CONTRACT")
+               and result.get("readback") is False and result.get("native_writes")==0 and type(result.get("new_rows")) is int,"PROBE_READBACK_CONTRACT")
     a=body["canonical"];expected=sum(len(a[i]) for i in (7,8,9,10))
-    proof.need(result["new_rows"]==expected,"PROBE_ROW_COUNT")
+    if result.get("idempotent") is True:
+        proof.need(result["new_rows"]==0 and result.get("existing_readback_verified") is True,"PROBE_IDEMPOTENT_CONTRACT")
+    else:
+        proof.need(result.get("idempotent") is False and result["new_rows"]==expected,"PROBE_ROW_COUNT")
     stats=a[6]
     print("OZON_PRIVATE_AGGREGATE_PROBE="+json.dumps({"store":store,"account_schema_digest_verified":True,
         "company_verified_source_rows":stats[1],"receipt_units":stats[3],"receipt_original_date_missing_units":stats[4],
         "cohort_postings":stats[5],"cohort_units":{"delivered":sum(r[2] for r in a[9]),"canceled":sum(r[3] for r in a[9]),"unresolved":sum(r[4] for r in a[9])},
-        "receipt_coverage_days":len(a[8]),"cohort_coverage_days":len(a[10]),"planned_hidden_rows":expected,"native_writes":0}),flush=True)
+        "receipt_coverage_days":len(a[8]),"cohort_coverage_days":len(a[10]),"planned_hidden_rows":result["new_rows"],"scope_rows":expected,"existing_snapshot_verified":result.get("existing_readback_verified") is True,"native_writes":0}),flush=True)
 if __name__=="__main__":
     try:run(os.environ.get("OZON_STORE",""))
     except Exception as exc:
