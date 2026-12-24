@@ -1,0 +1,69 @@
+name: WB FBS status-only pilot
+on:
+  workflow_dispatch:
+    inputs:
+      client:
+        description: "Рабочий кабинет (строго один)"
+        type: choice
+        options: [HOZYAYUSHKA, AIR, SANYCH]
+        default: HOZYAYUSHKA
+        required: true
+      limit:
+        description: "Максимум известных незавершённых заказов"
+        type: choice
+        options: ["100", "500", "1000", "3000", "10000"]
+        default: "100"
+        required: true
+      stale_hours:
+        description: "Часы с последнего наблюдения (0 — повтор)"
+        type: choice
+        options: ["0", "1", "6", "24"]
+        default: "24"
+        required: true
+      verify_replay:
+        description: "Повторить отправку и независимо перепроверить WB"
+        type: boolean
+        default: true
+  workflow_run:
+    workflows: ["Sellmonitor GitHub worker deploy"]
+    types: [completed]
+    branches: [mainggg]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wb-fbs-status-only-${{ inputs.client || 'HOZYAYUSHKA' }}
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[fbs-hz-status-pilot]')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      FBS_CLIENT: ${{ inputs.client || 'HOZYAYUSHKA' }}
+      FBS_POLL_LIMIT: ${{ inputs.limit || '100' }}
+      FBS_POLL_STALE_HOURS: ${{ inputs.stale_hours || '24' }}
+      FBS_POLL_VERIFY_REPLAY: ${{ github.event_name == 'workflow_run' || inputs.verify_replay }}
+      WB_FBS_STATUS_TOKEN: ${{ inputs.client == 'AIR' && secrets.WB_API_TOKEN_AA || inputs.client == 'SANYCH' && secrets.WB_API_TOKEN_AP || secrets.WB_API_TOKEN_YV }}
+      GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+      GOOGLE_BRIDGE_URL: https://script.google.com/macros/s/AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw/exec
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate source and scoped credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m py_compile wb_worker/fbs_status_only_poll.py
+          test -n "$GOOGLE_BRIDGE_KEY"
+          test "${#WB_FBS_STATUS_TOKEN}" -ge 30
+      - name: Poll actual WB statuses and verify native history
+        shell: bash
+        run: python wb_worker/fbs_status_only_poll.py
