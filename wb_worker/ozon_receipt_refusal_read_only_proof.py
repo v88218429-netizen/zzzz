@@ -211,8 +211,8 @@ def collect_cohorts(fetch,now,receipt_rows,return_coverage):
 def main():
     store=os.environ.get("OZON_STORE","")
     need(store in STORES,"STORE_SCOPE")
-    client=identifier(os.environ.get("OZON_CLIENT_ID"),"CLIENT_ID")
-    key=os.environ.get("OZON_API_KEY","");need(bool(key),"TOKEN")
+    client=identifier(os.environ.get("OZON_"+store+"_CLIENT_ID"),"CLIENT_ID")
+    key=os.environ.get("OZON_"+store+"_API_KEY","");need(bool(key),"TOKEN")
     end=dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     start=dt.datetime.combine(end.astimezone(MSK).date()-dt.timedelta(days=30),dt.time(),MSK).astimezone(dt.timezone.utc)
     def fetch(path,body):
