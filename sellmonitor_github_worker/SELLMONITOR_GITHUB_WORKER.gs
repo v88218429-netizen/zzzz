@@ -8515,6 +8515,7 @@ function doPost(e) {
     var action = String(body.action || 'tick');
 
     sellmonitorGithubWebAuth_(body.token || body.key, action);
+    if (action === 'hz_order_feed_private') return sellmonitorGithubWebJson_(hzOrderFeedPrivate_(body));
     if(action==='fbs_status_poll_candidates')return sellmonitorGithubWebJson_(fbsPollCandidates_(body));
     if(action==='fbs_status_poll_apply')return sellmonitorGithubWebJson_(fbsPollApply_(body));
     // Authenticated Ozon ads route: only compact Light workbooks, no archive mutations.
@@ -10638,3 +10639,102 @@ function fbsPollApply_(b){
   }
 }
 // END FBS_STATUS_ONLY_POLL_V1
+
+// BEGIN HZ_ORDER_FEED_PRIVATE_V1
+function hzOrderFeedManifest_(body){
+  if(String(body.client||'')!=='HOZYAYUSHKA')throw Error('HZOF_SCOPE');
+  var reportId=String(PropertiesService.getScriptProperties().getProperty('HZ_ORDER_FEED_REPORT_ID')||'');
+  var fbsId=FBS_STATUS_POLL_BOOKS.HOZYAYUSHKA;
+  if(!/^[A-Za-z0-9_-]{20,100}$/.test(reportId)||reportId===fbsId)throw Error('HZOF_PRIVATE_CONFIG');
+  function get(id,ranges){
+    var r=Sheets.Spreadsheets.Values.batchGet(id,{ranges:ranges,valueRenderOption:'UNFORMATTED_VALUE',majorDimension:'ROWS'});
+    if(!r||!Array.isArray(r.valueRanges)||r.valueRanges.length!==ranges.length)throw Error('HZOF_SOURCE_READ');
+    return r.valueRanges.map(x=>x.values||[]);
+  }
+  var report=get(reportId,["'Все возвраты'!A1:D500","'Все возвраты'!Z1:Z500","'Все возвраты'!V1:W500"]);
+  if(String(report[0][0]?.[0])!=='ID заказа WB'||String(report[0][0]?.[1])!=='Артикул WB'||String(report[1][0]?.[0])!=='SRID'||String(report[0][0]?.[3])!=='Тип возврата'||String(report[2][0]?.[0])!=='Сверка'||String(report[2][0]?.[1])!=='Примечание')throw Error('HZOF_REPORT_HEADER');
+  var s=(x)=>String(x==null?'':x).trim(),num=x=>/^\d{1,20}$/.test(x),sid=x=>/^[A-Za-z0-9._-]{1,160}$/.test(x);
+  var rows=[],keys=new Set(),wanted=new Set(),excludedNoOrderDefects=0;
+  for(var i=1;i<report[0].length;i++){
+    var id=s(report[0][i]?.[0]),nm=s(report[0][i]?.[1]),srid=s(report[1][i]?.[0]);
+    if(!id&&!nm&&!srid)continue;
+    if(!id&&num(nm)&&sid(srid)&&s(report[0][i]?.[3])==='Возврат брака'&&s(report[2][i]?.[0])==='Брак, нет ID заказа'&&s(report[2][i]?.[1])==='Нет истории заказа'){excludedNoOrderDefects++;continue;}
+    if(!num(id)||!num(nm)||!sid(srid))throw Error('HZOF_REPORT_ROW');
+    var k=id+'|'+nm;if(keys.has(k))throw Error('HZOF_REPORT_DUP');keys.add(k);wanted.add(k);
+    rows.push([i+1,id,nm,srid,'','']);
+  }
+  if(rows.length!==411||excludedNoOrderDefects!==12)throw Error('HZOF_REPORT_SCOPE_COUNT');
+  var fbs=get(fbsId,["'📦 FBS Заказы'!A1:A30001","'📦 FBS Заказы'!I1:I30001","'📦 FBS Заказы'!P1:Q30001"]);
+  if(String(fbs[0][0]?.[0])!=='ID заказа'||String(fbs[1][0]?.[0])!=='Артикул WB'||String(fbs[2][0]?.[0])!=='orderUid'||String(fbs[2][0]?.[1])!=='rid')throw Error('HZOF_FBS_HEADER');
+  var matches=new Map(),dupes=new Set();
+  for(var i=1;i<fbs[0].length;i++){
+    var k=s(fbs[0][i]?.[0])+'|'+s(fbs[1][i]?.[0]);if(!wanted.has(k))continue;
+    if(matches.has(k)){dupes.add(k);continue;}
+    matches.set(k,[s(fbs[2][i]?.[1]),s(fbs[2][i]?.[0])]);
+  }
+  rows.forEach(r=>{var k=r[1]+'|'+r[2],m=matches.get(k);if(m&&!dupes.has(k)){r[4]=sid(m[0])?m[0]:'';r[5]=sid(m[1])?m[1]:'';}});
+  return {reportId,rows,digest:sellmonitorGithubSha256Hex_(JSON.stringify(rows))};
+}
+function hzOrderFeedPrivate_(body){
+  var mode=String(body.mode||'');
+  if(mode==='manifest'){
+    var p=hzOrderFeedManifest_(body);
+    // Private authenticated response to the existing GitHub worker, no locator returned.
+    return{ok:true,action:'hz_order_feed_private',mode,client:'HOZYAYUSHKA',manifest_sha256:p.digest,rows:p.rows};
+  }
+  if(mode!=='publish')throw Error('HZOF_MODE');
+  // No shared global writer lock: the destination addSheet+updateCells is an
+  // atomic Sheets batch. A concurrent duplicate create fails closed.
+  var p=hzOrderFeedManifest_(body);
+  {
+    if(body.manifest_sha256!==p.digest||body.complete!==true||!Array.isArray(body.rows)||body.rows.length!==p.rows.length||body.facts_sha256!==sellmonitorGithubSha256Hex_(JSON.stringify(body.rows)))throw Error('HZOF_MANIFEST_MISMATCH');
+    var from=String(body.period_from||''),to=String(body.period_to||''),snapshot=String(body.snapshot_time||''),now=Date.now();
+    var validTs=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T/.test(x)&&Number.isFinite(Date.parse(x));
+    if(![from,to,snapshot].every(validTs)||Date.parse(from)>=Date.parse(to)||Date.parse(to)-Date.parse(from)>31*86400000||Date.parse(to)>now+60000||Date.parse(snapshot)>now+60000)throw Error('HZOF_PERIOD');
+    var header=['ID заказа WB','Артикул WB','Строка исходного возврата','Путь точной сверки','SRID Order Feed','Статус Order Feed','Тип отмены','createdAt · WB','updatedAt · WB (текущий статус)','Факт отказа при получении','Snapshot WB','Начало окна статусов','Конец окна статусов','Источник / версия','Кабинет','Примечание'];
+    var source='WB POST /api/analytics/v1/order-feed · HZOF_V1 · status-time selection';
+    var used=new Set(),out=[header],stats={receipt:0,other:0,unmatched:0,ambiguous:0};
+    var allow=['created','buyout','cancel','return','returnDefective'],cancel=['app','receipt','expire','other'];
+    var map=new Map(p.rows.map(r=>[r[1]+'|'+r[2],r])),seen=new Set();
+    body.rows.forEach(x=>{
+      var id=String(x.id||''),nm=String(x.nmId||''),k=id+'|'+nm,r=map.get(k);
+      if(!r||seen.has(k))throw Error('HZOF_OUTPUT_SCOPE');seen.add(k);
+      var path=String(x.path||''),srid=String(x.srid||''),status=String(x.status||''),type=String(x.cancelType||''),created=String(x.createdAt||''),updated=String(x.updatedAt||''),refusal='',note='';
+      if(path==='REPORT_SRID'||path==='NATIVE_RID'||path==='NATIVE_UID'){
+        var expected=path==='REPORT_SRID'?r[3]:path==='NATIVE_RID'?r[4]:r[5];
+        if(!expected||expected!==srid||x.isMp!==true||!allow.includes(status)||(status==='cancel'?!cancel.includes(type):type!=='')||!validTs(created)||!validTs(updated)||Date.parse(created)>Date.parse(updated)||Date.parse(updated)<Date.parse(from)||Date.parse(updated)>Date.parse(to)||used.has(nm+'|'+srid))throw Error('HZOF_EXACT_RESULT');
+        used.add(nm+'|'+srid);
+        if(status==='cancel'&&type==='receipt'){refusal=updated;stats.receipt++;note='Точное время текущего статуса отказа при получении';}
+        else{stats.other++;note='Иной текущий статус; факт отказа при получении не доказан';}
+        if(path!=='REPORT_SRID')note+='; SRID отчёта отличается, точное совпадение с native FBS по ID+nmId';
+      }else if(['NOT_RETURNED_IN_WINDOW','AMBIGUOUS_EXACT','SCHEME_MISMATCH'].includes(path)){
+        if(srid||status||type||created||updated)throw Error('HZOF_UNPROVEN_FACT_FIELDS');
+        if(path==='NOT_RETURNED_IN_WINDOW'){stats.unmatched++;note='В полном окне текущих статусов точной записи не найдено';}
+        else{stats.ambiguous++;note='Точные кандидаты не однозначны либо не подтверждена схема FBS';}
+      }else throw Error('HZOF_PATH');
+      out.push([id,nm,String(r[0]),path,srid,status,type,created,updated,refusal,snapshot,from,to,source,'HOZYAYUSHKA',note]);
+    });
+    if(seen.size!==p.rows.length)throw Error('HZOF_OUTPUT_GAP');
+    var title='Order Feed — факт отказа',meta=Sheets.Spreadsheets.get(p.reportId,{fields:'spreadsheetId,sheets(properties(sheetId,title,gridProperties))'});
+    if(meta.spreadsheetId!==p.reportId)throw Error('HZOF_TARGET');
+    var exists=(meta.sheets||[]).find(x=>x.properties.title===title);
+    if(exists){
+      // Exactly idempotent retry only. Never replace existing private notes or rows.
+      var previous=Sheets.Spreadsheets.Values.get(p.reportId,"'"+title+"'!A1:P412",{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+      if(JSON.stringify(previous)!==JSON.stringify(out))throw Error('HZOF_TARGET_EXISTS_DIFFERENT');
+      return{ok:true,action:'hz_order_feed_private',mode,readback:true,idempotent:true,rows:out.length-1,stats};
+    }
+    var gid=2412204;
+    if((meta.sheets||[]).some(x=>x.properties.sheetId===gid))throw Error('HZOF_TARGET_GID_OCCUPIED');
+    var values=out.map(r=>({values:r.map(v=>({userEnteredValue:{stringValue:v}}))}));
+    Sheets.Spreadsheets.batchUpdate({requests:[
+      {addSheet:{properties:{sheetId:gid,title,gridProperties:{rowCount:out.length+10,columnCount:header.length,frozenRowCount:1}}}},
+      {updateCells:{start:{sheetId:gid,rowIndex:0,columnIndex:0},rows:values,fields:'userEnteredValue'}},
+      {repeatCell:{range:{sheetId:gid,startRowIndex:0,endRowIndex:1},cell:{userEnteredFormat:{backgroundColor:{red:0.14,green:0.25,blue:0.35},textFormat:{bold:true,foregroundColor:{red:1,green:1,blue:1}},wrapStrategy:'WRAP'}},fields:'userEnteredFormat'}}
+    ]},p.reportId);
+    var actual=Sheets.Spreadsheets.Values.get(p.reportId,"'"+title+"'!A1:P412",{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+    if(JSON.stringify(actual)!==JSON.stringify(out))throw Error('HZOF_READBACK');
+    return{ok:true,action:'hz_order_feed_private',mode,readback:true,rows:out.length-1,stats};
+  }
+}
+// END HZ_ORDER_FEED_PRIVATE_V1

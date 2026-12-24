@@ -1,0 +1,96 @@
+name: HZ Order-feed private verified return report
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - dot/hz-order-feed-private-report-20261224
+    paths:
+      - '.github/workflows/hz-order-feed-private-report.yml'
+permissions:
+  contents: read
+jobs:
+  report:
+    if: github.repository == 'v88218429-netizen/zzzz' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg') || (github.event_name == 'push' && github.ref == 'refs/heads/dot/hz-order-feed-private-report-20261224' && contains(github.event.head_commit.message, '[hz-order-feed-run]')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Fetch and match private manifest; no order data in logs
+        env:
+          WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          (async()=>{
+            const crypto=require('node:crypto');
+            const token=process.env.WB_API_TOKEN_YV,secret=process.env.WEBHOOK_SECRET,id=process.env.WEBAPP_DEPLOYMENT_ID;
+            if(!token||!secret||!id)throw Error('MISSING_AUTH');
+            console.log('::add-mask::'+token);console.log('::add-mask::'+secret);
+            const bridge='https://script.google.com/macros/s/'+id+'/exec';
+            const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+            const err=(s)=>{throw Error(s);};
+            async function relay(args){
+              const r=await fetch(bridge,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:secret,action:'hz_order_feed_private',client:'HOZYAYUSHKA',...args}),signal:AbortSignal.timeout(360000)});
+              if(!r.ok)err('RELAY_HTTP_'+r.status);
+              const x=await r.json();if(x?.ok!==true||x.action!=='hz_order_feed_private'||x.mode!==args.mode){
+                // Only known relay error codes, never raw payload or stack.
+                const code=String(x?.error||'').match(/HZOF_[A-Z_]+/);err(code?.[0]||'RELAY_REJECTED');
+              }
+              return x;
+            }
+            const m=await relay({mode:'manifest'});
+            if(m.client!=='HOZYAYUSHKA'||!Array.isArray(m.rows)||m.rows.length!==411||!/^\w{64}$/.test(m.manifest_sha256))err('MANIFEST_SCOPE');
+            const candidates=new Map(), rows=new Map(), nmIds=new Set();
+            function key(n,s){return n+'|'+s;}
+            for(const a of m.rows){
+              const [row,id,nm,report,rid,uid]=a, k=id+'|'+nm;
+              if(!/^\d+$/.test(id)||!/^\d+$/.test(nm)||rows.has(k))err('MANIFEST_KEY');
+              rows.set(k,{id,nmId:nm,found:[]});nmIds.add(Number(nm));
+              for(const [srid,path] of [[report,'REPORT_SRID'],[rid,'NATIVE_RID'],[uid,'NATIVE_UID']]){
+                if(!srid)continue;
+                const c=key(nm,srid),existing=candidates.get(c)||[];
+                if(!existing.some(x=>x.k===k))existing.push({k,path});
+                candidates.set(c,existing);
+              }
+            }
+            if(nmIds.size<1||nmIds.size>1000)err('MANIFEST_NM_SCOPE');
+            const end=new Date(),start=new Date(end.getTime()-31*86400000+1000);
+            let pag=0,offset=0,total=0,snapshot='',done=false;
+            const limit=10000,seen=new Set();
+            for(let attempt=0;attempt<8;attempt++){
+              if(attempt)await sleep(61000);
+              const pagination={offset,limit,...(snapshot?{snapshotTime:snapshot}:{})};
+              const r=await fetch('https://seller-analytics-api.wildberries.ru/api/analytics/v1/order-feed',{method:'POST',headers:{Authorization:token,'Content-Type':'application/json'},body:JSON.stringify({selectedPeriod:{start:start.toISOString(),end:end.toISOString()},nmIds:[...nmIds],pagination}),signal:AbortSignal.timeout(60000),redirect:'error'});
+              if(r.status===429)continue;
+              if(!r.ok)err('ORDER_FEED_HTTP_'+r.status);
+              const data=(await r.json()).data;
+              if(!data||!Array.isArray(data.orders))err('ORDER_FEED_SHAPE');
+              if(!snapshot){snapshot=String(data.snapshotTime||'');if(!Number.isFinite(Date.parse(snapshot)))err('ORDER_FEED_SNAPSHOT_MISSING');}
+              else if(data.snapshotTime&&data.snapshotTime!==snapshot)err('ORDER_FEED_SNAPSHOT_CHANGED');
+              pag++;total+=data.orders.length;
+              for(const x of data.orders){
+                const k=key(String(x.nmId||''),String(x.srid||'')),targets=candidates.get(k);
+                if(!targets)continue;
+                const v={srid:String(x.srid),status:String(x.status||''),cancelType:String(x.cancelType||''),createdAt:String(x.createdAt||''),updatedAt:String(x.updatedAt||''),isMp:x.isMp};
+                // Each exact candidate must be unique in the fixed snapshot; even an identical repeated record is ambiguous.
+                for(const t of targets)rows.get(t.k).found.push({...v,path:t.path,duplicate:seen.has(k)||targets.length!==1});
+                seen.add(k);
+              }
+              console.log(JSON.stringify({page:pag,seen_rows:total,matched_candidate_keys:seen.size}));
+              if(data.orders.length===0||data.orders.length<limit){done=true;break;}
+              offset+=data.orders.length;
+            }
+            if(!done)err('ORDER_FEED_INCOMPLETE_NO_WRITE');
+            const output=[];
+            for(const x of rows.values()){
+              const f=x.found;
+              if(f.length===1&&!f[0].duplicate&&f[0].isMp===true){let {duplicate,...v}=f[0];output.push({id:x.id,nmId:x.nmId,...v});}
+              else output.push({id:x.id,nmId:x.nmId,path:f.length===0?'NOT_RETURNED_IN_WINDOW':f.length===1&&!f[0].duplicate&&f[0].isMp!==true?'SCHEME_MISMATCH':'AMBIGUOUS_EXACT'});
+            }
+            const result=await relay({mode:'publish',manifest_sha256:m.manifest_sha256,complete:true,period_from:start.toISOString(),period_to:end.toISOString(),snapshot_time:snapshot,rows:output,facts_sha256:crypto.createHash('sha256').update(JSON.stringify(output)).digest('hex')});
+            if(result.readback!==true||result.rows!==411)err('PRIVATE_READBACK_NOT_VERIFIED');
+            console.log(JSON.stringify({result:'VERIFIED',rows:result.rows,stats:result.stats,source_rows:total,pages:pag}));
+          })().catch(e=>{let s=String(e?.message||'');console.log('HZOF_STOP='+(/^[A-Z_0-9]+$/.test(s)?s:'IO_OR_SCHEMA'));process.exitCode=1;});
+          NODE
