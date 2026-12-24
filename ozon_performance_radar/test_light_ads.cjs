@@ -24,9 +24,10 @@ assert(reject(()=>api.plan({...d,store:'bad'},false)),'reject wrong store');
 assert(reject(()=>api.plan({...d,daily_rows:[...d.daily_rows,d.daily_rows[0]]},false)),'reject duplicate');
 assert(reject(()=>api.plan({...d,daily_rows:[d.daily_rows[0]]},false)),'reject gap');
 assert(reject(()=>api.publish({...d,exported_at:'2026-12-24T04:00:00Z'},false,'publish_ozon_performance_daily')),'stale');
-let sku={store:'DOM',source:'ozon_performance_api',complete:true,exported_at:d.exported_at,date:'2026-12-23',source_status:'COMPLETE',requested_campaign_ids:['1'],confirmed_campaign_ids:['1'],campaign_names:{'1':'test'},sku_errors:[],sku_rows:[{date:'2026-12-23',campaignId:'1',sku:'99',views:10,clicks:2,moneySpent:6,ordersMoney:20,orders:1,unknownMetric:123}]};
+let sku={store:'DOM',source:'ozon_performance_api',complete:true,exported_at:d.exported_at,date:'2026-12-23',source_status:'COMPLETE',requested_campaign_ids:['1'],confirmed_campaign_ids:['1'],campaign_names:{'1':'test'},sku_errors:[],sku_rows:[{date:'2026-12-23',campaignId:'1',sku:'99',views:10,clicks:2,expense:6,sales:20,orders:1,modelOrders:8,modelSales:999,unknownMetric:123}]};
 let sr=api.publish(sku,true,'publish_ozon_performance_sku_daily');assert(sr.sku_readback&&sr.coverage_readback&&sr.weekly_rows===1&&sr.monthly_rows===1,'sku projections');
 assert(all.TEST_DOM['API_Реклама_SKU_сырье'].rows[1][3].includes('unknownMetric'),'raw private preservation');
+let actualSku=all.TEST_DOM['API_Реклама_SKU_дни'].rows[1];assert(actualSku[6]===6&&actualSku[7]===1&&actualSku[8]===20&&actualSku[11]===3,'documented expense/sales; model metrics never added');
 assert(reject(()=>api.plan({...sku,confirmed_campaign_ids:['2']},true)),'reject SKU scope');
 let partial=api.publish({...sku,complete:false,source_status:'PARTIAL_RETRY_REQUIRED',confirmed_campaign_ids:[],sku_rows:[],sku_errors:[{code:'test'}],exported_at:'2026-12-24T06:00:00Z'},true,'publish_ozon_performance_sku_daily');assert(partial.sku_readback&&all.TEST_DOM['API_Реклама_SKU_дни'].rows[1][13]!=='NOT_RETURNED_IN_LATEST_EXPORT'&&all.TEST_DOM['API_Реклама_SKU_дни'].rows[1][6]===6,'partial retained prior confirmed observation');
 assert(all.TEST_DOM['API_Реклама_SKU_периоды'].rows.find(r=>r[0]==='W')[9]===6,'partial preserves period spend');
@@ -35,4 +36,4 @@ let partialConfirmed=api.publish({...sku,complete:false,source_status:'PARTIAL_R
 assert(partialConfirmed.sku_readback&&all.TEST_DOM['API_Реклама_SKU_дни'].rows[1][13]==='NOT_RETURNED_IN_LATEST_EXPORT'&&all.TEST_DOM['API_Реклама_SKU_дни'].rows[1][6]===6,'confirmed missing marked without destroying values');
 let independent=api.plan({...d,period_rows:[{...d.period_rows[0],from:'2026-12-20'}]},false);
 assert(independent.tables[1].rows[0][0]==='2026-12-20','independent valid period start');
-console.log('PASS 16 assertions');
+console.log('PASS 17 assertions');
