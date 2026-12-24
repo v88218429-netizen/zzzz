@@ -8794,6 +8794,8 @@ function doPost(e) {
 
     // Authenticated, exact own Light orders timestamp only; no native writes or trigger changes.
     if (action === 'ozon_light_orders_freshness_probe') return sellmonitorGithubWebJson_(ozLightOrdersFreshnessProbe_(body));
+    // Dry-only native plan; the atomic pilot writer is intentionally not exposed.
+    if (action === 'ozon_light_orders_atomic_plan') return sellmonitorGithubWebJson_(ozLightOrdersAtomicDry_(body));
 
     if (action === 'health') {
       return sellmonitorGithubWebJson_({
@@ -10089,7 +10091,7 @@ function ozLightParse_(b,kind){
   if(String(b.source_key||'')!==source||(kind==='orders'&&String(b.source_data_sha256||'')!==digest))throw Error('OZON_LIGHT_DIGEST');
   return{cfg,c,kind,from,to,ts,tables,digest,n:canonical.length,source,orderVersion};
 }
-function ozLightProject_(ss,p){
+function ozLightProject_(ss,p,opts){
   if(ss.getId()!==p.cfg.id)throw Error('OZP_TARGET');
   const boundary='2026-12-23',today=Utilities.formatDate(new Date(),'Europe/Moscow','yyyy-MM-dd');
   const header=['Период','Уровень','SKU','Артикул продавца','Категория','Товар','Покрытие','Сумма заказов, ₽','Заказано, шт.','Заказы уник.','Выручка, ₽','Выкупы, шт.','Возвраты, шт.','Себестоимость, ₽','Комиссия, ₽','Логистика, ₽','Налог, ₽','Расходы SKU, ₽','Прибыль SKU до общих, ₽','Реклама магазина, ₽ (~)','Прочие неразнесённые, ₽ (~)','Прибыль магазина, ₽ (~)','Маржа магазина','К выплате SKU, ₽','На складе (снимок)','В доставке (снимок)','Статус','Начисления Ozon ₽ (не прибыль)','Отправления, шт.'];
@@ -10150,6 +10152,9 @@ function ozLightProject_(ss,p){
     if(b>a)blocks.push({t,row:a+4,col:1,values:t.rows.slice(a)});
     allowed.forEach(c=>{let start=-1,vals=[];function end(){if(start!==-1)blocks.push({t,row:start+4,col:c+1,values:vals});start=-1;vals=[];}for(let i=0;i<a;i++){if(!eq(t.orig[i][c],t.rows[i][c])){if(start===-1)start=i;vals.push([t.rows[i][c]]);}else end();}end();});
   });
+  // Atomic orders route uses this pure plan before *any* native writes.
+  // Existing publishers omit opts and retain the original behavior.
+  if(opts&&opts.planOnly===true)return {ok:true,closed_days:[...touched].filter(x=>x<today),current_day:touched.has(today),blocks:blocks,planned:[day,week,month].map(t=>({name:t.sh.getName(),rows:t.rows,originalRows:t.orig.length})),verified:false};
   [day,week,month].forEach(t=>{let n=t.rows.length+3;if(n>t.sh.getMaxRows())t.sh.insertRowsAfter(t.sh.getMaxRows(),n-t.sh.getMaxRows());});
   blocks.forEach(x=>{
     // Sheets auto-parses ISO dates and numeric SKU in a newly appended row unless identity fields are text.
@@ -11681,3 +11686,156 @@ function ozLightOrdersFreshnessProbe_(body) {
 }
 // END OZON_LIGHT_ORDERS_FRESHNESS_PROBE_V1
 
+
+
+// BEGIN OZON_LIGHT_ORDERS_ATOMIC_PLAN_V1
+const OZA_V1=Object.freeze({
+  control:'API_Контроль_заказов_атомарно',head:['Кабинет','Начало','Конец','Срез UTC','Ключ источника','SHA проекции','Состояние'],
+  allowed:[6,7,8,9,26,28],maxRows:6000,maxReadCells:250000,maxRequests:900,maxCells:20000,maxBytes:1200000
+});
+function ozaFail_(code){throw Error('OZA_'+code);}
+function ozaPad_(r,w){return Array.from({length:w},(_,i)=>r&&r[i]!=null?r[i]:'');}
+function ozaEq_(a,b){return a===b||(typeof a==='number'&&typeof b==='number'&&Math.abs(a-b)<1e-7);}
+function ozaRowEq_(a,b,w){return ozaPad_(a,w).every((x,i)=>ozaEq_(x,ozaPad_(b,w)[i]));}
+function ozaCol_(n){let s='';for(;n>0;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s;}
+function ozaA1_(n,w,rows){return "'"+n.replace(/'/g,"''")+"'!A1:"+ozaCol_(w)+rows;}
+function ozaCell_(v){
+  if(v===''||v===null||v===undefined)return {};
+  if(typeof v==='number'&&Number.isFinite(v))return {userEnteredValue:{numberValue:v}};
+  if(typeof v==='boolean')return {userEnteredValue:{boolValue:v}};
+  if(typeof v==='string'&&!v.startsWith('='))return {userEnteredValue:{stringValue:v}};
+  ozaFail_('VALUE_TYPE_OR_FORMULA');
+}
+// Strict native reads: two bounded batchGets; no SpreadsheetApp calculation/write.
+function ozaLoad_(p){
+  let start=Date.now(),id=p.cfg.id,meta=Sheets.Spreadsheets.get(id,{fields:'spreadsheetId,sheets(properties(sheetId,title,gridProperties,hidden))'});
+  if(meta.spreadsheetId!==id||!Array.isArray(meta.sheets))ozaFail_('TARGET');
+  let by=new Map(),ids=new Set();meta.sheets.forEach(x=>{let q=x.properties;if(!q||by.has(q.title)||ids.has(q.sheetId))ozaFail_('META');by.set(q.title,q);ids.add(q.sheetId);});
+  let wanted=p.tables.map(t=>[t[0],t[1].length]).concat([['Дни',29],['Недели',29],['Месяцы',29]]);
+  let ctl=by.get(OZA_V1.control);if(ctl)wanted.push([OZA_V1.control,OZA_V1.head.length]);
+  let total=0,ranges=wanted.map(x=>{let q=by.get(x[0]),g=q&&q.gridProperties;if(!g||!Number.isInteger(g.rowCount)||g.rowCount<1||g.rowCount>OZA_V1.maxRows||g.columnCount<x[1])ozaFail_('GRID_BOUNDS');total+=g.rowCount*x[1];return ozaA1_(x[0],x[1],g.rowCount);});
+  if(total>OZA_V1.maxReadCells)ozaFail_('READ_CAP');
+  function get(render){let z=Sheets.Spreadsheets.Values.batchGet(id,{ranges:ranges,valueRenderOption:render,majorDimension:'ROWS'});if(!z||!Array.isArray(z.valueRanges)||z.valueRanges.length!==wanted.length)ozaFail_('NATIVE_READ');return z.valueRanges;}
+  let eff=get('UNFORMATTED_VALUE'),raw=get('FORMULA'),tables=new Map();
+  wanted.forEach((x,i)=>{let a=eff[i].values||[],b=raw[i].values||[],n=Math.max(a.length,b.length),w=x[1];if(n>by.get(x[0]).gridProperties.rowCount)ozaFail_('READ_BOUNDS');
+    tables.set(x[0],{name:x[0],meta:by.get(x[0]),width:w,rows:Array.from({length:n},(_,j)=>ozaPad_(a[j],w)),raw:Array.from({length:n},(_,j)=>ozaPad_(b[j],w))});});
+  return {id:id,by:by,ids:ids,tables:tables,readMs:Date.now()-start};
+}
+// Existing projection business logic consumes this strictly read-only in-memory adapter.
+function ozaAdapter_(loaded){
+  function sheet(name){let t=loaded.tables.get(name);if(!t)return null;return {
+    getName:()=>name,getSheetId:()=>t.meta.sheetId,getLastRow:()=>t.rows.length,getMaxRows:()=>t.meta.gridProperties.rowCount,
+    getRange:(row,col,n,w)=>({getValues:()=>Array.from({length:n},(_,i)=>Array.from({length:w},(_,j)=>t.rows[row+i-1]?.[col+j-1]??'')),
+      getFormulas:()=>Array.from({length:n},(_,i)=>Array.from({length:w},(_,j)=>{let v=t.raw[row+i-1]?.[col+j-1];return typeof v==='string'&&v.startsWith('=')?v:'';}))})
+  };}
+  return {getId:()=>loaded.id,getSheetByName:sheet};
+}
+function ozaOrdersPreflight_(p,loaded){
+  if(p.kind!=='orders'||p.orderVersion!==3||!['1','2'].includes(p.c)||loaded.id!==p.cfg.id)ozaFail_('SCOPE');
+  let today=Utilities.formatDate(new Date(),'Europe/Moscow','yyyy-MM-dd'),ts=Date.parse(p.ts);
+  if(p.from<'2026-12-23'||p.to!==today||Date.parse(p.to)-Date.parse(p.from)>3*86400000||!Number.isFinite(ts)||ts>Date.now()+60000||Utilities.formatDate(new Date(ts),'Europe/Moscow','yyyy-MM-dd')!==today)ozaFail_('CURRENT_WINDOW');
+  let start=Date.now(),blocks=[],growth=new Map(),techEvidence=[];
+  function append(name,row,col,values){if(!values.length)return;blocks.push({name:name,row:row,col:col,values:values});}
+  p.tables.forEach(t=>{
+    let [name,head,incoming,keyWidth,statusCol,tsCol]=t,x=loaded.tables.get(name),w=head.length;
+    if(!x||!x.rows.length||!ozaRowEq_(x.rows[0],head,w)||!ozaRowEq_(x.raw[0],head,w))ozaFail_('TECH_HEADER');
+    let original=x.rows.slice(1).map(r=>r.slice()),rows=original.map(r=>r.slice()),positions=new Map(),incomingKeys=new Set();
+    let key=r=>JSON.stringify(r.slice(0,keyWidth).map(String));
+    rows.forEach((r,i)=>{
+      if(!r[0]||r.slice(0,keyWidth).some(v=>v==='')||x.raw[i+1].some(v=>typeof v==='string'&&v.startsWith('=')))ozaFail_('TECH_KEY_OR_FORMULA');
+      let k=key(r);if(positions.has(k))ozaFail_('TECH_DUPLICATE');positions.set(k,i);
+      if(String(r[0])>=p.from&&String(r[0])<=p.to){let old=Date.parse(r[tsCol]);if(!Number.isFinite(old)||old>ts)ozaFail_('TECH_STALE');}
+    });
+    incoming.forEach(r=>{let k=key(r);if(incomingKeys.has(k))ozaFail_('INPUT_DUPLICATE');incomingKeys.add(k);let at=positions.get(k);if(at===undefined){positions.set(k,rows.length);rows.push(r.slice());}else rows[at]=r.slice();});
+    rows.forEach((r,i)=>{if(i<original.length&&String(r[0])>=p.from&&String(r[0])<=p.to&&!incomingKeys.has(key(r))){
+      r[statusCol]='ABSENT_IN_COMPLETE_EXPORT';r[tsCol]=p.ts;r[tsCol+4]='ABSENT_PRICE';r[tsCol+5]=p.ts;
+    }});
+    // Physical positions preserved. Sparse rectangular runs only; no full sort.
+    for(let i=0;i<original.length;i++){let c=0;while(c<w){if(ozaEq_(original[i][c],rows[i][c])){c++;continue;}let a=c;while(c<w&&!ozaEq_(original[i][c],rows[i][c]))c++;
+      append(name,i+2,a+1,[rows[i].slice(a,c)]);}}
+    if(rows.length>original.length)append(name,original.length+2,1,rows.slice(original.length));
+    growth.set(name,rows.length+1);
+    rows.filter(r=>String(r[0])>=p.from&&String(r[0])<=p.to).forEach(r=>techEvidence.push([name,key(r),r.map(String)]));
+  });
+  // Entire legacy plan, including absence and formula protection, BEFORE tech writes.
+  let proj=ozLightProject_(ozaAdapter_(loaded),p,{planOnly:true});
+  if(!proj||proj.verified!==false||!Array.isArray(proj.blocks)||!Array.isArray(proj.planned))ozaFail_('PROJECTION_PLAN');
+  let legacyEvidence=[],periods=new Set();
+  function period(d,w){let a=new Date(d+'T00:00:00Z');if(w)a.setUTCDate(a.getUTCDate()-((a.getUTCDay()+6)%7));else a.setUTCDate(1);let z=new Date(a);if(w)z.setUTCDate(z.getUTCDate()+6);else{z.setUTCMonth(z.getUTCMonth()+1);z.setUTCDate(0);}return a.toISOString().slice(0,10)+' — '+z.toISOString().slice(0,10);}
+  proj.closed_days.forEach(d=>{periods.add('Недели|'+period(d,true));periods.add('Месяцы|'+period(d,false));});
+  proj.planned.forEach(t=>{growth.set(t.name,t.rows.length+3);t.rows.forEach(r=>{let d=String(r[0]);if((t.name==='Дни'&&d>=p.from&&d<=p.to)||(t.name!=='Дни'&&periods.has(t.name+'|'+d)))legacyEvidence.push([t.name,[d,String(r[1]),String(r[2])].join('|'),OZA_V1.allowed.map(c=>String(r[c]??''))]);});});
+  proj.blocks.forEach(b=>{
+    let name=b.t.sh.getName(),original=loaded.tables.get(name).rows.length,w=b.values[0].length;
+    if(!['Дни','Недели','Месяцы'].includes(name)||b.row<4||b.values.some(r=>r.length!==w))ozaFail_('PROJECTION_SCOPE');
+    if(b.row>original){
+      if(b.col!==1||w!==29||b.values.some(r=>r.slice(10,26).some(v=>v!==''&&v!=null)||r[27]!==''&&r[27]!=null))ozaFail_('NEW_FINANCE_PROTECTED');
+    }else if(w!==1||!OZA_V1.allowed.includes(b.col-1)||b.row+b.values.length-1>original)ozaFail_('EXISTING_FINANCE_PROTECTED');
+    append(name,b.row,b.col,b.values);
+  });
+  let evidence=techEvidence.concat(legacyEvidence).sort((a,b)=>{let x=a[0]+'|'+a[1],y=b[0]+'|'+b[1];return x<y?-1:x>y?1:0;});
+  let digest=sellmonitorGithubSha256Hex_(JSON.stringify(evidence)),witness=[p.c,p.from,p.to,p.ts,p.source,digest,'ATOMIC_COMMIT'];
+  let ctl=loaded.tables.get(OZA_V1.control),controlId,controlRow=2,create=null,prior=null;
+  if(ctl){
+    controlId=ctl.meta.sheetId;
+    if(!ctl.rows.length||!ozaRowEq_(ctl.rows[0],OZA_V1.head,OZA_V1.head.length)||!ozaRowEq_(ctl.raw[0],OZA_V1.head,OZA_V1.head.length))ozaFail_('CONTROL_HEADER');
+    let seen=new Set();ctl.rows.slice(1).forEach((r,i)=>{let k=r.slice(0,3).join('|');if(!r[0]||r[0]!==p.c||seen.has(k)||ctl.raw[i+1].some(v=>typeof v==='string'&&v.startsWith('=')))ozaFail_('CONTROL_SCOPE');seen.add(k);
+      if(k===witness.slice(0,3).join('|')){prior=r;controlRow=i+2;}});
+    if(!prior)controlRow=ctl.rows.length+1;
+    if(prior&&(!Number.isFinite(Date.parse(prior[3]))||Date.parse(prior[3])>ts))ozaFail_('CONTROL_STALE');
+  }else{
+    controlId=2026122498;while(loaded.ids.has(controlId)&&controlId<2026122598)controlId++;if(loaded.ids.has(controlId))ozaFail_('CONTROL_ID');
+    create={addSheet:{properties:{sheetId:controlId,title:OZA_V1.control,hidden:true,gridProperties:{rowCount:32,columnCount:OZA_V1.head.length,frozenRowCount:1}}}};
+  }
+  let witnessMatch=!!prior&&ozaRowEq_(prior,witness,OZA_V1.head.length);
+  if(prior&&prior[3]===p.ts&&prior[4]===p.source&&!witnessMatch)ozaFail_('WITNESS_DIGEST_CONFLICT');
+  if(witnessMatch&&blocks.length)ozaFail_('WITNESS_NATIVE_CONFLICT');
+  let requests=[],readBlocks=blocks.slice(),cells=0;
+  if(!witnessMatch){
+    if(create)requests.push(create);
+    growth.forEach((n,name)=>{let q=loaded.tables.get(name).meta;if(n>q.gridProperties.rowCount)requests.push({appendDimension:{sheetId:q.sheetId,dimension:'ROWS',length:n-q.gridProperties.rowCount}});});
+    if(ctl&&controlRow>ctl.meta.gridProperties.rowCount)requests.push({appendDimension:{sheetId:controlId,dimension:'ROWS',length:controlRow-ctl.meta.gridProperties.rowCount}});
+    function typed(b,sid){let w=b.values[0].length;if(b.values.some(r=>r.length!==w))ozaFail_('RAGGED_BLOCK');cells+=b.values.length*w;requests.push({updateCells:{start:{sheetId:sid,rowIndex:b.row-1,columnIndex:b.col-1},rows:b.values.map(r=>({values:r.map(ozaCell_)})),fields:'userEnteredValue'}});}
+    blocks.forEach(b=>typed(b,loaded.tables.get(b.name).meta.sheetId));
+    if(create){let h={name:OZA_V1.control,row:1,col:1,values:[OZA_V1.head]};typed(h,controlId);readBlocks.push(h);}
+    let w={name:OZA_V1.control,row:controlRow,col:1,values:[witness]};typed(w,controlId);readBlocks.push(w);
+  }
+  let bytes=Utilities.newBlob(JSON.stringify({requests:requests})).getBytes().length;
+  if(requests.length>OZA_V1.maxRequests||cells>OZA_V1.maxCells||bytes>OZA_V1.maxBytes)ozaFail_('ATOMIC_CAP');
+  return {id:loaded.id,requests:requests,readBlocks:readBlocks,controlId:controlId,witnessMatch:witnessMatch,digest:digest,cells:cells,bytes:bytes,
+    nativeReadMs:loaded.readMs,planMs:Date.now()-start,sourceRows:p.n,changedBlocks:blocks.length,closedDays:proj.closed_days,currentDay:proj.current_day};
+}
+// Bounded readback batches for only exact changed cells + witness. No whole-history readback.
+function ozaReadback_(plan,loaded){
+  for(let off=0;off<plan.readBlocks.length;off+=80){
+    let part=plan.readBlocks.slice(off,off+80),filters=part.map(b=>({gridRange:{sheetId:b.name===OZA_V1.control?plan.controlId:loaded.tables.get(b.name).meta.sheetId,startRowIndex:b.row-1,endRowIndex:b.row-1+b.values.length,startColumnIndex:b.col-1,endColumnIndex:b.col-1+b.values[0].length}}));
+    let out=Sheets.Spreadsheets.Values.batchGetByDataFilter({dataFilters:filters,valueRenderOption:'UNFORMATTED_VALUE',majorDimension:'ROWS'},plan.id);
+    let vr=out&&out.valueRanges;if(!Array.isArray(vr)||vr.length!==part.length)ozaFail_('READBACK_COUNT');
+    part.forEach((b,i)=>{let x=vr[i],f=x.dataFilters&&x.dataFilters[0]&&x.dataFilters[0].gridRange;if(JSON.stringify(f)!==JSON.stringify(filters[i].gridRange)) {
+      // Google may reorder grid-range object keys; compare explicit coordinates.
+      let q=filters[i].gridRange;if(!f||Object.keys(q).some(k=>f[k]!==q[k]))ozaFail_('READBACK_SCOPE');
+    }let rows=x.valueRange&&x.valueRange.values||[];if(b.values.some((row,j)=>!ozaRowEq_(rows[j],row,row.length)))ozaFail_('READBACK_VALUE');});
+  }
+  return true;
+}
+function ozLightOrdersAtomicDry_(body){
+  let action='ozon_light_orders_atomic_plan';
+  try{if(!body||body.action!==action||body.mode!=='PLAN_ONLY')ozaFail_('MODE');
+    let p=ozLightParse_(body,'orders'),loaded=ozaLoad_(p),z=ozaOrdersPreflight_(p,loaded);
+    return {ok:true,action:action,mode:'PLAN_ONLY',target:'LIGHT',cabinet:p.c,would_write:z.requests.length>0,requests:z.requests.length,changed_blocks:z.changedBlocks,changed_cells:z.cells,estimated_payload_bytes:z.bytes,native_preflight_ms:z.nativeReadMs,plan_ms:z.planMs,witness_match:z.witnessMatch,native_write:false};
+  }catch(e){let code=String(e&&e.message||'');return {ok:false,action:action,error:/^OZA_[A-Z_]+$/.test(code)?code:'OZA_PLAN_REJECTED'};}
+}
+// Dormant writer: intentionally NOT registered in doPost. Explicit separate
+// pilot approval/route is required before execution against real native files.
+function ozLightOrdersAtomicPilotCommit_(body){
+  if(!body||body.mode!=='ATOMIC_PILOT'||body.pilot_cabinet!==body.target_cabinet)ozaFail_('PILOT_SCOPE');
+  let p=ozLightParse_(body,'orders');
+  return sellmonitorGithubWithOzonSummaryLock_(p.c,'ozon_light_orders_atomic_pilot',function(){
+    let loaded=ozaLoad_(p),z=ozaOrdersPreflight_(p,loaded);
+    if(z.witnessMatch)return {ok:true,verified:true,no_write:true,source_rows:z.sourceRows,cabinet:p.c};
+    // Single atomic request: native source + legacy projection + witness.
+    Sheets.Spreadsheets.batchUpdate({requests:z.requests},z.id);
+    ozaReadback_(z,loaded);
+    return {ok:true,verified:true,no_write:false,cabinet:p.c,source_rows:z.sourceRows,requests:z.requests.length,changed_cells:z.cells,changed_blocks:z.changedBlocks,native_preflight_ms:z.nativeReadMs,plan_ms:z.planMs};
+  });
+}
+// END OZON_LIGHT_ORDERS_ATOMIC_PLAN_V1
