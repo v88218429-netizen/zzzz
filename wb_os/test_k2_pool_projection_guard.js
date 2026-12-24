@@ -316,4 +316,15 @@ test('effective corrections: superseded, pending and unknown are distinct',()=>{
  r=context.k2ProjectionCorrectionState_([rows[0]],[...source,{sku:'000999',name:'A',sourceDate:46001}]);assert.equal(r.unresolved,1);
  r=context.k2ProjectionCorrectionState_([{...rows[0],flag:false,contour:'Ivanovo'}],source);assert.equal(r.effectiveUnsafe,0);
 });
+test('compact published snapshot rejects stale/changed source and correction fingerprint',()=>{
+ const p=plan(copy());p.correctionState={superseded:2,pending:0,unresolved:0};
+ const input={plan:p,k2Digest:'synthetic-k',ivanovoDigest:'synthetic-i',correctionFingerprint:'synthetic-c',k2ObservedAt:1000000000,ivanovoObservedAt:1000000000,checkedAt:1000000000+60000};
+ const r=context.k2ProjectionSnapshotRecord_(input);
+ assert.equal(r.state,'VALID');assert.equal(context.k2ProjectionValidateSnapshotRecord_(r,r).value,266);
+ for(const changed of [{k2Digest:'other'},{correctionFingerprint:'other'},{k2ObservedAt:1000000001},{ivanovoSum:0},{k2Count:9}]){
+  assert.equal(context.k2ProjectionValidateSnapshotRecord_(r,{...r,...changed}).value,null);
+ }
+ assert.equal(context.k2ProjectionSnapshotRecord_({...input,checkedAt:input.checkedAt+1800001}).state,'UNVERIFIED');
+ p.correctionState.pending=1;assert.equal(context.k2ProjectionSnapshotRecord_(input).state,'UNVERIFIED');
+});
 console.log(n+' tests passed');
