@@ -5,6 +5,8 @@ on:
     paths:
       - 'sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
       - 'sellmonitor_github_worker/ozon_light_route.test.cjs'
+      - 'ozon_performance_radar/test_light_ads.cjs'
+      - 'ozon_performance_radar/worker.py'
       - '.github/workflows/ozon-light-route-ci.yml'
 permissions:
   contents: read
@@ -19,4 +21,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test sellmonitor_github_worker/ozon_light_route.test.cjs
+      - run: node --test sellmonitor_github_worker/ozon_light_route.test.cjs ozon_performance_radar/test_light_ads.cjs
+      - run: python3 -m py_compile ozon_performance_radar/worker.py
