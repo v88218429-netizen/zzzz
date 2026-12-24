@@ -94,3 +94,4 @@ jobs:
             console.log(JSON.stringify({result:'VERIFIED',rows:result.rows,stats:result.stats,source_rows:total,pages:pag}));
           })().catch(e=>{let s=String(e?.message||'');console.log('HZOF_STOP='+(/^[A-Z_0-9]+$/.test(s)?s:'IO_OR_SCHEMA'));process.exitCode=1;});
           NODE
+# One-time authorized scoped order-feed capture after verified deployment.
