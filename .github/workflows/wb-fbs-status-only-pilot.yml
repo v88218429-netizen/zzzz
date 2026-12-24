@@ -24,6 +24,11 @@ on:
         description: "Повторить отправку и независимо перепроверить WB"
         type: boolean
         default: true
+  push:
+    branches: [mainggg]
+    paths:
+      - 'wb_worker/fbs_status_only_poll.py'
+      - '.github/workflows/wb-fbs-status-only-pilot.yml'
   workflow_run:
     workflows: ["Sellmonitor GitHub worker deploy"]
     types: [completed]
@@ -38,14 +43,14 @@ concurrency:
 
 jobs:
   poll:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[fbs-hz-status-pilot]')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[fbs-hz-status-diagnostic]')) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[fbs-hz-status-pilot]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       FBS_CLIENT: ${{ inputs.client || 'HOZYAYUSHKA' }}
       FBS_POLL_LIMIT: ${{ inputs.limit || '100' }}
       FBS_POLL_STALE_HOURS: ${{ inputs.stale_hours || '24' }}
-      FBS_POLL_VERIFY_REPLAY: ${{ github.event_name == 'workflow_run' || inputs.verify_replay }}
+      FBS_POLL_VERIFY_REPLAY: ${{ github.event_name != 'workflow_dispatch' || inputs.verify_replay }}
       WB_FBS_STATUS_TOKEN: ${{ inputs.client == 'AIR' && secrets.WB_API_TOKEN_AA || inputs.client == 'SANYCH' && secrets.WB_API_TOKEN_AP || secrets.WB_API_TOKEN_YV }}
       GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
       GOOGLE_BRIDGE_URL: https://script.google.com/macros/s/AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw/exec

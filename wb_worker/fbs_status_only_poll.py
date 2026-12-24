@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -52,7 +53,16 @@ def bridge(action, **fields):
         if isinstance(result, dict) and result.get("error") == "GITHUB_FBS_LOCK_BUSY" and attempt < 4:
             time.sleep(10 * (2 ** attempt))
             continue
-        raise RuntimeError("FBS_POLL_BRIDGE_REJECTED")  # no raw response/order data
+        # Apps Script errors contain a stack; print only allowlisted code/class
+        # and expected protocol-field booleans, never raw response or IDs.
+        error = str(result.get("error") or "") if isinstance(result, dict) else ""
+        code = re.search(r"\b(?:FBS_POLL_[A-Z_]+|UNKNOWN_ACTION|UNAUTHORIZED|GITHUB_FBS_LOCK_BUSY|ReferenceError|TypeError|GoogleJsonResponseException|Exception)\b", error)
+        safe = code.group(0) if code else "UNCLASSIFIED"
+        print("FBS_POLL_BRIDGE_DIAGNOSTIC="+json.dumps({"action":action,"code":safe,"object":isinstance(result,dict),
+              "ok":result.get("ok") is True if isinstance(result,dict) else False,
+              "action_matches":result.get("action")==action if isinstance(result,dict) else False,
+              "client_matches":result.get("client")==CLIENT if isinstance(result,dict) else False}),flush=True)
+        raise RuntimeError("FBS_POLL_BRIDGE_REJECTED:"+safe) from None
     raise RuntimeError("FBS_POLL_LEASE_EXHAUSTED")
 
 def scan():
@@ -108,6 +118,10 @@ def apply(obs):
     return out
 
 def main():
+    ping=post(BRIDGE,{"token":BRIDGE_KEY,"action":"bridge_ping"},timeout=120)
+    if not isinstance(ping,dict) or ping.get("ok") is not True or ping.get("action")!="bridge_ping":
+        raise RuntimeError("FBS_POLL_AUTH_CHECK_FAILED")
+    print("FBS_POLL_AUTH_CHECK=ok",flush=True)
     rows = scan()
     totals = {x:0 for x in ("received","checked","changed","unchanged","replay","stale","skipped_terminal","missing")}
     # Official status supports up to 1000 per request; write atomic bounded 200 rows.
