@@ -1,5 +1,7 @@
 """Exact production workflow marker scope and dry-only branch, synthetic data only."""
 import ast
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -66,7 +68,7 @@ class Guard(unittest.TestCase):
         calls=[]
         def urlopen(req,timeout):
             calls.append(json.loads(req.data))
-            return Mock(__enter__=Mock(return_value=__import__("io").StringIO(json.dumps(response))),__exit__=Mock(return_value=False))
+            return contextlib.nullcontext(io.StringIO(json.dumps(response)))
         with patch.dict(os.environ,{"WEBHOOK_SECRET":"synthetic-token"},clear=True),patch.object(urllib.request,"urlopen",side_effect=urlopen):
             with self.assertRaises(SystemExit) as ex:exec(plan,dry_namespace())
         self.assertEqual(ex.exception.code,0);self.assertEqual(len(calls),1)
@@ -79,7 +81,7 @@ class Guard(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit,"OZA_PRIVATE_PLAN_SOURCE_SCOPE"):exec(plan,ns)
             u.assert_not_called()
         response={"ok":True,"action":"ozon_light_orders_atomic_plan","mode":"PLAN_ONLY","target":"LIGHT","cabinet":"1","native_write":True}
-        with patch.dict(os.environ,{"WEBHOOK_SECRET":"synthetic-token"},clear=True),patch.object(urllib.request,"urlopen",return_value=Mock(__enter__=Mock(return_value=__import__("io").StringIO(json.dumps(response))),__exit__=Mock(return_value=False))):
+        with patch.dict(os.environ,{"WEBHOOK_SECRET":"synthetic-token"},clear=True),patch.object(urllib.request,"urlopen",return_value=contextlib.nullcontext(io.StringIO(json.dumps(response)))):
             with self.assertRaisesRegex(SystemExit,"OZA_PRIVATE_PLAN_READ_ONLY_SCOPE"):exec(plan,dry_namespace())
 
     def test_push_recovery_and_finance_fences(self):
