@@ -38,8 +38,10 @@ jobs:
     timeout-minutes: 30
     env:
       OZON_STORE: ${{ matrix.store }}
-      OZON_CLIENT_ID: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_CLIENT_ID || secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID }}
-      OZON_API_KEY: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_API_KEY || secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY }}
+      OZON_DOM_CLIENT_ID: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_CLIENT_ID || '' }}
+      OZON_DOM_API_KEY: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_API_KEY || '' }}
+      OZON_HOZYAYUSHKA_CLIENT_ID: ${{ matrix.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID || '' }}
+      OZON_HOZYAYUSHKA_API_KEY: ${{ matrix.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
