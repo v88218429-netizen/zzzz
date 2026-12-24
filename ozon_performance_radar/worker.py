@@ -439,7 +439,7 @@ def post_publish(payload):
     if expected_action == "publish_ozon_performance_sku_daily":
         required_readbacks = ("daily_readback", "weekly_readback", "monthly_readback", "coverage_readback", "sku_readback")
     else:
-        required_readbacks = ("readback", "helper_readback", "axes_readback", "chart_ranges_readback", "rnp_note_readback")
+        required_readbacks = ("readback", "daily_readback", "period_readback", "store_readback")
     deployment = os.getenv("WEBAPP_DEPLOYMENT_ID", "").strip()
     secret = os.getenv("OZON_PUBLISH_WEBHOOK_SECRET", "").strip()
     if not deployment or not secret:
@@ -462,6 +462,7 @@ def post_publish(payload):
                 isinstance(result, dict)
                 and result.get("ok") is True
                 and result.get("action") == expected_action
+                and result.get("target") == "LIGHT"
                 and all(result.get(field) is True for field in required_readbacks)
             ):
                 return result
@@ -469,13 +470,13 @@ def post_publish(payload):
                 "ok": result.get("ok") if isinstance(result, dict) else None,
                 "action": result.get("action") if isinstance(result, dict) else None,
                 "error": result.get("error") if isinstance(result, dict) else None,
-                "message": result.get("message") if isinstance(result, dict) else None,
+                "message": None,
                 "result_keys": sorted((result.get("result") or {}).keys()) if isinstance(result, dict) and isinstance(result.get("result"), dict) else [],
                 "top_level_keys": sorted(result.keys()) if isinstance(result, dict) else [],
                 "response_type": type(result).__name__,
             }
             print("OZON_PUBLISH_RESPONSE=" + json.dumps(safe_result, ensure_ascii=False, separators=(",", ":")), flush=True)
-            raise RuntimeError("OZON_PUBLISH_INVALID_READBACK_RESPONSE:" + str(safe_result.get("error") or safe_result.get("message") or safe_result.get("top_level_keys")))
+            raise RuntimeError("OZON_PUBLISH_INVALID_READBACK_RESPONSE:" + str(safe_result.get("error") or safe_result.get("top_level_keys")))
         except urllib.error.HTTPError as exc:
             last = "HTTP_" + str(exc.code)
             if exc.code not in {408, 425, 429, 500, 502, 503, 504} or attempt == 5:
@@ -495,6 +496,7 @@ def main():
     client_id = os.getenv("OZON_PERF_CLIENT_ID", "")
     secret = os.getenv("OZON_PERF_CLIENT_SECRET", "")
     last_date = dt.datetime.now(dt.timezone.utc).astimezone(dt.timezone(dt.timedelta(hours=3))).date() - dt.timedelta(days=1)
+    exported_at = dt.datetime.now(dt.timezone.utc).isoformat()
     bundle = collect_store(store, client_id, secret, last_date)
     source_errors = [
         {
@@ -593,6 +595,8 @@ def main():
     dates = sorted({str(row.get("date") or "") for row in daily_rows})
     if not dates or any(not d for d in dates):
         raise RuntimeError("OZON_PERF_DATE_MISSING")
+    if dates[-1] != last_date.isoformat():
+        raise RuntimeError("OZON_PERF_SOURCE_NOT_FRESH_PRESERVE")
     parsed_dates = [dt.date.fromisoformat(d) for d in dates]
     expected = []
     cursor = parsed_dates[0]
@@ -615,6 +619,7 @@ def main():
     payload = {
         "token": os.getenv("OZON_PUBLISH_WEBHOOK_SECRET", ""),
         "action": "publish_ozon_performance_daily",
+        "exported_at": exported_at,
         "store": store,
         "source": "ozon_performance_api",
         "complete": True,
@@ -636,20 +641,19 @@ def main():
         + ";period_changed=" + str(result.get("period_changed"))
         + ";archived=" + str(result.get("archived_rows"))
         + ";readback=" + str(result.get("readback"))
-        + ";helpers=" + str(result.get("helper_readback"))
-        + ";axes=" + str(result.get("axes_readback"))
-        + ";chart_ranges_updated=" + str(result.get("chart_ranges_updated"))
-        + ";chart_ranges_readback=" + str(result.get("chart_ranges_readback"))
-        + ";rnp_note_readback=" + str(result.get("rnp_note_readback"))
-        + ";charts=" + str(result.get("charts"))
+        + ";daily_readback=" + str(result.get("daily_readback"))
+        + ";period_readback=" + str(result.get("period_readback"))
+        + ";store_readback=" + str(result.get("store_readback"))
+        + ";charts=NOT_UPDATED"
         + ";daily_sha256=" + str(result.get("daily_sha256"))
         + ";period_sha256=" + str(result.get("period_sha256"))
-        + ";comparison_sample=" + json.dumps(result.get("comparison_sample"), ensure_ascii=False, separators=(",", ":")),
+        ,
         flush=True,
     )
     sku_payload = {
         "token": os.getenv("OZON_PUBLISH_WEBHOOK_SECRET", ""),
         "action": "publish_ozon_performance_sku_daily",
+        "exported_at": exported_at,
         "store": store,
         "date": bundle.get("sku_date"),
         "source": "ozon_performance_api",
