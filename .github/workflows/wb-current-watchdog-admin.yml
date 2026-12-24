@@ -51,7 +51,7 @@ jobs:
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.repository.full_name == github.repository &&
-      contains(github.event.workflow_run.head_commit.message, '[wb-current-watchdog-probe-install]')))
+      contains(github.event.workflow_run.head_commit.message, '[wb-current-watchdog-probe]')))
     needs: offline
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -68,6 +68,6 @@ jobs:
         env:
           WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
-          MODE: ${{ github.event_name == 'workflow_run' && 'probe_install' || inputs.mode }}
+          MODE: ${{ github.event_name == 'workflow_run' && 'probe' || inputs.mode }}
           SCOPE: ${{ github.event_name == 'workflow_run' && 'all' || inputs.scope }}
         run: python wb_worker/wb_current_watchdog_admin.py --mode "$MODE" --scope "$SCOPE"
