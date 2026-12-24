@@ -1,0 +1,20 @@
+name: WB dimension evidence synthetic only
+on:
+  pull_request:
+    paths:
+      - 'diagnostics/wb_dimension_evidence_readonly.cjs'
+      - 'diagnostics/test_wb_dimension_evidence_readonly.cjs'
+      - '.github/workflows/wb-dimension-evidence-synthetic.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Synthetic transport only; no secrets or outbound calls
+        run: node --test diagnostics/test_wb_dimension_evidence_readonly.cjs
