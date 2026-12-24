@@ -31,12 +31,13 @@ class ReceiptContract(unittest.TestCase):
             self.row(None,"2026-12-22T09:00:00+03:00","returnDefective",None)]
         out,calls=self.collect([self.page(p1),self.page(p2),self.page([])],limit=3)
         self.assertEqual(out["receipt_count"],2);self.assertEqual(out["source_rows"],6)
-        self.assertEqual(out["unknown_rnp_receipts"],1);self.assertEqual(out["unlinked_defects"],1)
-        self.assertEqual(out["cube"],[{"event_date":"2026-12-23","order_date":"2026-11-20","nmId":"777","count":1},
-                                      {"event_date":"2026-12-24","order_date":"2026-11-20","nmId":"101","count":1}])
+        self.assertEqual(out["unknown_scope_receipts"],1);self.assertEqual(out["unlinked_defects"],1)
+        self.assertEqual(out["cube"],[{"account":"ap","event_date":"2026-12-23","order_date":"2026-11-20","nmId":"777","receipt_count":1},
+                                      {"account":"ap","event_date":"2026-12-24","order_date":"2026-11-20","nmId":"101","receipt_count":1}])
         self.assertEqual(out["excluded_counts"],{"app":1,"expire":1,"return":1,"returnDefective":1})
         self.assertTrue(out["coverage"][0]["closed"]);self.assertEqual(out["coverage"][0]["receipt_count"],0)
-        self.assertFalse(out["coverage"][-1]["closed"])
+        self.assertFalse(out["coverage"][-1]["closed"]);self.assertEqual(out["coverage"][-1]["coverage"],"CURRENT_PARTIAL")
+        self.assertEqual(out["source"],"WB_ORDER_FEED_V1");self.assertIsNotNone(dt.datetime.fromisoformat(out["snapshot_timestamp"]).tzinfo)
         self.assertEqual(len(out["coverage"]),31);self.assertEqual(out["pages"],3)
         self.assertNotIn("snapshotTime",calls[0]["pagination"])
         self.assertEqual(calls[1]["pagination"]["snapshotTime"],"opaque:snapshot:example")
