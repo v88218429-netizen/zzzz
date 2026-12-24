@@ -18,7 +18,7 @@ post_publish = ns["post_publish"]
 ACTION = "publish_ozon_performance_daily"
 PAYLOAD = {"action": ACTION, "store": "TEST", "records": ["synthetic"]}
 OK = {"ok": True, "action": ACTION, "target": "LIGHT", "readback": True,
-      "daily_readback": True, "period_readback": True, "store_readback": True}
+      "daily_readback": True, "period_readback": True, "store_readback": True, "checked_readback": True}
 
 def reply(error):
     return {"ok": False, "action": ACTION, "error": error, "retry_after_seconds": 500}
