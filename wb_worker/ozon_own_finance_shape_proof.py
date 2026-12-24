@@ -71,11 +71,27 @@ def collect(fetch,days):
                     counts["posting_product_sku_present"]+=bool(sku)
                     counts["posting_commission_obj"]+=bool(commission)
                     counts["posting_delivery_obj"]+=bool(delivery)
+                    shape("commission_sale_amount_obj",commission.get("sale_amount"))
+                    shape("commission_sale_commission_obj",commission.get("sale_commission"))
+                    shape("commission_commission_obj",commission.get("commission"))
+                    shape("commission_seller_price_obj",commission.get("seller_price"))
+                    shape("delivery_total_obj",delivery.get("total_accrued"))
+                    for f in ("sale_amount","sale_commission","commission","sale_price","seller_price","bonus","coinvestment"):
+                        counts["commission_money_"+f]+=money(commission.get(f)) is not None
+                    gross=money(commission.get("sale_amount"));fee=money(commission.get("sale_commission"));delivery_sum=money(delivery.get("total_accrued"))
+                    if gross is not None and fee is not None and delivery_sum is not None and total is not None and len(prods)==1:
+                        counts["single_posting_reconcile_testable"]+=1
+                        counts["single_posting_sale_plus_commission_plus_delivery_matches"]+=abs(gross+fee+delivery_sum-total)<=Decimal("0.01")
+                        counts["single_posting_sale_minus_commission_plus_delivery_matches"]+=abs(gross-fee+delivery_sum-total)<=Decimal("0.01")
+                        counts["single_posting_sale_plus_commission_minus_delivery_matches"]+=abs(gross+fee-delivery_sum-total)<=Decimal("0.01")
+                        counts["single_posting_sale_minus_commission_minus_delivery_matches"]+=abs(gross-fee-delivery_sum-total)<=Decimal("0.01")
                 if len(ps)==1: counts["posting_explicit_single_sku"]+=1
                 if len(ps)>1: counts["posting_multi_sku_excluded"]+=1
-                number=str(posting.get("posting_number") or posting.get("number") or "")
+                number=str(posting.get("posting_number") or posting.get("number") or (row.get("unit_number") if cat=="POSTING" else "") or "")
                 flow=str(posting.get("delivery_schema") or posting.get("delivery_method") or posting.get("schema") or "").upper()
-                if len(ps)==1 and len(prods)==1 and POST.fullmatch(number) and flow in {"FBO","FBS","RFBS"} and number not in samples and len(samples)<20:
+                counts["posting_unit_number_valid"]+=cat=="POSTING" and bool(POST.fullmatch(number))
+                counts["posting_schema_known"]+=cat=="POSTING" and flow in {"FBO","FBS","RFBS"}
+                if len(ps)==1 and len(prods)==1 and POST.fullmatch(number) and flow in {"FBO","FBS","RFBS"} and number not in samples and len(samples)<12:
                     samples[number]=(flow,next(iter(ps)))
                 itemfees=obj(row.get("item_fees"));shape("item_fees",itemfees)
                 groups=arr(itemfees.get("fees"))
@@ -120,7 +136,7 @@ def main():
     other="OZON_HOZYAYUSHKA_" if store=="DOM" else "OZON_DOM_"
     client=os.environ.get(prefix+"CLIENT_ID","");key=os.environ.get(prefix+"API_KEY","")
     require(bool(IDENT.fullmatch(client)) and bool(key) and not os.environ.get(other+"CLIENT_ID") and not os.environ.get(other+"API_KEY"),"IDENTITY")
-    days=[dt.date(2026,12,x).isoformat() for x in range(1,24)]
+    days=[dt.date(2026,12,x).isoformat() for x in range(21,24)]
     result=collect(lambda path,body:safe_post(client,key,path,body),days)
     print("OZON_OWN_FINANCE_SHAPE="+json.dumps(result,sort_keys=True,ensure_ascii=True),flush=True)
 if __name__=="__main__":
