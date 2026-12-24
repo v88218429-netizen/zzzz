@@ -78,20 +78,33 @@ def collect(fetch,days):
                     shape("delivery_total_obj",delivery.get("total_accrued"))
                     for f in ("sale_amount","sale_commission","commission","sale_price","seller_price","bonus","coinvestment"):
                         counts["commission_money_"+f]+=money(commission.get(f)) is not None
-                    gross=money(commission.get("sale_amount"));fee=money(commission.get("sale_commission"));delivery_sum=money(delivery.get("total_accrued"))
+                    gross=money(commission.get("sale_amount"));fee=money(commission.get("commission"));delivery_sum=money(delivery.get("total_accrued"))
                     if gross is not None and fee is not None and delivery_sum is not None and total is not None and len(prods)==1:
                         counts["single_posting_reconcile_testable"]+=1
                         counts["single_posting_sale_plus_commission_plus_delivery_matches"]+=abs(gross+fee+delivery_sum-total)<=Decimal("0.01")
                         counts["single_posting_sale_minus_commission_plus_delivery_matches"]+=abs(gross-fee+delivery_sum-total)<=Decimal("0.01")
                         counts["single_posting_sale_plus_commission_minus_delivery_matches"]+=abs(gross+fee-delivery_sum-total)<=Decimal("0.01")
                         counts["single_posting_sale_minus_commission_minus_delivery_matches"]+=abs(gross-fee-delivery_sum-total)<=Decimal("0.01")
+                        bonus=money(commission.get("bonus"));co=money(commission.get("coinvestment"))
+                        if bonus is not None and co is not None:
+                            counts["single_posting_sale_plus_commission_plus_delivery_bonus_co_matches"]+=abs(gross+fee+delivery_sum+bonus+co-total)<=Decimal("0.01")
+                        counts["sale_amount_positive"]+=gross>0
+                        counts["sale_amount_negative"]+=gross<0
+                        counts["commission_negative"]+=fee<0
+                        counts["delivery_negative"]+=delivery_sum<0
+                    elif not commission and delivery_sum is not None and total is not None and len(prods)==1:
+                        counts["delivery_only_testable"]+=1
+                        counts["delivery_only_reconciles"]+=abs(delivery_sum-total)<=Decimal("0.01")
+                    elif commission and gross is not None and fee is not None and total is not None and len(prods)==1 and not delivery:
+                        counts["commission_only_testable"]+=1
+                        counts["commission_only_reconciles"]+=abs(gross+fee-total)<=Decimal("0.01")
                 if len(ps)==1: counts["posting_explicit_single_sku"]+=1
                 if len(ps)>1: counts["posting_multi_sku_excluded"]+=1
                 number=str(posting.get("posting_number") or posting.get("number") or (row.get("unit_number") if cat=="POSTING" else "") or "")
                 flow=str(posting.get("delivery_schema") or posting.get("delivery_method") or posting.get("schema") or "").upper()
                 counts["posting_unit_number_valid"]+=cat=="POSTING" and bool(POST.fullmatch(number))
                 counts["posting_schema_known"]+=cat=="POSTING" and flow in {"FBO","FBS","RFBS"}
-                if len(ps)==1 and len(prods)==1 and POST.fullmatch(number) and flow in {"FBO","FBS","RFBS"} and number not in samples and len(samples)<12:
+                if len(ps)==1 and len(prods)==1 and POST.fullmatch(number) and flow in {"FBO","FBS","RFBS"} and number not in samples and len(samples)<0:
                     samples[number]=(flow,next(iter(ps)))
                 itemfees=obj(row.get("item_fees"));shape("item_fees",itemfees)
                 groups=arr(itemfees.get("fees"))
@@ -136,7 +149,7 @@ def main():
     other="OZON_HOZYAYUSHKA_" if store=="DOM" else "OZON_DOM_"
     client=os.environ.get(prefix+"CLIENT_ID","");key=os.environ.get(prefix+"API_KEY","")
     require(bool(IDENT.fullmatch(client)) and bool(key) and not os.environ.get(other+"CLIENT_ID") and not os.environ.get(other+"API_KEY"),"IDENTITY")
-    days=[dt.date(2026,12,x).isoformat() for x in range(21,24)]
+    days=[dt.date(2026,12,x).isoformat() for x in range(21,25)]
     result=collect(lambda path,body:safe_post(client,key,path,body),days)
     print("OZON_OWN_FINANCE_SHAPE="+json.dumps(result,sort_keys=True,ensure_ascii=True),flush=True)
 if __name__=="__main__":
