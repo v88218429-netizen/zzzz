@@ -11225,19 +11225,20 @@ function fbsCapacityRequire_(client,id,newOrders,events,legacyInsert){
   if(!cap.allowed)throw Error('FBS_POLL_GRID_CAPACITY');
   return cap;
 }
-function fbsPollCandidates_(b){
-  var p=fbsPollMeta_(b),start=Number(b.start_row||2),size=Number(b.page_rows||3000),staleHours=Number(b.stale_hours===undefined?1:b.stale_hours),now=Date.now();
+function fbsPollCandidates_(b){return fbsPollCandidatePage_(fbsPollMeta_(b),b,Date.now());}
+function fbsPollCandidatePage_(p,b,now){
+  var start=Number(b.start_row||2),size=Number(b.page_rows||3000),staleHours=Number(b.stale_hours===undefined?1:b.stale_hours);
   if(b.archive_only!==undefined&&typeof b.archive_only!=='boolean')throw Error('FBS_POLL_ARCHIVE_MODE');
   var archiveOnly=b.archive_only===true;
   if(!Number.isInteger(start)||start<2||!Number.isInteger(size)||size<1||size>5000||!isFinite(staleHours)||staleHours<0||staleHours>168)throw Error('FBS_POLL_PAGE');
   var end=Math.min(p.orders.gridProperties.rowCount,start+size-1),cutoff=fbsPollCutoff_(now),fresh=fbsPollSerial_(new Date(now-staleHours*3600000).toISOString());
   if(start>end)return {ok:true,action:'fbs_status_poll_candidates',client:p.client,known:[],candidates:[],next_row:null,scanned:0,archive_required:0,invalid_date:0};
-  var values=Sheets.Spreadsheets.Values.batchGet(p.id,{ranges:["'📦 FBS Заказы'!A"+start+":F"+end,"'📦 FBS Заказы'!W"+start+":W"+end],valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'}).valueRanges||[];
-  if(values.length!==2)throw Error('FBS_POLL_PAGE_READ');
-  var rows=values[0].values||[],times=values[1].values||[],known=[],candidates=[],archive=0,invalid=0;
+  var values=Sheets.Spreadsheets.Values.batchGet(p.id,{ranges:["'📦 FBS Заказы'!A"+start+":B"+end,"'📦 FBS Заказы'!E"+start+":F"+end,"'📦 FBS Заказы'!W"+start+":W"+end],valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'}).valueRanges||[];
+  if(values.length!==3)throw Error('FBS_POLL_PAGE_READ');
+  var rows=values[0].values||[],states=values[1].values||[],times=values[2].values||[],known=[],candidates=[],archive=0,invalid=0;
   rows.forEach((r,i)=>{
     var id=String(r[0]||'');if(!/^\d{6,20}$/.test(id))return;known.push(id);
-    var seller=String(r[4]||''),wb=String(r[5]||'');if(FBS_STATUS_POLL_TERMINAL.has(wb))return;
+    var state=states[i]||[],seller=String(state[0]||''),wb=String(state[1]||'');if(FBS_STATUS_POLL_TERMINAL.has(wb))return;
     if(typeof r[1]!=='number'||!isFinite(r[1])){invalid++;return;}
     if(r[1]<cutoff){
       archive++;
@@ -11280,12 +11281,25 @@ function fbsPollApply_(b){
     var nums=b.observations.map(o=>Number(o.row)).sort((a,b)=>a-b),groups=[];
     if(nums.some(x=>!Number.isInteger(x)||x<2||x>p.orders.gridProperties.rowCount))throw Error('FBS_POLL_ROW_RANGE');
     nums.forEach(n=>{var g=groups[groups.length-1];if(!g||n-g[1]>15||n-g[0]>200)groups.push([n,n]);else g[1]=n;});
+    var stateReadBatches=0,stateReadCells=0,nativeWriteBatches=0,historyReadBatches=0;
+    // At most 20 clustered groups: A:H and V:W are all fields used by plan
+    // and exact state readback. For more scattered groups keep the existing
+    // one-range-per-group strategy so no extra HTTP roundtrips are introduced.
+    var compactRead=groups.length<=20;
     function readRows(){
       var map={};
-      for(var i=0;i<groups.length;i+=40){var part=groups.slice(i,i+40),got=Sheets.Spreadsheets.Values.batchGet(p.id,{ranges:part.map(g=>"'📦 FBS Заказы'!A"+g[0]+":W"+g[1]),valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'}).valueRanges||[];
-        if(got.length!==part.length)throw Error('FBS_POLL_NATIVE_READ');
-        part.forEach((g,j)=>(got[j].values||[]).forEach((r,k)=>map[g[0]+k]=r));
-      }return map;
+      for(var i=0;i<groups.length;i+=40){
+        var part=groups.slice(i,i+40),ranges=compactRead?part.flatMap(g=>["'📦 FBS Заказы'!A"+g[0]+":H"+g[1],"'📦 FBS Заказы'!V"+g[0]+":W"+g[1]]):part.map(g=>"'📦 FBS Заказы'!A"+g[0]+":W"+g[1]);
+        var got=Sheets.Spreadsheets.Values.batchGet(p.id,{ranges,valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'}).valueRanges||[];
+        stateReadBatches++;stateReadCells+=part.reduce((n,g)=>n+(g[1]-g[0]+1)*(compactRead?10:23),0);
+        if(got.length!==ranges.length)throw Error('FBS_POLL_NATIVE_READ');
+        part.forEach((g,j)=>{
+          if(!compactRead){(got[j].values||[]).forEach((r,k)=>map[g[0]+k]=r);return;}
+          var core=got[j*2].values||[],times=got[j*2+1].values||[];
+          core.forEach((r,k)=>{var out=r.slice();out[21]=(times[k]||[])[0];out[22]=(times[k]||[])[1];map[g[0]+k]=out;});
+        });
+      }
+      return map;
     }
     var plan=fbsPollPlan_(b.observations,readRows(),Date.now()),requests=[];
     function val(x){return {userEnteredValue:typeof x==='number'?{numberValue:x}:{stringValue:String(x??'')}};}
@@ -11296,7 +11310,7 @@ function fbsPollApply_(b){
     });
     if(plan.events.length)requests.push({appendCells:{sheetId:p.history.sheetId,rows:plan.events.map(r=>({values:r.map((x,i)=>{var c=val(x);if(i===0||i===3)c.userEnteredFormat={numberFormat:{type:'DATE_TIME',pattern:'dd.MM.yyyy HH:mm:ss'}};return c;})})),fields:'userEnteredValue,userEnteredFormat.numberFormat'}});
     fbsCapacityRequire_(p.client,p.id,0,plan.events.length,false);
-    if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},p.id);
+    if(requests.length){Sheets.Spreadsheets.batchUpdate({requests},p.id);nativeWriteBatches++;}
     // Atomic state+history update. Replaying same observedAt cannot duplicate a
     // transition; unchanged observations update W, never V or manual fields.
     var actual=readRows(),eq=(a,b)=>typeof a==='number'&&typeof b==='number'?Math.abs(a-b)<1e-8:String(a??'')===String(b??'');
@@ -11304,9 +11318,13 @@ function fbsPollApply_(b){
     if(plan.events.length){
       var hs=SpreadsheetApp.openById(p.id).getSheetByName('🕘 История статусов'),last=hs.getLastRow(),first=Math.max(2,last-plan.events.length-100);
       var tail=Sheets.Spreadsheets.Values.get(p.id,"'🕘 История статусов'!A"+first+":L"+last,{valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'}).values||[];
-      plan.events.forEach(e=>{if(!tail.some(r=>[0,1,4,5,6,7,9,11].every(i=>eq(r[i],e[i]))))throw Error('FBS_POLL_HISTORY_READBACK');});
+      historyReadBatches++;
+      var eventKey=r=>JSON.stringify([1,4,5,6,7,9,11].map(i=>String(r[i]??''))),eventsByKey=new Map();
+      tail.forEach(r=>{var k=eventKey(r),a=eventsByKey.get(k)||[];a.push(r);eventsByKey.set(k,a);});
+      plan.events.forEach(e=>{var exact=(eventsByKey.get(eventKey(e))||[]).filter(r=>eq(r[0],e[0]));if(exact.length!==1)throw Error('FBS_POLL_HISTORY_READBACK');});
     }
-    return {ok:true,action:'fbs_status_poll_apply',client:p.client,received:b.observations.length,checked:plan.patch.length,changed:plan.events.length,unchanged:plan.patch.length-plan.events.length,replay:plan.replay,stale:plan.stale,skipped_terminal:plan.skippedTerminal,state_readback:true,history_readback:true};
+    return {ok:true,action:'fbs_status_poll_apply',client:p.client,received:b.observations.length,checked:plan.patch.length,changed:plan.events.length,unchanged:plan.patch.length-plan.events.length,replay:plan.replay,stale:plan.stale,skipped_terminal:plan.skippedTerminal,state_readback:true,history_readback:true,
+      state_read_batches:stateReadBatches,state_read_requested_cells:stateReadCells,compact_state_read:compactRead,native_write_batches:nativeWriteBatches,history_read_batches:historyReadBatches};
   }finally{
     if(claimed&&lock.tryLock(10000)){try{var active;try{active=JSON.parse(props.getProperty(leaseKey)||'null')}catch(e){}if(active&&active.token===token)props.deleteProperty(leaseKey);}finally{lock.releaseLock();}}
   }
@@ -11528,22 +11546,38 @@ function fbsWdScan_(cfg,start,pageLimit,limit,staleHours,started){
   var p=fbsPollMeta_({client:cfg.client}),grid=p.orders.gridProperties.rowCount;
   var raw=Sheets.Spreadsheets.Values.get(p.id,"'📦 FBS Заказы'!A2:A"+grid,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
   var duplicates=fbsWdDuplicates_(raw),cursor=Number(start);
-  if(!Number.isInteger(cursor)||cursor<2||cursor>grid)cursor=2;
-  var pages=0,visited=new Set(),selected=[],scanned=0;
-  while(pages<pageLimit&&!visited.has(cursor)&&selected.length<limit){
+  // Same fresh global ID index already required for duplicate exclusion. Skip
+  // only pages with no valid order ID and preallocated blank tail; never skip
+  // terminal/old/fresh rows before actual per-page date/state/W inspection.
+  var lastKnown=1;
+  raw.forEach((r,i)=>{if(/^\d{6,20}$/.test(String((r||[])[0]||'')))lastKnown=i+2;});
+  var effectiveEnd=Math.min(grid,lastKnown);
+  if(!Number.isInteger(cursor)||cursor<2||cursor>effectiveEnd)cursor=2;
+  var pages=0,visited=new Set(),selected=[],scanned=0,blankSkipped=Math.max(0,grid-effectiveEnd),intervals=[],eligibleCount=0;
+  while(effectiveEnd>=2&&pages<pageLimit&&!visited.has(cursor)&&selected.length<limit){
     if(Date.now()-started>180000)throw Error('FBS_WATCHDOG_SCAN_TIMEOUT');
     visited.add(cursor);
-    var page=fbsPollCandidates_({client:cfg.client,start_row:cursor,page_rows:3000,stale_hours:staleHours});
+    var end=Math.min(effectiveEnd,cursor+2999),pageRows=end-cursor+1;
+    intervals.push([cursor,end]);
+    var hasId=false;
+    for(var k=cursor-2;k<end-1;k++){if(/^\d{6,20}$/.test(String((raw[k]||[])[0]||''))){hasId=true;break;}}
+    if(!hasId){blankSkipped+=pageRows;cursor=end>=effectiveEnd?2:end+1;continue;}
+    var page=fbsPollCandidatePage_(p,{client:cfg.client,start_row:cursor,page_rows:pageRows,stale_hours:staleHours},Date.now());
     if(page.client!==cfg.client||!Array.isArray(page.candidates))throw Error('FBS_WATCHDOG_SCAN_SCHEMA');
+    eligibleCount+=page.candidates.filter(x=>!duplicates.has(String(x.id))).length;
     selected=selected.concat(fbsWdSelect_(page.candidates,duplicates,limit-selected.length));
     pages++;scanned+=Number(page.scanned||0);
     var next=page.next_row;
     if(next!==null&&(!Number.isInteger(next)||next<=cursor))throw Error('FBS_WATCHDOG_CURSOR');
-    // Rotate through canonical pages. Missing source rows never gain freshness,
-    // but do not prevent the remainder of the queue from receiving attention.
-    cursor=next===null?2:next;
+    // Keep existing rotating fair cursor: no page is pinned by unchanged or
+    // missing statuses. New rows are seen by fresh index on next run.
+    cursor=next===null||next>effectiveEnd?2:next;
   }
-  return {candidates:selected,next:cursor,pages:pages,scanned:scanned,duplicates:duplicates.size,capacity_state:p.capacity_state};
+  var covered=1;intervals.sort((a,b)=>a[0]-b[0]).forEach(r=>{if(r[0]<=covered+1)covered=Math.max(covered,r[1]);});
+  var completeCycle=covered>=effectiveEnd;
+  return {candidates:selected,next:cursor,pages:pages,scanned:scanned,duplicates:duplicates.size,
+    id_index_rows:raw.length,blank_rows_skipped:blankSkipped,capacity_state:p.capacity_state,
+    complete_cycle:completeCycle,eligible_in_scanned_pages:eligibleCount};
 }
 function fbsWdParse_(rows,response,observedAt){
   if(!response||!Array.isArray(response.orders)||response.orders.length>rows.length)throw Error('FBS_WATCHDOG_SOURCE_SCHEMA');
@@ -11610,21 +11644,29 @@ function fbsWdRecord_(cfg,props,status,values){
     props.setProperty(fbsWdKey_(cfg,'LAST_CAPACITY'),JSON.stringify({checked_at:result.observed_at,grid_headroom:result.grid_headroom,
       reserve_cells:result.capacity_ingest_reserve,max_events:result.capacity_max_events,warning:result.grid_capacity_warning,performance_warning:result.grid_performance_warning,soft_cap:result.grid_soft_cap,paused:result.capacity_paused,limited:result.capacity_limited}));
   }
+  ['elapsed_ms','scan_ms','source_ms','apply_ms','page_reads','blank_rows_skipped','id_index_rows','eligible_in_scanned_pages','duplicate_ids','source_requests','state_read_batches','state_read_requested_cells','native_write_batches','history_read_batches'].forEach(k=>{
+    if(values&&Number.isFinite(values[k]))result[k]=Number(values[k]);
+  });
+  if(values&&Number.isFinite(values.started))result.elapsed_ms=Date.now()-values.started;
+  if(values&&typeof values.complete_cycle==='boolean')result.complete_cycle=values.complete_cycle;
+  if(values&&typeof values.no_stale_backlog==='boolean')result.no_stale_backlog=values.no_stale_backlog;
   if(status==='READBACK_PASS'&&result.checked>0)props.setProperty(fbsWdKey_(cfg,'LAST_FULL_VERIFIED'),JSON.stringify(result));
   props.setProperty(fbsWdKey_(cfg,'LAST'),JSON.stringify(result));return result;
 }
 function fbsWdRun_(client){
   var cfg=fbsWdConfig_(client),props=PropertiesService.getScriptProperties(),started=Date.now();
   if(props.getProperty(fbsWdKey_(cfg,'ENABLED'))!=='1')return;
-  var lease=fbsWdClaim_(cfg,props);if(!lease)return fbsWdRecord_(cfg,props,'SKIPPED_ACTIVE_LEASE',{});
-  var stats={};
+  var lease=fbsWdClaim_(cfg,props);if(!lease)return fbsWdRecord_(cfg,props,'SKIPPED_ACTIVE_LEASE',{started});
+  var stats={started,source_requests:0};
   try{
     var cursor=Number(props.getProperty(fbsWdKey_(cfg,'CURSOR'))||2);
     // Exact current native per-ID W, not stale history timestamps or a mere
     // GitHub run success, gates every observation. Four bounded rotating pages.
-    var scan=fbsWdScan_(cfg,cursor,4,200,0.75,started);
-    stats.scanned=scan.scanned;stats.selected=scan.candidates.length;
-    if(!scan.candidates.length){props.setProperty(fbsWdKey_(cfg,'CURSOR'),String(scan.next));return fbsWdRecord_(cfg,props,'NO_STALE_CANDIDATES_IN_PAGE',stats);}
+    var scanStarted=Date.now(),scan=fbsWdScan_(cfg,cursor,4,200,0.75,started);
+    stats.scan_ms=Date.now()-scanStarted;stats.scanned=scan.scanned;stats.selected=scan.candidates.length;
+    stats.page_reads=scan.pages;stats.blank_rows_skipped=scan.blank_rows_skipped;stats.id_index_rows=scan.id_index_rows;
+    stats.duplicate_ids=scan.duplicates;stats.eligible_in_scanned_pages=scan.eligible_in_scanned_pages;stats.complete_cycle=scan.complete_cycle;
+    if(!scan.candidates.length){stats.no_stale_backlog=scan.complete_cycle&&scan.eligible_in_scanned_pages===0&&scan.duplicates===0;props.setProperty(fbsWdKey_(cfg,'CURSOR'),String(scan.next));return fbsWdRecord_(cfg,props,'NO_STALE_CANDIDATES_IN_PAGE',stats);}
     if(fbsWdActive_(props,'GITHUB_FBS_INGEST_LEASE_'+cfg.client))return fbsWdRecord_(cfg,props,'SKIPPED_ACTIVE_INGEST',stats);
     if(cfg.client==='SANYCH'){
       var cap=fbsCapacityPlan_(scan.capacity_state,0,scan.candidates.length,FBS_CAPACITY_INGEST_RESERVE_V1,false);
@@ -11635,14 +11677,19 @@ function fbsWdRun_(client){
       if(cap.maxEvents<scan.candidates.length){stats.capacity_limited=true;scan.candidates=scan.candidates.slice(0,cap.maxEvents);}
       stats.selected=scan.candidates.length;
     }
-    var observed=fbsWdObserve_(cfg,scan.candidates,started);stats.missing=observed.missing;
+    var wbStarted=Date.now(),observed;stats.source_requests=1;
+    try{observed=fbsWdObserve_(cfg,scan.candidates,started);}finally{stats.source_ms=Date.now()-wbStarted;}
+    stats.missing=observed.missing;
     if(observed.observations.length){
       if(Date.now()-started>240000)throw Error('FBS_WATCHDOG_APPLY_TIMEOUT');
-      var applied=fbsPollApply_({client:cfg.client,source:'wb_marketplace_status',observations:observed.observations});
+      var applyStarted=Date.now(),applied;
+      try{applied=fbsPollApply_({client:cfg.client,source:'wb_marketplace_status',observations:observed.observations});}finally{stats.apply_ms=Date.now()-applyStarted;}
       if(!applied.ok){if(applied.error==='GITHUB_FBS_LOCK_BUSY')return fbsWdRecord_(cfg,props,'SKIPPED_ACTIVE_INGEST',stats);throw Error('FBS_WATCHDOG_APPLY_REJECTED');}
       if(applied.state_readback!==true||applied.history_readback!==true||applied.received!==observed.observations.length)throw Error('FBS_WATCHDOG_READBACK');
       stats.checked=applied.checked;stats.changed=applied.changed;
+      ['state_read_batches','state_read_requested_cells','native_write_batches','history_read_batches'].forEach(k=>{stats[k]=applied[k];});
     }
+    stats.no_stale_backlog=scan.complete_cycle&&scan.duplicates===0&&!stats.capacity_limited&&!observed.missing&&stats.checked===scan.eligible_in_scanned_pages;
     // A capacity-limited batch must not abandon the unsent candidates on this page.
     if(!stats.capacity_limited)props.setProperty(fbsWdKey_(cfg,'CURSOR'),String(scan.next));
     return fbsWdRecord_(cfg,props,observed.missing?'PARTIAL_SOURCE':'READBACK_PASS',stats);
