@@ -350,4 +350,38 @@ test('cached diagnostics stable, current discrepancy changes only material row, 
  let unknown=context.k2ProjectionDiagnosticsRows_(context.k2ProjectionCachedView_(old,{total:0,count:6},'',1000200,true));
  assert.match(unknown[1][1],/0 \/ —/);
 });
+
+test('actual Apps Script read-plan and reconciliation wrapper reaches native diagnostics',()=>{
+ const x=copy(), width=81;
+ const normalized=x.k2.map((r,i)=>({...r,name:'Synthetic pool '+i}));
+ const values=x.rows.map((r,i)=>{let a=Array(width).fill('');a[0]=r.article;a[2]=r.nmId;a[4]=r.barcode;a[5]=r.ozonArticle;a[6]=r.ozonId;a[13]=r.physical;a[14]=r.k2Stock;a[15]=r.ivanovoStock;a[79]=x.candidates['80'][i].key;a[80]=x.candidates['80'][i].cabinet;return a;});
+ const formulas=x.rows.map(r=>{let a=Array(width).fill('');a[14]=r.oFormula;a[15]=r.pFormula;return a;});
+ const serial=Date.now()/86400000+25569+3/24;
+ const k2Rows=normalized.map(r=>[r.sku,r.name,r.stock,0,0,serial-1]);
+ const ivRows=[[null,null,null,null,null,'I1',null,null,null,null,'iv1',null,null,5]];
+ const corrRows=[[serial-2,normalized[0].name,'receipt',7,'','test',true,'created','K2']];
+ const cardRows=[['1','101'],['1','999']];
+ let summaries=270,diagnosticRows=Array.from({length:6},()=>['','']),writes=0,summaryWrites=0,cache=new Map();
+ function table(rows){return {getLastRow:()=>rows.length+1,getRange:()=>({getValues:()=>rows})};}
+ const sheets={
+  'Сводная':{getMaxRows:()=>12+values.length,getMaxColumns:()=>width,
+   getRange:(...args)=>args[0]==='O10'?{getValue:()=>summaries,setFormula:()=>summaryWrites++}:{getValues:()=>values,getFormulas:()=>formulas,setValues:()=>summaryWrites++}},
+  'Остатки к2':table(k2Rows),'Остатки Иваново':table(ivRows),'Корректировки ФФ':table(corrRows),'Артикулы':table(cardRows),
+  'Автоматизация':{getRange:(range)=>range==='F36:G41'?{getValues:()=>diagnosticRows,setValues:(v)=>{diagnosticRows=v;writes++;},setWrap:()=>{}}:
+   range==='G41'?{setNumberFormat:()=>{}}:{getValue:()=>range==='G9'?'✅ OK':range==='D3'?'✅ работает':serial}}
+ };
+ context.SpreadsheetApp={getActiveSpreadsheet:()=>({getSheetByName:n=>sheets[n]})};
+ context.CacheService={getDocumentCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v)})};
+ context.Utilities={DigestAlgorithm:{SHA_256:'sha'},computeDigest:()=>[1,2,3],base64EncodeWebSafe:()=> 'synthetic'};
+ let result=context.k2EvolutionReconcileCatalog_(normalized);
+ assert.equal(result.topologyStatus,'CHECKED_READ_ONLY');assert.equal(result.sourceCurrent,true);
+ assert.equal(result.projection.correctionState.superseded,1);assert.equal(result.projection.correctionState.effectiveUnsafe,0);
+ assert.equal(result.projection.stockReady,true);assert.equal(result.stockDelta,9);
+ assert.equal(result.stockOk,false);assert.equal(writes,1);assert.equal(summaryWrites,0);
+ assert.match(diagnosticRows[4][1],/NO_SAFE_FREE_ROWS/);assert.match(diagnosticRows[1][1],/261 \/ 270/);
+ summaries=261;let cached=context.k2EvolutionReconcileCatalog_(normalized);
+ assert.equal(cached.topologyStatus,'CACHED_PENDING_RECHECK');assert.equal(cached.stockOk,true);
+ assert.equal(cached.lastTopologyCheckedAt,result.lastTopologyCheckedAt);
+ assert.equal(summaryWrites,0);assert.match(diagnosticRows[1][1],/261 \/ 261/);
+});
 console.log(n+' tests passed');
