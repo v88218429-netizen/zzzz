@@ -5715,7 +5715,7 @@ function doGet(e) {
   }
 }
 
-function sellmonitorGithubSeedWbTokens_(payload) {
+function sellmonitorGithubWbSeedSpecs_(payload) {
   payload = payload || {};
   var tokens = payload.tokens || {};
   var specs = [
@@ -5723,6 +5723,10 @@ function sellmonitorGithubSeedWbTokens_(payload) {
     {sheetId:'1cVT_H_e8a519k_Gtph6fALWnBbtBrAQ2Jb_gFO3bM64', clientId:'FBS_14I5XGBA9NIG', key:'FBS_CLIENT__FBS_14I5XGBA9NIG__WB_API_TOKEN', token:String(tokens.FBS_14I5XGBA9NIG || '')},
     {sheetId:'1-aBDZ7c5xfmVwwiNmUi9-DyfIANXmfiM5-Ti2_zg4zI', clientId:'SANYCH', key:'FBS_CLIENT__SANYCH__WB_API_TOKEN', token:String(tokens.SANYCH || '')}
   ];
+  return specs;
+}
+function sellmonitorGithubSeedWbTokens_(payload) {
+  var specs=sellmonitorGithubWbSeedSpecs_(payload);
   var seeded = [];
   specs.forEach(function(x) {
     if (!x.token) return;
@@ -10343,7 +10347,8 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
   var current=new Date(), today=Utilities.formatDate(current,'Europe/Moscow','yyyy-MM-dd');
   var state=wbCurrentOpsPayload_(body,current.getTime(),today);
   // Same exact Light destinations as sellmonitorGithubWriteWbTrafficLiteTables_.
-  var routes={ap:'1kdeQ-N80Ul0WvekuPxM1QS8FRz0I3g5eOpsgcK0g9Ls',aa:'1-j79hqo5cKfz72SVqWzgFTV4eJeaNH2W5RsPr1P4rNg',yv:'1H_UpoQa0ZsY3hnnS6R4cM2xXiqezFRYa0ZDLhVYfZbQ'};
+  var stores=SMC_WB_INNER_SUMMARY_V1.stores,
+      routes={ap:stores.sanych_wb.id,aa:stores.air_wb.id,yv:stores.hozyayushka_wb.id};
   var lease=null;
   try {
     if(!state.probe)lease=wbCurrentOpsClaim_(state.alias);
@@ -10434,16 +10439,20 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
 
 // WB_CURRENT_WATCHDOG_V1_BEGIN — independent stale-only cloud fallback.
 const WB_CURRENT_WATCHDOG_V1=Object.freeze({
-  ap:{book:'1kdeQ-N80Ul0WvekuPxM1QS8FRz0I3g5eOpsgcK0g9Ls',source:'1-aBDZ7c5xfmVwwiNmUi9-DyfIANXmfiM5-Ti2_zg4zI',key:'FBS_CLIENT__SANYCH__WB_API_TOKEN',handler:'wbCurrentWatchdogAp_'},
-  aa:{book:'1-j79hqo5cKfz72SVqWzgFTV4eJeaNH2W5RsPr1P4rNg',source:'1SmsoG8zKx3hbTtTzS-zLekTFiWEQN8eIwHOxXq-5RHo',key:'FBS_CLIENT__AIR__WB_API_TOKEN',handler:'wbCurrentWatchdogAa_'},
-  yv:{book:'1H_UpoQa0ZsY3hnnS6R4cM2xXiqezFRYa0ZDLhVYfZbQ',source:'1cVT_H_e8a519k_Gtph6fALWnBbtBrAQ2Jb_gFO3bM64',key:'FBS_CLIENT__FBS_14I5XGBA9NIG__WB_API_TOKEN',handler:'wbCurrentWatchdogYv_'}
+  ap:{store:'sanych_wb',handler:'wbCurrentWatchdogAp_'},
+  aa:{store:'air_wb',handler:'wbCurrentWatchdogAa_'},
+  yv:{store:'hozyayushka_wb',handler:'wbCurrentWatchdogYv_'}
 });
 function wbCurrentWatchdogRoute_(alias) {
   wbCurrentOpsNeed_(Object.prototype.hasOwnProperty.call(WB_CURRENT_WATCHDOG_V1,alias),'WB_WATCHDOG_ALIAS');
-  return WB_CURRENT_WATCHDOG_V1[alias];
+  var cfg=WB_CURRENT_WATCHDOG_V1[alias], light=SMC_WB_INNER_SUMMARY_V1.stores[cfg.store], legacy=SMC_INNER_FINANCE_STORES[cfg.store];
+  wbCurrentOpsNeed_(light&&light.id&&legacy&&legacy.spreadsheetId&&legacy.shopKey===alias&&legacy.storeId===cfg.store,'WB_WATCHDOG_ROUTE');
+  return {book:light.id,source:legacy.spreadsheetId,handler:cfg.handler};
 }
 function wbCurrentWatchdogToken_(alias) {
-  var r=wbCurrentWatchdogRoute_(alias), key='SMC__'+r.source+'__'+r.key;
+  var r=wbCurrentWatchdogRoute_(alias), specs=sellmonitorGithubWbSeedSpecs_({}).filter(function(s){return s.sheetId===r.source;});
+  wbCurrentOpsNeed_(specs.length===1&&specs[0].key,'WB_WATCHDOG_TOKEN_SCOPE');
+  var key='SMC__'+r.source+'__'+specs[0].key;
   // Read only the already-seeded account-specific property. No migration or cross-account fallback.
   var token=PropertiesService.getUserProperties().getProperty(key)||PropertiesService.getScriptProperties().getProperty(key);
   wbCurrentOpsNeed_(typeof token==='string'&&token.length>=20,'WB_WATCHDOG_TOKEN_MISSING');
