@@ -1,0 +1,19 @@
+name: WB receipt-refusal source contract CI
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/wb_receipt_refusal_source.py"
+      - "wb_worker/test_wb_receipt_refusal_source.py"
+      - ".github/workflows/wb-receipt-source-contract-ci.yml"
+permissions:
+  contents: read
+jobs:
+  source-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile wb_worker/wb_receipt_refusal_source.py
+      - run: python3 wb_worker/test_wb_receipt_refusal_source.py
