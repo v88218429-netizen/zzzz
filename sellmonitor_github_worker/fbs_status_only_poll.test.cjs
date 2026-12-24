@@ -49,3 +49,12 @@ test('same-store legacy ingest lease respected; unknown client rejected',()=>{
  let r=api.apply({client:'HOZYAYUSHKA',source:'wb_marketplace_status',observations:[obs('1234567',2,'sold')]});assert.equal(r.error,'GITHUB_FBS_LOCK_BUSY');
  assert.throws(()=>api.candidates({client:'other'}),/CLIENT_NOT_ALLOWED/);
 });
+
+test('archive-only probe returns exact older unresolved dates and cannot publish old status',()=>{
+ let {api,rows,writes}=fixture();let a=api.candidates({client:'HOZYAYUSHKA',start_row:2,page_rows:100,stale_hours:0,archive_only:true});
+ assert.equal(a.known.length,5);assert.equal(a.archive_required,1);assert.deepEqual(a.candidates.map(x=>x.id),['5678901']);
+ assert.equal(a.candidates[0].created_day,new Date(Math.floor(rows[5][1]-25569)*86400000).toISOString().slice(0,10));
+ assert.throws(()=>api.candidates({client:'HOZYAYUSHKA',archive_only:'false'}),/ARCHIVE_MODE/);
+ assert.throws(()=>api.apply({client:'HOZYAYUSHKA',source:'wb_marketplace_status',observations:[obs('5678901',6,'sold')]}),/DATE_SCOPE/);
+ assert.equal(writes.length,0);
+});
