@@ -9329,6 +9329,8 @@ function sellmonitorGithubFbsIngestBatchV1_(body) {
     return result;
   } catch (e) {
     if(atomicCanaryContext){try{fbsLegacyAtomicCanaryStateV1_(atomicCanaryContext,'HALT',null);}catch(ignored){}}
+    // Any canary failure is deterministic to the caller: no legacy fallback or
+    // generic network retry of an un-reconciled atomic mutation.
     mark('CORE_ERROR');
     throw e;
   } finally {
@@ -9523,8 +9525,10 @@ return {build,verify,classifyAmbiguous,nextBatchSize,eventKey};
 }
 const FBS_LEGACY_ATOMIC_CANARY_PROP_V1='FBS_LEGACY_ATOMIC_CANARY_V1';
 function fbsLegacyAtomicCanaryClaimV1_(body,props,leaseToken){
-  if(!body||body.atomicCanary===undefined)return null;
-  var b=body.atomicCanary,c;try{c=JSON.parse(props.getProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1)||'null');}catch(e){}
+  if(!body)return null;
+  var c,raw=props.getProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1)||'';try{c=JSON.parse(raw||'null');}catch(e){if(body.client==='SANYCH')throw Error('FBS_ATOMIC_CANARY_PRIVATE_CONFIG');}
+  if(body.atomicCanary===undefined){if(body.client==='SANYCH'&&c&&['RUNNING','CANONICAL_VERIFIED','HALT'].includes(c.state))throw Error('FBS_ATOMIC_CANARY_RECONCILIATION_REQUIRED');return null;}
+  var b=body.atomicCanary;
   if(body.client!=='SANYCH'||!b||b.schema!=='FBS_LEGACY_ATOMIC_CANARY_V1'||b.event!=='schedule'||b.batchIndex!==0||!/^[0-9]+$/.test(String(b.runId||''))||
     !/^[A-Za-z0-9_-]{24,100}$/.test(String(b.grant||''))||!Array.isArray(body.orders)||body.orders.length<1||body.orders.length>10||
     !c||c.schema!==b.schema||c.client!=='SANYCH'||c.book!==FBS_STATUS_POLL_BOOKS.SANYCH||c.grant!==b.grant)throw Error('FBS_ATOMIC_CANARY_SCOPE');
