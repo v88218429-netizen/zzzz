@@ -56,3 +56,14 @@ test('auth fence precedes new action, no health/trigger mutation in section',()=
  assert(auth>=0&&route>auth);
  assert(!/\.(setValues|setValue|insertSheet|deleteSheet|clearContent|setProperty|newTrigger)\(/.test(section));
 });
+
+test('live proof is one-time read-only deploy marker, never a publisher or recurring event',()=>{
+ const y=fs.readFileSync(__dirname+'/../.github/workflows/ozon-native-freshness-exact-proof.yml','utf8');
+ assert(y.includes('Sellmonitor GitHub worker deploy'));
+ assert(y.includes("github.event.workflow_run.conclusion == 'success'"));
+ assert(y.includes("[ozon-native-freshness-probe]"));
+ assert(y.includes("github.event.workflow_run.event == 'push'"));
+ assert(!/\n  (schedule|push|workflow_dispatch):/.test(y));
+ assert(!/publish_ozon|actions\/workflows\/.*dispatches|Sheets\.Spreadsheets/.test(y));
+ assert(y.includes("cabinet: ['1','2']"));
+});
