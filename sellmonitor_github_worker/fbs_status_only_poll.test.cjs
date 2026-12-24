@@ -21,7 +21,7 @@ function fixture(client='HOZYAYUSHKA',occupied=0){
     else assert.fail('unexpected write');
   });return {};}
  }};
- const env={Sheets,SpreadsheetApp:{openById:id=>{calls.open++;if(fault.open)throw Error('OPEN unavailable');return {getId:()=>id,getSheetByName:n=>({getLastRow:()=>n==='📦 FBS Заказы'?rows.length:history.length})};}},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},LockService:{getUserLock:()=>({tryLock:()=>true,releaseLock(){}})},Utilities:{getUuid:()=> 'synthetic'}};
+ const env={fbsSanychResolvePrivatePointer_:(original)=>({activeId:original,historyBooks:[original]}),Sheets,SpreadsheetApp:{openById:id=>{calls.open++;if(fault.open)throw Error('OPEN unavailable');return {getId:()=>id,getSheetByName:n=>({getLastRow:()=>n==='📦 FBS Заказы'?rows.length:history.length})};}},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},LockService:{getUserLock:()=>({tryLock:()=>true,releaseLock(){}})},Utilities:{getUuid:()=> 'synthetic'}};
  const api=new Function(...Object.keys(env),code+';return {candidates:fbsPollCandidates_,apply:fbsPollApply_,plan:fbsPollPlan_,capacity:fbsCapacityPlan_,requireCapacity:fbsCapacityRequire_,readCapacity:fbsCapacityRead_};')(...Object.values(env));
  return {api,rows,history,writes,props,fault,calls,ID};
 }

@@ -12,6 +12,7 @@ on:
       - "sellmonitor_github_worker/patch_content_manager.py"
       - "sellmonitor_github_worker/WB_CONTENT_MANAGER_SYNC.gs"
       - "wb_os/apps_script/WB_FBS_SUPPLY_DIRECT.gs"
+      - "wb_os/apps_script/FBS_SANYCH_PRIVATE_POINTER.gs"
       - ".github/workflows/sellmonitor-github-deploy.yml"
   workflow_dispatch:
 
@@ -312,6 +313,8 @@ jobs:
           cp sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs /tmp/sellmonitor-gh-worker/SELLMONITOR_GITHUB_WORKER.gs
           rm -f /tmp/sellmonitor-gh-worker/WB_FBS_SUPPLY_DIRECT.js /tmp/sellmonitor-gh-worker/WB_FBS_SUPPLY_DIRECT.gs
           cp wb_os/apps_script/WB_FBS_SUPPLY_DIRECT.gs /tmp/sellmonitor-gh-worker/WB_FBS_SUPPLY_DIRECT.gs
+          rm -f /tmp/sellmonitor-gh-worker/FBS_SANYCH_PRIVATE_POINTER.js /tmp/sellmonitor-gh-worker/FBS_SANYCH_PRIVATE_POINTER.gs
+          cp wb_os/apps_script/FBS_SANYCH_PRIVATE_POINTER.gs /tmp/sellmonitor-gh-worker/FBS_SANYCH_PRIVATE_POINTER.gs
           python - <<'PY'
           import hashlib, json, os, pathlib
           root=pathlib.Path('/tmp/sellmonitor-gh-worker')
@@ -941,7 +944,9 @@ jobs:
           cd "$V"
           clasp pull
           grep -Rqs "SELLMONITOR_GITHUB_MASTER_HOOK_V1" .
-          grep -RqsF "spreadsheetId: '1v0qt-thJDOw3tLFdZVGhdXJdBM8rDPRz9mHlcHmuuyM'" WB_FBS_SUPPLY_DIRECT.*
+          grep -RqsF "fbsSanychResolvePrivatePointer_" WB_FBS_SUPPLY_DIRECT.*
+          grep -RqsF "FBS_SANYCH_MIGRATION_POINTER_V1" FBS_SANYCH_PRIVATE_POINTER.*
+          grep -RqsF "fbsSanychActiveBookId_" SELLMONITOR_GITHUB_WORKER.*
           ! grep -qF "1_rMW6w4a7ZKhsWAyVo4B4Hn2x1cXwJWVW7K4JAHpjI8" WB_FBS_SUPPLY_DIRECT.*
           grep -Rqs "SELLMONITOR_OZON_CONTINUATION_GITHUB_ACTION_V1" .
           grep -Rqs "SELLMONITOR_OZON_EXPORT_DIAGNOSTIC_RESPONSE_V1" .

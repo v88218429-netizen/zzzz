@@ -42,6 +42,8 @@ function readValues(a1) {
   return out;
 }
 const sandbox = {
+  FBS_SANYCH_ALTERNATE_BOOK_ID:'synthetic-alternate',
+  fbsSanychActiveBookId_:()=>{throw Error('CROSS_ACCOUNT_POINTER_READ');},
   console,
   CacheService: { getScriptCache: () => ({
     get: key => cacheData.has(key) ? cacheData.get(key) : null,

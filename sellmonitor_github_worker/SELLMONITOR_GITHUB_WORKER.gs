@@ -8931,7 +8931,7 @@ function doPost(e) {
 function sellmonitorGithubFbsFormulaDiagnosticV1_(body) {
   var client=String(body&&body.client||'').trim().toUpperCase();
   if(client!=='SANYCH')throw new Error('FBS_FORMULA_DIAGNOSTIC_CLIENT_NOT_ALLOWED');
-  var ss=SpreadsheetApp.openById('1v0qt-thJDOw3tLFdZVGhdXJdBM8rDPRz9mHlcHmuuyM');
+  var ss=SpreadsheetApp.openById(fbsSanychActiveBookId_());
   var sheet=ss.getSheetByName('🧠 Центр решений');
   if(!sheet)throw new Error('FBS_FORMULA_DIAGNOSTIC_SHEET_NOT_FOUND');
   var cell=sheet.getRange('AH1');
@@ -8947,7 +8947,7 @@ function sellmonitorGithubFbsFormulaDiagnosticV1_(body) {
 function sellmonitorGithubFbsFormulaRepairV1_(body) {
   var client=String(body&&body.client||'').trim().toUpperCase();
   if(client!=='SANYCH')throw new Error('FBS_FORMULA_REPAIR_CLIENT_NOT_ALLOWED');
-  var ss=SpreadsheetApp.openById('1v0qt-thJDOw3tLFdZVGhdXJdBM8rDPRz9mHlcHmuuyM');
+  var ss=SpreadsheetApp.openById(fbsSanychActiveBookId_());
   var sheet=ss.getSheetByName('🧠 Центр решений');
   if(!sheet)throw new Error('FBS_FORMULA_REPAIR_SHEET_NOT_FOUND');
   var cell=sheet.getRange('AH1');
@@ -8976,13 +8976,14 @@ function sellmonitorGithubFbsFormulaRepairV1_(body) {
 /** Lightweight read-only AIR/FBS grid probe using one metadata request per book. */
 function sellmonitorGithubFbsRuntimeDiagnosticV1_() {
   var targets=[
-    {client:'SANYCH',id:'1v0qt-thJDOw3tLFdZVGhdXJdBM8rDPRz9mHlcHmuuyM'},
+    {client:'SANYCH',id:null},
     {client:'AIR',id:'1qJvhEOIku7sOMydfrUz0PR5dkcU0sLjv433pa1MFBcM'},
     {client:'HOZYAYUSHKA',id:'1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk'}
   ];
   var results=[];
   targets.forEach(function(t){
     try{
+      if(t.client==='SANYCH')t.id=fbsSanychActiveBookId_();
       var metadata=Sheets.Spreadsheets.get(t.id,{
         fields:'properties(title),sheets(properties(sheetId,title,index,hidden,gridProperties(rowCount,columnCount)))'
       });
@@ -9072,13 +9073,14 @@ function sellmonitorGithubFbsTechnicalLogReadV1_(body) {
 /** Read-only health check over real order IDs and the maximum order timestamp. */
 function sellmonitorGithubFbsTargetHealthV1_() {
   var targets=[
-    {client:'SANYCH',id:'1v0qt-thJDOw3tLFdZVGhdXJdBM8rDPRz9mHlcHmuuyM'},
+    {client:'SANYCH',id:null},
     {client:'AIR',id:'1qJvhEOIku7sOMydfrUz0PR5dkcU0sLjv433pa1MFBcM'},
     {client:'HOZYAYUSHKA',id:'1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk'}
   ];
   var results=[];
   targets.forEach(function(t) {
     try {
+      if(t.client==='SANYCH')t.id=fbsSanychActiveBookId_();
       var ss=SpreadsheetApp.openById(t.id);
       var orders=ss.getSheetByName('📦 FBS Заказы');
       if(!orders)throw new Error('ORDERS_TAB_MISSING');
@@ -9116,13 +9118,13 @@ function sellmonitorGithubFbsTargetHealthV1_() {
 function sellmonitorGithubFbsStatusReadV1_(body) {
   var startedAt=Date.now();
   var stores={
-    SANYCH:'1v0qt-thJDOw3tLFdZVGhdXJdBM8rDPRz9mHlcHmuuyM',
-    SANYCH_ALTERNATE:'1_rMW6w4a7ZKhsWAyVo4B4Hn2x1cXwJWVW7K4JAHpjI8',
+    SANYCH:null,
+    SANYCH_ALTERNATE:FBS_SANYCH_ALTERNATE_BOOK_ID,
     AIR:'1qJvhEOIku7sOMydfrUz0PR5dkcU0sLjv433pa1MFBcM',
     HOZYAYUSHKA:'1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk'
   };
   var client=String(body&&body.client||'').trim().toUpperCase();
-  var spreadsheetId=stores[client];
+  var spreadsheetId=client==='SANYCH'?fbsSanychActiveBookId_():stores[client];
   if(!spreadsheetId)throw new Error('FBS_CLIENT_NOT_ALLOWED');
   var requested=body&&body.orderIds;
   if(!Array.isArray(requested)||requested.length>1000)throw new Error('FBS_STATUS_READ_BATCH_INVALID');
@@ -9398,13 +9400,13 @@ function sellmonitorGithubFbsLoadIdIndex_(spreadsheetId,sheetTitle,client,gridRo
 function sellmonitorGithubFbsIngestBatchV1Core_(body, mark) {
   mark = typeof mark === 'function' ? mark : function() {};
   var stores={
-    SANYCH:'1v0qt-thJDOw3tLFdZVGhdXJdBM8rDPRz9mHlcHmuuyM',
-    SANYCH_ALTERNATE:'1_rMW6w4a7ZKhsWAyVo4B4Hn2x1cXwJWVW7K4JAHpjI8',
+    SANYCH:null,
+    SANYCH_ALTERNATE:FBS_SANYCH_ALTERNATE_BOOK_ID,
     AIR:'1qJvhEOIku7sOMydfrUz0PR5dkcU0sLjv433pa1MFBcM',
     HOZYAYUSHKA:'1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk'
   };
   var client=String(body.client||'');
-  var spreadsheetId=stores[client];
+  var spreadsheetId=client==='SANYCH'?fbsSanychActiveBookId_():stores[client];
   if(!spreadsheetId)throw new Error('FBS_CLIENT_NOT_ALLOWED');
   var batch=body.orders;
   if(!Array.isArray(batch)||batch.length<1||batch.length>1000)throw new Error('FBS_BATCH_SIZE_INVALID');
@@ -9776,6 +9778,7 @@ function sellmonitorGithubFbsIngestBatchV1Core_(body, mark) {
     // Legacy writes state before history; prove combined grid growth before
     // the first mutation. A full history ledger must never cause a silent loss
     // of status events after an otherwise successful state write.
+    if(client==='SANYCH')fbsSanychAssertActiveBook_(spreadsheetId);
     fbsCapacityRequire_(client,spreadsheetId,insert.length,events.length,true);
     if(patch.length&&last>1){
       patch.sort(function(a,b){return a-b;});
@@ -11157,6 +11160,15 @@ const FBS_STATUS_POLL_BOOKS=Object.freeze({
   AIR:'1qJvhEOIku7sOMydfrUz0PR5dkcU0sLjv433pa1MFBcM',
   HOZYAYUSHKA:'1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk'
 });
+const FBS_SANYCH_ALTERNATE_BOOK_ID='1_rMW6w4a7ZKhsWAyVo4B4Hn2x1cXwJWVW7K4JAHpjI8';
+function fbsSanychActivePointer_(){
+  return fbsSanychResolvePrivatePointer_(FBS_STATUS_POLL_BOOKS.SANYCH,[FBS_STATUS_POLL_BOOKS.AIR,FBS_STATUS_POLL_BOOKS.HOZYAYUSHKA,FBS_SANYCH_ALTERNATE_BOOK_ID]);
+}
+function fbsSanychActiveBookId_(){return fbsSanychActivePointer_().activeId;}
+function fbsSanychArchiveHistoryBooks_(){return fbsSanychActivePointer_().historyBooks.slice();}
+function fbsStatusPollBook_(client){return client==='SANYCH'?fbsSanychActiveBookId_():FBS_STATUS_POLL_BOOKS[client];}
+function fbsSanychAssertActiveBook_(id){if(id!==fbsSanychActiveBookId_())throw Error('FBS_SANYCH_POINTER_CHANGED');}
+
 const FBS_STATUS_POLL_TERMINAL=new Set(['sold','canceled','canceled_by_client','declined_by_client','defect','canceled_by_missed_call','canceled_by_carrier']);
 const FBS_STATUS_POLL_SELLER={new:'Новый',confirm:'На сборке',complete:'Передан в доставку',cancel:'Отменён продавцом',cancel_carrier:'Отменён перевозчиком'};
 const FBS_STATUS_POLL_WB={waiting:'WB ожидает заказ',sorted:'Отсортирован WB',sold:'Продан',canceled:'Отменён WB',canceled_by_client:'Отказ покупателя',declined_by_client:'Отмена покупателем в первый час',ready_for_pickup:'Готов к получению',defect:'Брак',canceled_by_missed_call:'Отмена из-за недозвона',postponed_delivery:'Доставка отложена',accepted_by_carrier:'Принят перевозчиком',sent_to_carrier:'Отправлен перевозчику',delivering_by_carrier:'Доставка перевозчиком',canceled_by_carrier:'Отменён перевозчиком'};
@@ -11168,7 +11180,7 @@ function fbsPollCutoff_(now){
   return Date.UTC(y,m,Math.min(day,last))/86400000+25569;
 }
 function fbsPollMeta_(body){
-  var client=String(body&&body.client||'').trim().toUpperCase(),id=FBS_STATUS_POLL_BOOKS[client];
+  var client=String(body&&body.client||'').trim().toUpperCase(),id=fbsStatusPollBook_(client);
   if(!id)throw Error('FBS_POLL_CLIENT_NOT_ALLOWED');
   var m=Sheets.Spreadsheets.get(id,{fields:'spreadsheetId,properties(timeZone),sheets(properties(sheetId,title,gridProperties))'});
   if(m.spreadsheetId!==id||m.properties.timeZone!=='Europe/Moscow')throw Error('FBS_POLL_TARGET_OR_TIMEZONE');
@@ -11199,7 +11211,7 @@ function fbsCapacityPlan_(state,newOrders,events,reserve,legacyInsert){
     allowed:orderGrowth+historyGrowth===0||projected+reserve<=FBS_CAPACITY_CELL_LIMIT_V1};
 }
 function fbsCapacityFromMeta_(client,id,m){
-  if(client!=='SANYCH'||id!==FBS_STATUS_POLL_BOOKS.SANYCH||m.spreadsheetId!==id||m.properties.timeZone!=='Europe/Moscow')throw Error('FBS_POLL_GRID_SCOPE');
+  if(client!=='SANYCH'||id!==fbsSanychActiveBookId_()||m.spreadsheetId!==id||m.properties.timeZone!=='Europe/Moscow')throw Error('FBS_POLL_GRID_SCOPE');
   var sheets=(m.sheets||[]).map(x=>x.properties),orders=sheets.find(x=>x.title==='📦 FBS Заказы'),history=sheets.find(x=>x.title==='🕘 История статусов');
   if(!orders||!history)throw Error('FBS_POLL_GRID_SCHEMA');
   var allocated=sheets.reduce((n,x)=>n+Number(x.gridProperties.rowCount)*Number(x.gridProperties.columnCount),0);
@@ -11214,7 +11226,7 @@ function fbsCapacityRead_(client,id){
   return fbsCapacityFromMeta_(client,id,m);
 }
 function fbsCapacityRequire_(client,id,newOrders,events,legacyInsert){
-  if(client!=='SANYCH'||id!==FBS_STATUS_POLL_BOOKS.SANYCH||(!events&&!newOrders))return null;
+  if(client!=='SANYCH'||id!==fbsSanychActiveBookId_()||(!events&&!newOrders))return null;
   var cap=fbsCapacityPlan_(fbsCapacityRead_(client,id),newOrders,events,0,legacyInsert);
   if(!cap.allowed)throw Error('FBS_POLL_GRID_CAPACITY');
   return cap;
@@ -11289,6 +11301,7 @@ function fbsPollApply_(b){
       else requests.push(cells(x.row,23,[x.serial]));
     });
     if(plan.events.length)requests.push({appendCells:{sheetId:p.history.sheetId,rows:plan.events.map(r=>({values:r.map((x,i)=>{var c=val(x);if(i===0||i===3)c.userEnteredFormat={numberFormat:{type:'DATE_TIME',pattern:'dd.MM.yyyy HH:mm:ss'}};return c;})})),fields:'userEnteredValue,userEnteredFormat.numberFormat'}});
+    if(p.client==='SANYCH')fbsSanychAssertActiveBook_(p.id);
     fbsCapacityRequire_(p.client,p.id,0,plan.events.length,false);
     if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},p.id);
     // Atomic state+history update. Replaying same observedAt cannot duplicate a
@@ -11671,7 +11684,7 @@ function fbsWdInstall_(cfg,b){
 }
 function fbsWdCapacityProbe_(cfg){
   if(cfg.client!=='SANYCH')throw Error('FBS_WATCHDOG_CAPACITY_SCOPE');
-  var state=fbsCapacityRead_(cfg.client,FBS_STATUS_POLL_BOOKS.SANYCH),cap=fbsCapacityPlan_(state,0,200,FBS_CAPACITY_INGEST_RESERVE_V1,false),status=fbsWdStatus_(cfg);
+  var state=fbsCapacityRead_(cfg.client,fbsSanychActiveBookId_()),cap=fbsCapacityPlan_(state,0,200,FBS_CAPACITY_INGEST_RESERVE_V1,false),status=fbsWdStatus_(cfg);
   // Read-only metadata+trigger/property proof: no WB request, no SpreadsheetApp
   // open, no action that writes state/history/lease/cursor or installs timers.
   return {ok:true,action:'fbs_status_capacity_probe',client:cfg.client,native_writes:0,source_requests:0,
