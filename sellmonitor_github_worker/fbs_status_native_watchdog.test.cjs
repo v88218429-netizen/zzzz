@@ -8,7 +8,7 @@ function fixture(reply,capacity=200){
   FBS_STATUS_POLL_SELLER:{complete:'Complete'},FBS_STATUS_POLL_WB:{sold:'Sold',waiting:'Waiting'},
   wbCurrentWatchdogToken_:alias=>{calls.push(['token',alias]);return 'synthetic-tok';},
   fbsPollMeta_:b=>({client:b.client,id:'synthetic',orders:{gridProperties:{rowCount:5}},capacity_state:{fixture:true}}),
-  FBS_STATUS_POLL_BOOKS:{SANYCH:'synthetic-canonical'},FBS_CAPACITY_INGEST_RESERVE_V1:10000,
+  fbsSanychActiveBookId_:()=> 'synthetic-canonical',FBS_STATUS_POLL_BOOKS:{SANYCH:'synthetic-canonical'},FBS_CAPACITY_INGEST_RESERVE_V1:10000,
   fbsCapacityRead_:(client,id)=>{assert.equal(client,'SANYCH');assert.equal(id,'synthetic-canonical');return {fixture:true,allocated:10000000-(capacity*20+10000),orderRows:50000,orderCols:80,historyRows:100000,historyCols:20,tail_proof:'CONSERVATIVE_FULL_GRID'};},
   fbsCapacityPlan_:state=>{assert.equal(state.fixture,true);return {headroom:capacity*20+10000,maxEvents:capacity};},
   Sheets:{Spreadsheets:{Values:{get:()=>({values:ids})}}},
