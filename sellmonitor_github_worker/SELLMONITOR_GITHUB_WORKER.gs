@@ -10393,7 +10393,8 @@ function wbContentRosterCompare_(state,raw,known) {
   var union=Object.assign({},expected,state.ids), nontrashNotRoster=actual.filter(function(k){return !known[k];});
   var records=Object.keys(union).map(function(k){
     var card=state.rows[k], prior=rawById[k]||[], official=!!card;
-    return [state.day,state.alias,Number(k),official?card[0]:String(prior[3]||''),official?card[1]:String(prior[4]||''),
+    function safePrior(v){v=String(v||'');return /^[\s]*[=+@-]/.test(v)?"'"+v:v;}
+    return [state.day,state.alias,Number(k),official?card[0]:safePrior(prior[3]),official?card[1]:safePrior(prior[4]),
       official?card[2]:'',state.stamp,official,!!expected[k],!!known[k],!!funnel[k],prior[10]||'',
       official?'В основном списке WB, не корзина':'В каталоге цен, но отсутствует в полном списке Content',
       'WB_CONTENT_NONTRASH_LIST_V1'];
