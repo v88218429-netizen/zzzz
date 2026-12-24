@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   source:
-    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[wb-receipt-source-proof]') }}
+    if: ${{ github.event_name == 'push' && (contains(github.event.head_commit.message, '[wb-receipt-source-proof]') || contains(github.event.head_commit.message, '[wb-receipt-digest-retry]')) }}
     name: "Receipt source ${{ matrix.account }}"
     strategy:
       max-parallel: 1
@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 20
     env:
       WB_RECEIPT_ACCOUNT: ${{ matrix.account }}
+      WB_RECEIPT_PROOF_MODE: ${{ contains(github.event.head_commit.message, '[wb-receipt-digest-retry]') && 'digest' || 'native' }}
       WB_API_TOKEN_AP: ${{ matrix.account == 'ap' && secrets.WB_API_TOKEN_AP || '' }}
       WB_API_TOKEN_AA: ${{ matrix.account == 'aa' && secrets.WB_API_TOKEN_AA || '' }}
       WB_API_TOKEN_YV: ${{ matrix.account == 'yv' && secrets.WB_API_TOKEN_YV || '' }}
