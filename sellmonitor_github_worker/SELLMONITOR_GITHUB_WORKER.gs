@@ -8528,6 +8528,12 @@ function doPost(e) {
       body.mode='DRY_RUN';
       return sellmonitorGithubWebJson_(ozLightPublish_(body,action==='publish_ozon_light_orders'?'orders':'finance',action));
     }
+    // OZON_ARCHIVE_WRITE_FENCE_V1: old books are archives only.
+    // Cabinet-scoped Light API and dry-run routes above are unaffected.
+    // Leave legacy source anchors below for the deploy patch chain, unreachable.
+    if (['publish_ozon_summary_orders','publish_ozon_api_orders','publish_ozon_api_finance','resume_ozon_export'].includes(action)) {
+      return sellmonitorGithubWebJson_({ok:false,action:action,error:'OZON_ARCHIVE_ONLY',target:'ARCHIVE',write_performed:false});
+    }
 
     if (action === 'seed_wb_tokens') {
       var seeded = sellmonitorGithubSeedWbTokens_(body);
