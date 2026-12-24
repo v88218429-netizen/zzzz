@@ -11151,7 +11151,7 @@ function ozLightOrdersFreshnessProbe_(body) {
   // Never accept a spreadsheet locator, raw range, account ID, date or write mode.
   var action='ozon_light_orders_freshness_probe',c=body&&body.target_cabinet;
   var fail=function(code){return {ok:false,action:action,error:code};};
-  if(typeof c!=='string'||!['1','2'].includes(c)||!body||
+  if(typeof c!=='string'||!['1','2'].includes(c)||!body||body.action!==action||
      Object.keys(body).some(function(k){return !['token','key','action','target_cabinet'].includes(k);}))return fail('OZON_FRESHNESS_SCOPE');
   var cfg=SMC_OZON_LIGHT_V1[c],now=new Date(),today=Utilities.formatDate(now,'Europe/Moscow','yyyy-MM-dd');
   var head=['Дата','Заказы','Отправления','Штук','SKU','Строки','Статус','Срез UTC','Сумма заказов, ₽ (полное покрытие)','Единиц с подтверждённой ценой','Строк с полной ценой','Покрытие суммы','Срез цены UTC'];
@@ -11183,7 +11183,7 @@ function ozLightOrdersFreshnessProbe_(body) {
       var keys=sh.getRange(2,1,last-1,1).getValues();
       if(keys.length!==last-1)return fail('OZON_FRESHNESS_READ');
       for(var i=0;i<keys.length;i++){
-        var raw=keys[i][0];if(raw===''||raw===null)continue;
+        var raw=keys[i][0];if(raw===''||raw===null)return fail('OZON_FRESHNESS_BAD_AXIS');
         var k=key(raw);
         if(!k||k>today||seen.has(k))return fail('OZON_FRESHNESS_BAD_AXIS');
         seen.add(k);if(k===today)at=i+2;
