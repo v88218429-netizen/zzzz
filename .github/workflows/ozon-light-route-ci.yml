@@ -1,0 +1,22 @@
+name: Ozon Light route CI
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - 'sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
+      - 'sellmonitor_github_worker/ozon_light_route.test.cjs'
+      - '.github/workflows/ozon-light-route-ci.yml'
+permissions:
+  contents: read
+jobs:
+  route-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test sellmonitor_github_worker/ozon_light_route.test.cjs
