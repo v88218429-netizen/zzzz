@@ -56,9 +56,9 @@ jobs:
               }
             }
             if(nmIds.size<1||nmIds.size>1000)err('MANIFEST_NM_SCOPE');
-            const end=new Date(),start=new Date(end.getTime()-31*86400000+1000);
+            const end=new Date(),start=new Date(end.getTime()-30*86400000);
             let pag=0,offset=0,total=0,snapshot='',done=false;
-            const limit=10000,seen=new Set();
+            const limit=1000,seen=new Set();
             for(let attempt=0;attempt<8;attempt++){
               if(attempt)await sleep(61000);
               const pagination={offset,limit,...(snapshot?{snapshotTime:snapshot}:{})};
@@ -67,6 +67,7 @@ jobs:
               if(!r.ok)err('ORDER_FEED_HTTP_'+r.status);
               const data=(await r.json()).data;
               if(!data||!Array.isArray(data.orders))err('ORDER_FEED_SHAPE');
+              console.log(JSON.stringify({orders_count:data.orders.length, snapshot_type:typeof data.snapshotTime, snapshot_valid:typeof data.snapshotTime==='string'&&Number.isFinite(Date.parse(data.snapshotTime)), currency_rub:data.currency==='RUB'}));
               if(!snapshot){snapshot=String(data.snapshotTime||'');if(!Number.isFinite(Date.parse(snapshot)))err('ORDER_FEED_SNAPSHOT_MISSING');}
               else if(data.snapshotTime&&data.snapshotTime!==snapshot)err('ORDER_FEED_SNAPSHOT_CHANGED');
               pag++;total+=data.orders.length;
