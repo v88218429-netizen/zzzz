@@ -61,7 +61,7 @@ jobs:
       group: wb-summary-${{ matrix.store }}
       queue: max
       cancel-in-progress: false
-    if: ${{ ((github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[publish-sellmonitor]'))) && !(github.event_name == 'workflow_dispatch' && (inputs.resume_attempt == '2' || inputs.resume_attempt == '3')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-finance-publish]'))) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]'))) }}
+    if: ${{ ((github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[publish-sellmonitor]'))) && !(github.event_name == 'workflow_dispatch' && (inputs.resume_attempt == '2' || inputs.resume_attempt == '3')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-finance-publish]'))) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -565,7 +565,7 @@ jobs:
 
   recover:
     needs: publish
-    if: ${{ (always() && (needs.publish.result == 'failure' || needs.publish.result == 'cancelled')) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]'))) }}
+    if: ${{ (always() && (needs.publish.result == 'failure' || needs.publish.result == 'cancelled')) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
