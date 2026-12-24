@@ -430,6 +430,17 @@ async def _safe_ad_read(agent: BaseAgent, tool: str, **kwargs: Any) -> Any:
     return {"_error": "WB advertising read failed after retry limit", "_tool": tool}
 
 
+def _catalog_observation(agent: BaseAgent) -> dict[str, Any]:
+    getter = getattr(getattr(agent.ctx, "wb", None), "advert_list_observation", None)
+    if not callable(getter):
+        return {}
+    meta = getter()
+    if not isinstance(meta, dict):
+        return {}
+    return {"catalog_observed_at": meta.get("observed_at"), "catalog_reused": meta.get("reused") is True,
+            "catalog_source_calls": meta.get("source_calls"), "catalog_cache_hits": meta.get("cache_hits")}
+
+
 class AdvertisingMonitorAgent(BaseAgent):
     name = "advertising_monitor"
 
@@ -438,6 +449,9 @@ class AdvertisingMonitorAgent(BaseAgent):
         cfg = self.ctx.policy.thresholds.get("advertising", {})
         campaigns = await _safe_ad_read(self, "wb_advert_list", statuses=[9])
         out.snapshots.append(("active_campaigns", campaigns if isinstance(campaigns, dict) else {"data": campaigns}))
+        catalog_meta = _catalog_observation(self)
+        if catalog_meta:
+            out.snapshots.append(("active_campaigns_source", catalog_meta))
         if isinstance(campaigns, dict) and campaigns.get("_error"):
             out.events.append(self.event("warning", "ad_campaign_list_unavailable", "Не удалось получить список рекламных кампаний", str(campaigns["_error"]), {"tool": campaigns.get("_tool")}))
             return out
@@ -503,6 +517,7 @@ class AdvertisingOptimizerAgent(BaseAgent):
     async def run(self) -> AgentResult:
         out = AgentResult(agent=self.name)
         campaigns_raw = await self._safe("wb_advert_list", statuses=[9])
+        catalog_meta = _catalog_observation(self)
         campaigns = _rows(campaigns_raw)
         ids = [x for x in (_campaign_id(c) for c in campaigns) if x]
         catalog_error = isinstance(campaigns_raw, dict) and bool(campaigns_raw.get("_error"))
@@ -515,6 +530,7 @@ class AdvertisingOptimizerAgent(BaseAgent):
         if not ids:
             empty_catalog = catalog_complete
             out.snapshots.append(("deep_scan", {
+                **catalog_meta,
                 "campaigns": [], "active_campaign_ids": [], "catalog_complete": empty_catalog,
                 "note": "no active campaigns" if empty_catalog else "campaign catalog unavailable",
                 "sweep_id": 0, "sweep_complete": empty_catalog,
@@ -719,6 +735,7 @@ class AdvertisingOptimizerAgent(BaseAgent):
             if isinstance(error, dict)
         ]
         out.snapshots.append(("deep_scan", {
+            **catalog_meta,
             "active_campaign_ids": [int(x) for x in cursor["campaign_ids"]],
             "catalog_complete": catalog_complete,
             "generated_for": {"from": start, "to": end},

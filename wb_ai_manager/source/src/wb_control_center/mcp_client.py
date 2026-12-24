@@ -1,10 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import copy
+import hashlib
 import json
 import os
 import sys
+import time
+from contextvars import ContextVar
+from datetime import datetime, timezone
 from typing import Any
+
+_advert_list_cycle: ContextVar[dict[str, Any] | None] = ContextVar('wb_advert_list_cycle', default=None)
+# Only these exact observed read tools may keep the same-cycle catalog candidate.
+_ADVERT_READ_ONLY = frozenset({'wb_advert_list','wb_advert_stats','wb_advert_budget','wb_advert_bids_recommendations','wb_advert_clusters','wb_advert_clusters_stats','wb_advert_cluster_bids_get'})
+_ADVERT_LIST_TTL_SECONDS = 90.0
+_advert_clock = time.monotonic
 
 
 class WBMCPError(RuntimeError):
@@ -30,6 +41,7 @@ class WBMCPClient:
         self._owner_task: asyncio.Task[None] | None = None
         self._owner_stop: asyncio.Event | None = None
         self._ready: asyncio.Future[BaseException | None] | None = None
+        self._advert_mutation_generation = 0
 
     async def start(self) -> None:
         if not self.token:
@@ -136,7 +148,99 @@ class WBMCPClient:
                 self.session = None
                 self.tools = set()
 
+
+    def begin_advert_list_cycle(self):
+        """An explicit transient scope for the adjacent monitor/optimizer pair only."""
+        return _advert_list_cycle.set({"owner":id(self),"active":True,"entry":None,"source_calls":0,"cache_hits":0,"last":None})
+
+    def end_advert_list_cycle(self, token) -> None:
+        scope = _advert_list_cycle.get()
+        if scope is not None and scope.get("owner") == id(self):
+            # Also invalidate inherited task contexts; do not retain business rows.
+            scope["active"] = False
+            scope["entry"] = None
+            scope["last"] = None
+        _advert_list_cycle.reset(token)
+
+    def advert_list_observation(self) -> dict[str, Any] | None:
+        scope = _advert_list_cycle.get()
+        if scope is None or not scope.get("active") or scope.get("owner") != id(self):
+            return None
+        return copy.deepcopy(scope.get("last"))
+
+    def _advert_list_key(self, tool: str, arguments: dict[str, Any] | None) -> tuple | None:
+        if tool != "wb_advert_list" or not isinstance(self.token,str) or not self.token:
+            return None
+        args = dict(arguments or {})
+        if set(args)-{"statuses","shop_id"} or args.get("statuses") != [9] or type(args["statuses"][0]) is not int:
+            return None
+        supplied=args.get("shop_id")
+        if supplied is not None and (not self.shop_id or str(supplied)!=str(self.shop_id)):
+            return None
+        # Ephemeral auth/context fingerprint is never logged, persisted or returned.
+        return (id(self),str(self.shop_id or ""),hashlib.sha256(self.token.encode()).digest(),
+                id(self.session),self._advert_mutation_generation,("wb_advert_list",(9,)))
+
+    @staticmethod
+    def _complete_advert_list(value: Any) -> bool:
+        if isinstance(value,list):
+            rows=value
+        elif isinstance(value,dict):
+            if any(value.get(k) for k in ("_error","error","errors","isError","_mcp_notes","partial","next","nextToken","nextPageToken","next_cursor","next_page_token","cursor","hasMore","has_more")) or any(k in value and value[k] is not True for k in ("complete","catalog_complete")):
+                return False
+            lists=[value[k] for k in ("campaigns","adverts","data","items") if isinstance(value.get(k),list)]
+            if len(lists)!=1:return False
+            rows=lists[0]
+            for k in ("count","total"):
+                if k in value and (type(value[k]) is not int or value[k]!=len(rows)):return False
+        else:return False
+        # An empty or malformed response never suppresses a subsequent real read.
+        if not rows:return False
+        seen=set()
+        for row in rows:
+            if not isinstance(row,dict):return False
+            n=next((row[k] for k in ("advertId","advert_id","id") if k in row),None)
+            if isinstance(n,str) and n.isascii() and n.isdigit():n=int(n)
+            if type(n) is not int or n<=0 or n in seen:return False
+            if "status" in row and row["status"] not in (9,"9"):return False
+            seen.add(n)
+        return True
+
     async def call(self, tool: str, arguments: dict[str, Any] | None = None) -> Any:
+        # Anything outside the narrowly known read tools conservatively invalidates
+        # an ad-catalog observation, including failed or concurrent mutation attempts.
+        scope=_advert_list_cycle.get()
+        active=scope is not None and scope.get("active") and scope.get("owner")==id(self)
+        if tool not in _ADVERT_READ_ONLY:
+            self._advert_mutation_generation += 1
+            if active:scope["entry"]=None
+        key=self._advert_list_key(tool,arguments) if active else None
+        if key is not None:
+            current=scope.get("entry")
+            now=_advert_clock()
+            if current is not None and current["key"]==key and now<=current["expires"]:
+                try:cached=copy.deepcopy(current["value"])
+                except Exception:cached=None
+                if cached is not None:
+                    scope["cache_hits"]+=1
+                    scope["last"]={"observed_at":current["observed_at"],"reused":True,"source_calls":scope["source_calls"],"cache_hits":scope["cache_hits"]}
+                    return cached
+            scope["entry"]=None
+            scope["last"]=None
+            scope["source_calls"]+=1
+        started=_advert_clock()
+        value=await self._call_uncached(tool,arguments)
+        if key is not None and scope.get("active") and _advert_list_cycle.get() is scope:
+            observed=datetime.now(timezone.utc).isoformat()
+            scope["last"]={"observed_at":observed,"reused":False,"source_calls":scope["source_calls"],"cache_hits":scope["cache_hits"]}
+            # Auth/session/generation must remain exactly the same during this read.
+            if key==self._advert_list_key(tool,arguments) and _advert_clock()<=started+_ADVERT_LIST_TTL_SECONDS and self._complete_advert_list(value):
+                try:saved=copy.deepcopy(value)
+                except Exception:saved=None
+                if saved is not None:scope["entry"]={"key":key,"expires":started+_ADVERT_LIST_TTL_SECONDS,"observed_at":observed,"value":saved}
+        return value
+
+    async def _call_uncached(self, tool: str, arguments: dict[str, Any] | None = None) -> Any:
         # These two narrow Content API operations are implemented in the local
         # manager because the installed MCP connector does not expose the
         # recover-from-trash endpoints. They use the same seller token and never

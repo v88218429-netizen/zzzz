@@ -521,6 +521,10 @@ async def run() -> int:
             "status": cabinet.get("status", "missing"),
             "wb_connected": cabinet.get("wb_connected") is True,
             "observed_at": optimizer_snapshot.get("created_at"),
+            "catalog_observed_at": deep_scan.get("catalog_observed_at"),
+            "catalog_list_reused": deep_scan.get("catalog_reused") is True,
+            "catalog_source_calls": deep_scan.get("catalog_source_calls"),
+            "catalog_cache_hits": deep_scan.get("catalog_cache_hits"),
             "economics_observed_at": (portfolio_snapshot or {}).get("generated_at"),
             "campaigns": campaigns,
             "advertised_nm_ids": sorted({
