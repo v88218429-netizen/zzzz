@@ -2966,3 +2966,35 @@ function k2EvolutionReconcileCatalog_(normalized) {
   k2EvolutionWriteCatalogDiagnostics_(result);
   return result;
 }
+
+function k2ProjectionSnapshotRecord_(input) {
+  // Pure, compact metadata. Caller must independently reread raw sources and
+  // corrections before committing the helper. No worksheet mutation here.
+  var p=input.plan, c=p && p.correctionState;
+  var valid=!!(p && p.stockReady && c && c.pending===0 && c.unresolved===0 &&
+    input.k2Digest && input.ivanovoDigest && input.correctionFingerprint &&
+    isFinite(input.k2ObservedAt) && isFinite(input.ivanovoObservedAt) &&
+    isFinite(input.checkedAt) && input.k2ObservedAt<=input.checkedAt &&
+    input.ivanovoObservedAt<=input.checkedAt &&
+    input.checkedAt-input.k2ObservedAt<=30*60000 &&
+    input.checkedAt-input.ivanovoObservedAt<=120*60000);
+  if(!valid) return {state:'UNVERIFIED',reason:'SOURCE_OR_CORRECTION_NOT_VALIDATED'};
+  return {state:'VALID',checkedAt:input.checkedAt,k2ObservedAt:input.k2ObservedAt,
+    ivanovoObservedAt:input.ivanovoObservedAt,k2Count:p.k2SkuCount,ivanovoCount:p.ivanovoCount,
+    k2Digest:input.k2Digest,ivanovoDigest:input.ivanovoDigest,
+    correctionFingerprint:input.correctionFingerprint,superseded:c.superseded,
+    pending:c.pending,unresolved:c.unresolved,k2Sum:p.stock.k2,ivanovoSum:p.stock.ivanovo,
+    physical:p.stock.physical};
+}
+function k2ProjectionValidateSnapshotRecord_(record,current) {
+  if(!record || record.state!=='VALID' || !current ||
+    record.k2ObservedAt!==current.k2ObservedAt || record.ivanovoObservedAt!==current.ivanovoObservedAt ||
+    record.k2Digest!==current.k2Digest || record.ivanovoDigest!==current.ivanovoDigest ||
+    record.correctionFingerprint!==current.correctionFingerprint ||
+    record.k2Count!==current.k2Count || record.ivanovoCount!==current.ivanovoCount ||
+    record.k2Sum!==current.k2Sum || record.ivanovoSum!==current.ivanovoSum ||
+    record.pending!==0 || record.unresolved!==0 || record.physical!==record.k2Sum+record.ivanovoSum) {
+    return {state:'UNVERIFIED',value:null};
+  }
+  return {state:'VALID',value:record.physical};
+}
