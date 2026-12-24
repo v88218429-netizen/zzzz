@@ -11642,19 +11642,20 @@ function ozLightOrdersFreshnessProbe_(body) {
     if(!Number.isFinite(d.getTime())||d.getTime()>now.getTime()+60000)return null;
     return d;
   }
+  var nativeStage='TARGET',sh=null,last=null;
   try{
     if(!cfg||!cfg.id)return fail('OZON_FRESHNESS_TARGET');
-    var ss=SpreadsheetApp.openById(cfg.id);
+    nativeStage='OPEN';var ss=SpreadsheetApp.openById(cfg.id);
     if(ss.getId()!==cfg.id)return fail('OZON_FRESHNESS_TARGET');
-    var sh=ss.getSheetByName('API_Заказы_магазин');
+    nativeStage='SHEET';sh=ss.getSheetByName('API_Заказы_магазин');
     if(!sh||sh.getMaxColumns()<head.length)return fail('OZON_FRESHNESS_SCHEMA');
-    if(JSON.stringify(sh.getRange(1,1,1,head.length).getValues()[0])!==JSON.stringify(head))return fail('OZON_FRESHNESS_HEADER');
-    var last=sh.getLastRow();
+    nativeStage='HEADER';if(JSON.stringify(sh.getRange(1,1,1,head.length).getValues()[0])!==JSON.stringify(head))return fail('OZON_FRESHNESS_HEADER');
+    nativeStage='BOUNDS';last=sh.getLastRow();
     if(!Number.isInteger(last)||last<1||last>2000)return fail('OZON_FRESHNESS_BOUNDS');
     var seen=new Set(),at=0;
     // Read keys only, never order quantities, prices, sales or individual postings.
     if(last>1){
-      var keys=sh.getRange(2,1,last-1,1).getValues();
+      nativeStage='AXIS';var keys=sh.getRange(2,1,last-1,1).getValues();
       if(keys.length!==last-1)return fail('OZON_FRESHNESS_READ');
       for(var i=0;i<keys.length;i++){
         var raw=keys[i][0];if(raw===''||raw===null)return fail('OZON_FRESHNESS_BAD_AXIS');
@@ -11666,18 +11667,79 @@ function ozLightOrdersFreshnessProbe_(body) {
     var out={ok:true,action:action,target:'LIGHT',cabinet:c,today:today,native_readback:true,
       checked_at:now.toISOString(),row_found:!!at,state:'TODAY_ROW_MISSING',observed_at:null,price_state:null,price_observed_at:null};
     if(!at)return out;
-    var state=sh.getRange(at,7,1,2).getValues()[0],price=sh.getRange(at,12,1,2).getValues()[0],d=stamp(state[1]);
+    nativeStage='STATUS';var state=sh.getRange(at,7,1,2).getValues()[0];
+    nativeStage='PRICE';var price=sh.getRange(at,12,1,2).getValues()[0],d=stamp(state[1]);
     if(!['CURRENT','ABSENT_IN_COMPLETE_EXPORT'].includes(state[0])||!d||Utilities.formatDate(d,'Europe/Moscow','yyyy-MM-dd')!==today)return fail('OZON_FRESHNESS_CURRENT_ROW');
     var priceState=price[0],pd=price[1]===''||price[1]===null?null:stamp(price[1]);
     if(!['COMPLETE_RUB','PARTIAL_RUB','LEGACY_V2','ABSENT_PRICE'].includes(priceState))return fail('OZON_FRESHNESS_PRICE_STATUS');
     if((priceState==='LEGACY_V2'&&price[1]!==''&&price[1]!==null)||
        (priceState!=='LEGACY_V2'&&!pd)||(pd&&pd.getTime()>d.getTime()+60000))return fail('OZON_FRESHNESS_PRICE_STAMP');
     // Verify the exact same key/stamp again to reject a concurrently moving row.
-    var again=sh.getRange(at,7,1,2).getValues()[0],againDate=stamp(again[1]);
+    nativeStage='RECHECK';var again=sh.getRange(at,7,1,2).getValues()[0],againDate=stamp(again[1]);
     if(key(sh.getRange(at,1,1,1).getValues()[0][0])!==today||again[0]!==state[0]||!againDate||againDate.getTime()!==d.getTime())return fail('OZON_FRESHNESS_CHANGED_DURING_READ');
-    out.state=state[0];out.observed_at=d.toISOString();out.price_state=priceState;out.price_observed_at=pd?pd.toISOString():null;
+    nativeStage='RETURN';out.state=state[0];out.observed_at=d.toISOString();out.price_state=priceState;out.price_observed_at=pd?pd.toISOString():null;out.read_path='SPREADSHEET_APP';
     return out;
-  }catch(e){return fail('OZON_FRESHNESS_NATIVE_READ_FAILED');} // No raw exception/IDs in public response.
+  }catch(e){return advancedFallback(nativeStage,sh,last);} // Stage codes only, no raw exception/IDs.
+
+  function advancedFallback(stage, sheet, nativeLast){
+    var fallbackStage='BOUNDS';
+    function failed(code){
+      var x=fail(code);x.native_stage=stage;x.fallback_stage=fallbackStage;return x;
+    }
+    try{
+      // Do not infer the occupied row bound from the date column alone: a stray non-date
+      // value elsewhere would be missed. Reuse an independently observed native last row.
+      if(nativeLast===null&&sheet)nativeLast=sheet.getLastRow();
+      if(!Number.isInteger(nativeLast)||nativeLast<1||nativeLast>2000)
+        return failed('OZON_FRESHNESS_NATIVE_READ_FAILED');
+      var tab="'API_Заказы_магазин'!";
+      function get(ranges){
+        var res=Sheets.Spreadsheets.Values.batchGet(cfg.id,{ranges:ranges.map(function(r){return tab+r;}),
+          valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'});
+        if(!res||res.spreadsheetId!==cfg.id||!Array.isArray(res.valueRanges)||res.valueRanges.length!==ranges.length)
+          throw Error('OZON_FRESHNESS_BATCH_SCOPE');
+        return res.valueRanges.map(function(r){return r.values||[];});
+      }
+      function advancedKey(x){
+        if(typeof x==='number'&&Number.isFinite(x)&&x>0){
+          var d=new Date((Math.floor(x)-25569)*86400000);
+          return Number.isFinite(d.getTime())?d.toISOString().slice(0,10):'';
+        }
+        return key(x);
+      }
+      fallbackStage='HEADER_AXIS';
+      var arr=get(nativeLast>1?['A1:M1','A2:A'+nativeLast]:['A1:M1']);
+      if(JSON.stringify(arr[0][0])!==JSON.stringify(head))return failed('OZON_FRESHNESS_HEADER');
+      var dates=arr[1]||[],set=new Set(),at=0;
+      if(dates.length!==nativeLast-1)return failed('OZON_FRESHNESS_READ');
+      for(var i=0;i<dates.length;i++){
+        var k=advancedKey(dates[i][0]);
+        if(!k||k>today||set.has(k))return failed('OZON_FRESHNESS_BAD_AXIS');
+        set.add(k);if(k===today)at=i+2;
+      }
+      var out={ok:true,action:action,target:'LIGHT',cabinet:c,today:today,native_readback:true,
+        checked_at:now.toISOString(),row_found:!!at,state:'TODAY_ROW_MISSING',observed_at:null,price_state:null,price_observed_at:null,
+        read_path:'ADVANCED_VALUES',native_stage:stage};
+      if(!at)return out;
+      fallbackStage='STATUS_PRICE';
+      arr=get(['G'+at+':H'+at,'L'+at+':M'+at]);
+      var state=arr[0][0]||[],price=arr[1][0]||[],d=stamp(state[1]);
+      if(price.length<2)price[1]='';
+      if(!['CURRENT','ABSENT_IN_COMPLETE_EXPORT'].includes(state[0])||!d||Utilities.formatDate(d,'Europe/Moscow','yyyy-MM-dd')!==today)
+        return failed('OZON_FRESHNESS_CURRENT_ROW');
+      var ps=price[0],pd=price[1]===''||price[1]===null?null:stamp(price[1]);
+      if(!['COMPLETE_RUB','PARTIAL_RUB','LEGACY_V2','ABSENT_PRICE'].includes(ps))return failed('OZON_FRESHNESS_PRICE_STATUS');
+      if((ps==='LEGACY_V2'&&price[1]!==''&&price[1]!==null)||(ps!=='LEGACY_V2'&&!pd)||(pd&&pd.getTime()>d.getTime()+60000))
+        return failed('OZON_FRESHNESS_PRICE_STAMP');
+      fallbackStage='RECHECK';
+      arr=get(['A'+at,'G'+at+':H'+at]);
+      var again=arr[1][0]||[],againDate=stamp(again[1]);
+      if(advancedKey((arr[0][0]||[])[0])!==today||again[0]!==state[0]||!againDate||againDate.getTime()!==d.getTime())
+        return failed('OZON_FRESHNESS_CHANGED_DURING_READ');
+      out.state=state[0];out.observed_at=d.toISOString();out.price_state=ps;out.price_observed_at=pd?pd.toISOString():null;
+      return out;
+    }catch(ignored){return failed('OZON_FRESHNESS_NATIVE_READ_FAILED');}
+  }
 }
 // END OZON_LIGHT_ORDERS_FRESHNESS_PROBE_V1
 
