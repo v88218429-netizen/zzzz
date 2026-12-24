@@ -4965,6 +4965,178 @@ function sellmonitorGithubPublishCampaignSettings_(body) {
           client_catalog:clientCatalog};
 }
 
+
+// WB_CAMPAIGN_V3_CANDIDATE_PROBE_V1_BEGIN — read-only private retention proof; no apply action.
+function wbCampaignCandidateProbeNeed_(ok,code){if(!ok)throw new Error('WB_CAMPAIGN_V3_'+code);}
+function wbCampaignCandidateProbeStamp_(v){
+  return v instanceof Date?v.getTime():typeof v==='string'&&v?Date.parse(v):NaN;
+}
+function wbCampaignCandidateProbeFields_(){
+  return ['alias','advert_id','nm_id','name','status','bid_type','payment_type','currency','placements','search_bid','recommendation_bid','combined_bid','updated_at','source','quality'];
+}
+function wbCampaignCandidateProbeKey_(ad,nm){return String(ad)+'|'+(nm==null?'campaign':String(nm));}
+function wbCampaignCandidateProbeBid_(v){return v==null||v===''?null:v;}
+function wbCampaignCandidateProbeCheck_(body,now,known,others,legacyRows,nativeRows){
+  var need=wbCampaignCandidateProbeNeed_, alias=String(body.alias||''),fields=wbCampaignCandidateProbeFields_(),
+      V2='WB /api/advert/v2/adverts',V3='WB /api/advert/v3/adverts',ACTIVE=[4,9,11],statuses=[4,7,9,11];
+  need(['ap','aa','yv'].indexOf(alias)>=0&&body.mode==='PROBE'&&body.source==='WB_CAMPAIGN_V3_CANDIDATE_V1','MODE');
+  var observed=Date.parse(String(body.observed_at||''));
+  need(isFinite(observed)&&observed<=now&&now-observed<=20*60000,'FRESHNESS');
+  function id(v){need(typeof v==='number'&&Number.isSafeInteger(v)&&v>0,'ID');return String(v);}
+  function array(v,max){need(Array.isArray(v)&&v.length<=max,'ARRAY');return v;}
+  var catalog=Object.create(null),listing=Object.create(null),v3=Object.create(null),rows=Object.create(null),campaigns=Object.create(null);
+  array(body.catalog,5000).forEach(function(v){var k=id(v);need(!catalog[k],'CATALOG_DUP');catalog[k]=true;});
+  var own=Object.keys(known),cat=Object.keys(catalog),matched=cat.filter(function(k){return !!known[k];});
+  need(own.length>0&&cat.length>0&&matched.length>=0.65*own.length&&matched.length>=0.65*cat.length,'ACCOUNT_SCOPE');
+  others.forEach(function(other){need(!cat.some(function(k){return !!other[k];}),'FOREIGN_CATALOG');});
+  array(body.listing,30000).forEach(function(r){
+    need(Array.isArray(r)&&r.length===2&&statuses.indexOf(r[1])>=0,'LISTING_ROW');
+    var k=id(r[0]);need(!listing[k],'LISTING_DUP');listing[k]={status:r[1]};
+  });
+  array(body.v3_campaigns,30000).forEach(function(r){
+    need(Array.isArray(r)&&r.length===3&&statuses.indexOf(r[1])>=0,'V3_EVIDENCE');
+    var k=id(r[0]),t=wbCampaignCandidateProbeStamp_(r[2]);
+    need(!v3[k]&&isFinite(t)&&t<=observed,'V3_TIMESTAMP');v3[k]={status:r[1],updated:t};
+  });
+  function canonical(r){
+    need(r&&typeof r==='object'&&!Array.isArray(r)&&Object.keys(r).length===fields.length&&fields.every(function(f){return Object.prototype.hasOwnProperty.call(r,f);})&&r.alias===alias,'ROW_SCHEMA');
+    var ad=id(r.advert_id),nm=r.nm_id==null?null:id(r.nm_id),key=wbCampaignCandidateProbeKey_(ad,nm),
+        ts=wbCampaignCandidateProbeStamp_(r.updated_at);
+    need(statuses.indexOf(r.status)>=0&&isFinite(ts)&&ts<=observed,'ROW_STATUS_TIME');
+    need(r.name==null||typeof r.name==='string'&&r.name.length<=500,'NAME');
+    need(['manual','unified'].indexOf(r.bid_type)>=0&&typeof r.payment_type==='string'&&r.payment_type.length>0&&typeof r.currency==='string'&&r.currency.length>0,'SEMANTIC');
+    var p=array(r.placements,2),seen=Object.create(null);
+    p.forEach(function(x){need(['search','recommendation','recommendations','combined'].indexOf(x)>=0&&!seen[x],'PLACEMENT');seen[x]=true;});
+    ['search_bid','recommendation_bid','combined_bid'].forEach(function(f){need(r[f]===null||typeof r[f]==='number'&&Number.isSafeInteger(r[f])&&r[f]>=0,'BID');});
+    if(nm===null)need(r.search_bid===null&&r.recommendation_bid===null&&r.combined_bid===null,'CAMPAIGN_BID');
+    if(r.source===V3){
+      need(r.quality==='FACT_CURRENT_CAMPAIGN_SKU_SETTINGS_V3'&&v3[ad]&&v3[ad].status===r.status&&v3[ad].updated===ts,'V3_PROVENANCE');
+      if(r.bid_type==='unified'){
+        need(p.length===1&&p[0]==='combined'&&r.search_bid===null&&r.recommendation_bid===null,'COMBINED');
+        if(nm!==null&&ACTIVE.indexOf(r.status)>=0)need(r.combined_bid!==null,'ACTIVE_BID');
+      }else{
+        need(p.length>0&&!seen.combined&&r.combined_bid===null,'MANUAL');
+        need(seen.search||r.search_bid===null,'DISABLED_BID');
+        need(seen.recommendation||seen.recommendations||r.recommendation_bid===null,'DISABLED_BID');
+        if(nm!==null&&ACTIVE.indexOf(r.status)>=0){
+          need(!seen.search||r.search_bid!==null,'ACTIVE_BID');
+          need(!(seen.recommendation||seen.recommendations)||r.recommendation_bid!==null,'ACTIVE_BID');
+        }
+      }
+      if(ACTIVE.indexOf(r.status)>=0){
+        need(listing[ad]&&listing[ad].status===r.status,'ACTIVE_STATUS');
+        if(nm!==null)need(catalog[nm],'ACTIVE_FOREIGN_SKU');
+      }
+    }else{
+      need(r.source===V2&&['MISSING_FROM_V3_HISTORICAL','STALE_V3_RETAIN_V2'].indexOf(r.quality)>=0,'RETAIN_PROVENANCE');
+      need(r.status===7&&r.combined_bid===null&&(!listing[ad]||listing[ad].status===7),'RETAIN_NOT_CLOSED');
+      if(r.quality==='STALE_V3_RETAIN_V2')
+        need(listing[ad]&&listing[ad].status===7&&v3[ad]&&v3[ad].status!==7&&v3[ad].updated<ts,'STALE_EVIDENCE');
+      else if(nm===null)need(!v3[ad],'MISSING_CAMPAIGN_EVIDENCE');
+    }
+    return {key:key,ad:ad,nm:nm,ts:ts,row:r};
+  }
+  array(body.rows,40000).forEach(function(r){
+    var z=canonical(r);need(!rows[z.key],'ROW_DUP');rows[z.key]=z;
+    if(z.nm===null)campaigns[z.ad]=z;
+  });
+  need(Object.keys(campaigns).length>0,'EMPTY');
+  var active=0,activePairs=Object.create(null);
+  Object.keys(rows).forEach(function(k){
+    var z=rows[k],head=campaigns[z.ad];need(!!head,'CAMPAIGN_HEAD');
+    if(z.nm!==null&&z.row.source===V3&&ACTIVE.indexOf(z.row.status)>=0){
+      need(head.row.source===V3&&head.row.status===z.row.status,'ACTIVE_HEAD');
+      activePairs[z.ad]=(activePairs[z.ad]||0)+1;
+    }
+  });
+  Object.keys(listing).forEach(function(ad){
+    if(ACTIVE.indexOf(listing[ad].status)<0)return;
+    active++;
+    var h=campaigns[ad];
+    need(h&&h.row.source===V3&&h.row.status===listing[ad].status&&activePairs[ad]>0,'ACTIVE_COVERAGE');
+  });
+  // Every observed v3 campaign has a current head or a dated retained completed head.
+  Object.keys(v3).forEach(function(ad){need(!!campaigns[ad],'V3_CAMPAIGN_MISSING');});
+  var legacy=Object.create(null),legacyCampaign=Object.create(null),legacyHistoricalOutside=0,legacyActiveOutside=0;
+  legacyRows.forEach(function(r){
+    if(String(r[0])!==alias)return;
+    var ad=id(r[1]),nm=id(r[2]),key=wbCampaignCandidateProbeKey_(ad,nm);
+    need(!legacy[key]&&r[14]===V2&&r[15]==='FACT_CURRENT_CAMPAIGN_SKU_SETTINGS','LEGACY_PROVENANCE');
+    legacy[key]=r;(legacyCampaign[ad]||(legacyCampaign[ad]=[])).push(r);
+    if(!rows[key]){
+      if(ACTIVE.indexOf(Number(r[4]))>=0)legacyActiveOutside++;
+      else legacyHistoricalOutside++;
+    }
+  });
+  function legacyEqual(z,r,withBid){
+    var x=z.row,p=x.placements;
+    return Number(r[4])===x.status&&String(r[3]||'')===String(x.name||'')&&String(r[5]||'')===x.bid_type&&String(r[6]||'')===x.payment_type&&String(r[7]||'')===x.currency&&
+      (r[10]===true)===(p.indexOf('search')>=0)&&(r[11]===true)===(p.indexOf('recommendations')>=0||p.indexOf('recommendation')>=0)&&
+      wbCampaignCandidateProbeStamp_(r[12])===z.ts&&(!withBid||
+        wbCampaignCandidateProbeBid_(r[8])===x.search_bid&&wbCampaignCandidateProbeBid_(r[9])===x.recommendation_bid);
+  }
+  var retained=0,retainedLegacyPass=0,retainedLegacyMissing=0,retainedLegacyMismatch=0;
+  Object.keys(rows).forEach(function(k){
+    var z=rows[k];if(z.row.source!==V2)return;retained++;
+    var baselines=z.nm===null?(legacyCampaign[z.ad]||[]):(legacy[k]?[legacy[k]]:[]);
+    if(!baselines.length)retainedLegacyMissing++;
+    else if(baselines.some(function(r){return legacyEqual(z,r,z.nm!==null);}))retainedLegacyPass++;
+    else retainedLegacyMismatch++;
+  });
+  // Candidate-sheet readback comparator, if independently present. Never create or update it here.
+  var nativePresent=nativeRows!==null,nativeMatches=0,nativeMismatch=0,nativeMissing=0,nativeOutside=0;
+  if(nativePresent){
+    var seen=Object.create(null);
+    nativeRows.forEach(function(r){
+      if(r.alias!==alias)return;
+      var k=wbCampaignCandidateProbeKey_(r.advert_id,r.nm_id);need(!seen[k],'NATIVE_DUP');seen[k]=true;
+      if(!rows[k]){nativeOutside++;return;}
+      var expected=rows[k].row;
+      if(fields.every(function(f){return JSON.stringify(r[f])===JSON.stringify(expected[f]);}))nativeMatches++;
+      else nativeMismatch++;
+    });
+    nativeMissing=Object.keys(rows).filter(function(k){return !seen[k];}).length;
+  }
+  return {ok:true,action:'wb_campaign_settings_v3_candidate_probe',alias:alias,probe:true,native_write:false,
+    catalog_count:cat.length,matched_catalog:matched.length,listing_campaigns:Object.keys(listing).length,active_campaigns:active,
+    candidate_rows:Object.keys(rows).length,retained_rows:retained,retained_legacy_pass:retainedLegacyPass,
+    retained_legacy_missing:retainedLegacyMissing,retained_legacy_mismatch:retainedLegacyMismatch,
+    legacy_historical_outside:legacyHistoricalOutside,legacy_active_outside:legacyActiveOutside,
+    native_present:nativePresent,native_matches:nativeMatches,native_mismatch:nativeMismatch,native_missing:nativeMissing,native_outside:nativeOutside,
+    retention_preflight_ready:retainedLegacyPass===retained&&legacyActiveOutside===0,
+    migration_ready:false};
+}
+function sellmonitorGithubWbCampaignCandidateProbe_(body){
+  var need=wbCampaignCandidateProbeNeed_,alias=String(body.alias||'');
+  need(['ap','aa','yv'].indexOf(alias)>=0,'ALIAS');
+  var stores=SMC_WB_INNER_SUMMARY_V1.stores,routes={ap:stores.sanych_wb.id,aa:stores.air_wb.id,yv:stores.hozyayushka_wb.id};
+  var known=wbCurrentOpsKnown_(SpreadsheetApp.openById(routes[alias]).getSheetByName('01_Дни')),
+      others=Object.keys(routes).filter(function(k){return k!==alias;}).map(function(k){
+        return wbCurrentOpsKnown_(SpreadsheetApp.openById(routes[k]).getSheetByName('01_Дни'));
+      });
+  var book=SpreadsheetApp.openById(SMC_WB_TRAFFIC.SPREADSHEET_ID),old=book.getSheetByName('19_AD_CAMPAIGN_SETTINGS'),
+      expectedOld=['store_id','advert_id','nmId','campaign_name','status','bid_type','payment_type','currency','search_bid_kopecks',
+                   'recommendation_bid_kopecks','search_placement','recommendation_placement','updated_at','observed_at','source','quality','loaded_at'];
+  var legacy=[];
+  if(old){
+    need(old.getLastRow()>=1&&JSON.stringify(old.getRange(1,1,1,expectedOld.length).getValues()[0])===JSON.stringify(expectedOld),'LEGACY_HEADER');
+    if(old.getLastRow()>1)legacy=old.getRange(2,1,old.getLastRow()-1,expectedOld.length).getValues();
+  }
+  var sh=book.getSheetByName('19_AD_CAMPAIGN_SETTINGS_V3_CANDIDATE'),native=null,fields=wbCampaignCandidateProbeFields_();
+  if(sh){
+    need(sh.getLastRow()>=1&&JSON.stringify(sh.getRange(1,1,1,fields.length).getValues()[0])===JSON.stringify(fields),'NATIVE_HEADER');
+    native=[];
+    if(sh.getLastRow()>1)sh.getRange(2,1,sh.getLastRow()-1,fields.length).getValues().forEach(function(row){
+      if(String(row[0])!==alias)return;
+      var r={};fields.forEach(function(f,i){r[f]=row[i]===''?null:row[i];});
+      try{r.placements=JSON.parse(String(r.placements));}catch(e){throw new Error('WB_CAMPAIGN_V3_NATIVE_PLACEMENTS');}
+      native.push(r);
+    });
+  }
+  return wbCampaignCandidateProbeCheck_(body,Date.now(),known,others,legacy,native);
+}
+// WB_CAMPAIGN_V3_CANDIDATE_PROBE_V1_END
+
 function sellmonitorGithubPublishAdClusters_(body) {
   body = body || {};
   var shop = String(body.cabinet || '').trim();
@@ -8523,6 +8695,7 @@ function doPost(e) {
     if(action==='fbs_status_poll_candidates')return sellmonitorGithubWebJson_(fbsPollCandidates_(body));
     if(action==='fbs_status_poll_apply')return sellmonitorGithubWebJson_(fbsPollApply_(body));
     if(['fbs_status_watchdog_probe','fbs_status_watchdog_status','fbs_status_watchdog_install'].includes(action))return sellmonitorGithubWebJson_(fbsWdDispatch_(action,body));
+    if(action==='publish_ozon_receipt_cohort_aggregate'){if(body.mode!=='PROBE')throw Error('OZON_RC_PROBE_ONLY_RELEASE');return sellmonitorGithubWebJson_(ozRcPublish_(body));}
     // Authenticated Ozon ads route: only compact Light workbooks, no archive mutations.
     if (action === 'publish_ozon_performance_daily' || action === 'publish_ozon_performance_sku_daily') {
       return sellmonitorGithubWebJson_(ozPerfLightPublish_(body, action === 'publish_ozon_performance_sku_daily', action));
@@ -8619,6 +8792,9 @@ function doPost(e) {
       });
     }
 
+    // Authenticated, exact own Light orders timestamp only; no native writes or trigger changes.
+    if (action === 'ozon_light_orders_freshness_probe') return sellmonitorGithubWebJson_(ozLightOrdersFreshnessProbe_(body));
+
     if (action === 'health') {
       return sellmonitorGithubWebJson_({
         ok: true,
@@ -8643,6 +8819,10 @@ function doPost(e) {
 
     if (action === 'publish_search_positions') {
       return sellmonitorGithubWebJson_(sellmonitorGithubPublishRuntimeSearch_(body.cabinet || '', body.snapshot || {}));
+    }
+
+    if (action === 'wb_campaign_settings_v3_candidate_probe') {
+      return sellmonitorGithubWebJson_(sellmonitorGithubWbCampaignCandidateProbe_(body));
     }
 
     if (action === 'publish_campaign_settings') {
@@ -8685,6 +8865,8 @@ function doPost(e) {
     if (action === 'wb_current_watchdog_probe') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'PROBE'));
     if (action === 'wb_current_watchdog_install') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'INSTALL'));
     if (action === 'wb_current_watchdog_status') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'STATUS'));
+    if (action === 'wb_current_watchdog_batch_plan_probe') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'BATCH_PLAN_PROBE'));
+    if (action === 'wb_mature_cohort_private_probe') return sellmonitorGithubWebJson_(sellmonitorGithubWbMatureCohortPrivateProbe_(body));
 
     if (action === 'publish_wb_current_ops') {
       return sellmonitorGithubWebJson_(sellmonitorGithubPublishWbCurrentOps_(body));
@@ -10212,20 +10394,20 @@ function wbCurrentOpsPayload_(body, now, today) {
     v.forEach(function(x,j){ wbCurrentOpsNeed_(typeof x==='number'&&isFinite(x)&&x>=0&&(j===1||Math.floor(x)===x),'WB_CURRENT_NUMERIC'); });
     rows[k]=v;
   });
-  var metadata=Object.create(null);
+  var metadata=Object.create(null), metadataOriginal=Object.create(null);
   wbCurrentOpsNeed_(Array.isArray(body.metadata)&&body.metadata.length===Object.keys(observed).length,'WB_CURRENT_METADATA_SIZE');
   body.metadata.forEach(function(r){
     wbCurrentOpsNeed_(Array.isArray(r)&&r.length===3,'WB_CURRENT_METADATA');
     var k=wbCurrentOpsId_(r[0]);wbCurrentOpsNeed_(observed[k]&&!metadata[k],'WB_CURRENT_METADATA_DUP_OR_FOREIGN');
     wbCurrentOpsNeed_(typeof r[1]==='string'&&r[1].length<=500&&typeof r[2]==='string'&&r[2].length<=500,'WB_CURRENT_METADATA_TEXT');
-    metadata[k]=r.slice(1).map(function(v){return /^[=+@-]/.test(v)?"'"+v:v;});
+    metadataOriginal[k]=r.slice(1);metadata[k]=r.slice(1).map(function(v){return /^[=+@-]/.test(v)?"'"+v:v;});
   });
   var union=Object.assign({},catalog,observed), count=Object.keys(rows).length, requested=Object.keys(union).length;
   var full=count===requested&&Object.keys(catalog).every(function(k){return !!observed[k];});
   var coverage=(full?'Весь ассортимент API':'Наблюдаемая сумма, неполное покрытие')+' · '+count+'/'+requested+' SKU · текущий день';
-  return {alias:alias,day:day,stamp:stamp,probe:body.probe,catalog:catalog,observed:observed,rows:rows,metadata:metadata,union:union,count:count,requested:requested,full:full,coverage:coverage};
+  return {alias:alias,day:day,stamp:stamp,probe:body.probe,catalog:catalog,observed:observed,rows:rows,metadata:metadata,metadataOriginal:metadataOriginal,union:union,count:count,requested:requested,full:full,coverage:coverage};
 }
-function wbCurrentOpsKnown_(sheet) {
+function wbCurrentOpsKnown_(sheet,rawText) {
   wbCurrentOpsNeed_(sheet&&sheet.getName()==='01_Дни','WB_CURRENT_RNP_TAB');
   var values=sheet.getRange(3,6,Math.max(1,sheet.getLastRow()-2),4).getValues(), out=Object.create(null);
   values.forEach(function(r){
@@ -10233,7 +10415,7 @@ function wbCurrentOpsKnown_(sheet) {
     var id=wbCurrentOpsId_(r[0]);wbCurrentOpsNeed_(!out[id],'WB_CURRENT_DUP_RNP_SKU');
     var name=String(r[1]||r[2]||id);
     // Product text, not a formula.
-    out[id]=/^[=+@-]/.test(name)?"'"+name:name;
+    out[id]=!rawText&&/^[=+@-]/.test(name)?"'"+name:name;
   });
   wbCurrentOpsNeed_(Object.keys(out).length>0,'WB_CURRENT_EMPTY_RNP');
   return out;
@@ -10344,6 +10526,80 @@ function wbCurrentOpsViewGrowth_(current,need,cols,totalCells,rawGrowth) {
   wbCurrentOpsNeed_(max>=need,'WB_CURRENT_VIEW_CAPACITY_LIMIT');
   return need<=current?current:Math.min(max,Math.max(need,current+500));
 }
+
+function wbCurrentOpsBatchPlan_(source,view,rawWrites,work) {
+  // Exactly the same four write surfaces as the legacy publisher. No finance/formula cells.
+  var requests=[], ranges=[], expected=[];
+  function serial(day){
+    wbCurrentOpsNeed_(/^\d{4}-\d{2}-\d{2}$/.test(day),'WB_CURRENT_BATCH_DATE');
+    var n=Date.parse(day+'T00:00:00Z')/86400000+25569;
+    wbCurrentOpsNeed_(isFinite(n)&&Math.floor(n)===n,'WB_CURRENT_BATCH_DATE');return n;
+  }
+  function cell(v){
+    if(v===''||v==null)return {};
+    if(typeof v==='number'){wbCurrentOpsNeed_(isFinite(v),'WB_CURRENT_BATCH_VALUE');return {userEnteredValue:{numberValue:v}};}
+    if(typeof v==='boolean')return {userEnteredValue:{boolValue:v}};
+    wbCurrentOpsNeed_(typeof v==='string','WB_CURRENT_BATCH_VALUE');
+    return {userEnteredValue:{stringValue:v}};
+  }
+  function col(n){var a='';for(;n>0;n=Math.floor((n-1)/26))a=String.fromCharCode(65+(n-1)%26)+a;return a;}
+  function add(sheet,writes,startCol,project,dateAt,textFrom,textTo){
+    var groups=[],sorted=writes.slice().sort(function(a,b){return a.r-b.r;});
+    sorted.forEach(function(w){
+      var group=groups[groups.length-1];
+      if(!group||group.start+group.rows.length!==w.r){group={start:w.r,rows:[]};groups.push(group);}
+      var row=project(w).slice();
+      if(dateAt>=0)row[dateAt]=serial(row[dateAt]);
+      row=row.map(function(v){return v instanceof Date?v.toISOString():v==null?'':v;});
+      group.rows.push(row);
+    });
+    groups.forEach(function(g){
+      var start=g.start-1,end=start+g.rows.length,width=g.rows[0].length,sid=sheet.getSheetId();
+      wbCurrentOpsNeed_(g.rows.every(function(r){return r.length===width;}),'WB_CURRENT_BATCH_WIDTH');
+      requests.push({updateCells:{start:{sheetId:sid,rowIndex:start,columnIndex:startCol-1},
+        rows:g.rows.map(function(r){return {values:r.map(cell)};}),fields:'userEnteredValue'}});
+      function format(c1,c2,numberFormat){requests.push({repeatCell:{range:{sheetId:sid,startRowIndex:start,endRowIndex:end,startColumnIndex:c1,endColumnIndex:c2},
+        cell:{userEnteredFormat:{numberFormat:numberFormat}},fields:'userEnteredFormat.numberFormat'}});}
+      if(dateAt>=0)format(startCol-1+dateAt,startCol+dateAt,{type:'DATE',pattern:'dd.mm.yyyy'});
+      if(textFrom!=null)format(textFrom,textTo,{type:'TEXT'});
+      ranges.push("'"+sheet.getName()+"'!"+col(startCol)+g.start+":"+col(startCol+width-1)+end);
+      expected.push({rows:g.rows,width:width});
+    });
+  }
+  add(source,rawWrites,1,function(w){var row=w.row.slice();if(w.rawNames){row[3]=w.rawNames[0];row[4]=w.rawNames[1];}return row;},0,3,5);
+  add(view,work.filter(function(w){return !!w.head;}),1,function(w){return w.head.concat(w.values);},0,null,null);
+  add(view,work.filter(function(w){return !w.head;}),4,function(w){return w.values;},-1,null,null);
+  add(view,work,19,function(w){return [w.status];},-1,null,null);
+  wbCurrentOpsNeed_(requests.length>0&&ranges.length===expected.length,'WB_CURRENT_BATCH_EMPTY');
+  return {requests:requests,ranges:ranges,expected:expected};
+}
+function wbCurrentOpsBatchReadback_(result,plan) {
+  wbCurrentOpsNeed_(result&&Array.isArray(result.valueRanges)&&result.valueRanges.length===plan.expected.length,'WB_CURRENT_BATCH_READBACK_COUNT');
+  plan.expected.forEach(function(g,i){
+    var a=result.valueRanges[i], got=a.values||[];
+    wbCurrentOpsNeed_(got.length<=g.rows.length,'WB_CURRENT_BATCH_READBACK_HEIGHT');
+    g.rows.forEach(function(row,j){
+      var back=got[j]||[];
+      wbCurrentOpsNeed_(back.length<=g.width,'WB_CURRENT_BATCH_READBACK_WIDTH');
+      row.forEach(function(v,k){
+        var x=back[k]==null?'':back[k];
+        wbCurrentOpsNeed_(typeof x===typeof v&&(typeof v==='number'?Math.abs(x-v)<1e-8:x===v),'WB_CURRENT_BATCH_READBACK_CELL');
+      });
+    });
+  });
+  return true;
+}
+function wbCurrentOpsFastWrite_(book,source,view,rawWrites,work) {
+  var plan=wbCurrentOpsBatchPlan_(source,view,rawWrites,work), started=Date.now();
+  // Atomic value + exact date/text formatting requests in one native request.
+  // Never fall back/retry on an ambiguous batch response. Native readback is mandatory.
+  Sheets.Spreadsheets.batchUpdate({requests:plan.requests},book.getId());
+  var written=Date.now();
+  var back=Sheets.Spreadsheets.Values.batchGet(book.getId(),{ranges:plan.ranges,valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'});
+  wbCurrentOpsBatchReadback_(back,plan);
+  return {batchWriteMs:written-started,batchReadbackMs:Date.now()-written};
+}
+
 function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
   var current=new Date(), today=Utilities.formatDate(current,'Europe/Moscow','yyyy-MM-dd');
   var state=wbCurrentOpsPayload_(body,current.getTime(),today);
@@ -10362,7 +10618,7 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
         return {ok:true,action:'publish_wb_current_ops',alias:state.alias,day:state.day,skippedFresh:true,readback:false};
       state.coverage+=' · резервный облачный таймер';
     }
-    var known=wbCurrentOpsKnown_(book.getSheetByName('01_Дни'));
+    var known=wbCurrentOpsKnown_(book.getSheetByName('01_Дни'),!!(internalOptions&&(internalOptions.fastBatch===true||internalOptions.fastBatchPlanProbe===true)));
     var others=Object.keys(routes).filter(function(k){return k!==state.alias;}).map(function(k){
       return wbCurrentOpsKnown_(SpreadsheetApp.openById(routes[k]).getSheetByName('01_Дни'));
     });
@@ -10391,7 +10647,7 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
       // For missing current metrics keep the older observation explicitly dated; never invent zero.
       var fresh=!!state.rows[k], metrics=fresh?state.rows[k]:(prev?prior.slice(5,9):['','','','']);
       var observedAt=fresh?state.stamp:(prior[9]||'');
-      return {r:prev?prev.r:++rawLast,row:[state.day,state.alias,Number(k),names[0],names[1]].concat(metrics,
+      return {r:prev?prev.r:++rawLast,rawNames:state.metadataOriginal[k]||null,row:[state.day,state.alias,Number(k),names[0],names[1]].concat(metrics,
         [observedAt,state.stamp,!!state.catalog[k],!!state.observed[k],fresh,!!known[k],state.coverage,'WB_ANALYTICS_PRODUCTS_PERIOD_V1'])};
     });
     var viewNeed=plan.work.reduce(function(n,w){return Math.max(n,w.r);},view.getLastRow()), viewRows=view.getMaxRows(),
@@ -10399,6 +10655,14 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
     if(viewNeed>viewRows||rawGrowth>0){
       var totalCells=book.getSheets().reduce(function(total,sh){return total+sh.getMaxRows()*sh.getMaxColumns();},0);
       viewRows=wbCurrentOpsViewGrowth_(viewRows,viewNeed,view.getMaxColumns(),totalCells,rawGrowth);
+    }
+    var batchTiming=null,batchPlanProof=null;
+    if(internalOptions&&internalOptions.fastBatchPlanProbe===true){
+      wbCurrentOpsNeed_(state.probe&&source,'WB_CURRENT_BATCH_PROBE_MODE');
+      var preview=wbCurrentOpsBatchPlan_(source,view,rawWrites,plan.work);
+      batchPlanProof={requestCount:preview.requests.length,readRanges:preview.ranges.length,
+        valueCells:preview.expected.reduce(function(n,g){return n+g.rows.length*g.width;},0),
+        gridGrowth:viewRows>view.getMaxRows()||rawLast>source.getMaxRows(),planningMs:Date.now()-current.getTime()};
     }
     function writeGroups(sheet,writes,col,project,dayAt) {
       var sorted=writes.slice().sort(function(a,b){return a.r-b.r;}), groups=[];
@@ -10420,20 +10684,27 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
     if(!state.probe){
       var beforeWrite=new Date();
       wbCurrentOpsNeed_(Utilities.formatDate(beforeWrite,'Europe/Moscow','yyyy-MM-dd')===state.day&&beforeWrite.getTime()-Date.parse(state.stamp)<=20*60*1000,'WB_CURRENT_STALE');
-      if(viewRows>view.getMaxRows())view.insertRowsAfter(view.getMaxRows(),viewRows-view.getMaxRows());
+      var gridChanged=false;
+      if(viewRows>view.getMaxRows()){view.insertRowsAfter(view.getMaxRows(),viewRows-view.getMaxRows());gridChanged=true;}
       if(!source){
-        source=book.insertSheet('119_WB_Текущий_API');
+        source=book.insertSheet('119_WB_Текущий_API');gridChanged=true;
         if(source.getMaxColumns()<rawHeaders.length)source.insertColumnsAfter(source.getMaxColumns(),rawHeaders.length-source.getMaxColumns());
         source.getRange(1,1,1,rawHeaders.length).setValues([rawHeaders]); source.hideSheet();
       }
-      if(rawLast>source.getMaxRows())source.insertRowsAfter(source.getMaxRows(),rawLast-source.getMaxRows());
+      if(rawLast>source.getMaxRows()){source.insertRowsAfter(source.getMaxRows(),rawLast-source.getMaxRows());gridChanged=true;}
+      // Explicit internal pilot only. Existing primary and watchdog behavior remains unchanged.
+      if(internalOptions&&internalOptions.fastBatch===true){
+        if(gridChanged)SpreadsheetApp.flush();
+        batchTiming=wbCurrentOpsFastWrite_(book,source,view,rawWrites,plan.work);
+      }else{
       writeGroups(source,rawWrites,1,function(w){return w.row;},0);
       writeGroups(view,plan.work.filter(function(w){return !!w.head;}),1,function(w){return w.head.concat(w.values);},0);
       writeGroups(view,plan.work.filter(function(w){return !w.head;}),4,function(w){return w.values;},-1);
       writeGroups(view,plan.work,19,function(w){return [w.status];},-1);
+      }
     }
     return {ok:true,action:'publish_wb_current_ops',alias:state.alias,day:state.day,observed_at:state.stamp,probe:state.probe,
-      source_rows:state.count,requested:state.requested,matched:plan.matched,raw_rows:rawWrites.length,full:state.full,readback:!state.probe};
+      source_rows:state.count,requested:state.requested,matched:plan.matched,raw_rows:rawWrites.length,full:state.full,readback:!state.probe,batchTiming:batchTiming,batchPlanProof:batchPlanProof};
   } finally {try{wbCurrentOpsRelease_(lease);}catch(ignored){}}
 }
 // WB_CURRENT_OPS_V1_END
@@ -10592,6 +10863,13 @@ function wbCurrentWatchdogAdmin_(body,mode) {
     // Strictly read-only, including no proof/property writes.
     return {ok:true,action:'wb_current_watchdog_probe',alias:alias,source_rows:result.source_rows,requested:result.requested,matched:result.matched,probe:true};
   }
+  if(mode==='BATCH_PLAN_PROBE'){
+    var started=Date.now(),payload=wbCurrentWatchdogCollect_(alias),sourceMs=Date.now()-started;
+    var proof=sellmonitorGithubPublishWbCurrentOps_(payload,{fastBatchPlanProbe:true});
+    wbCurrentOpsNeed_(proof.ok===true&&proof.alias===alias&&proof.probe===true&&proof.readback===false&&proof.batchPlanProof&&proof.matched>0,'WB_CURRENT_BATCH_PROBE_FAILED');
+    return {ok:true,action:'wb_current_watchdog_batch_plan_probe',alias:alias,probe:true,native_write:false,
+      source_rows:proof.source_rows,requested:proof.requested,matched:proof.matched,sourceMs:sourceMs,plan:proof.batchPlanProof};
+  }
   function owned(){return ScriptApp.getProjectTriggers().filter(function(t){return t.getHandlerFunction()===r.handler;});}
   if(mode==='INSTALL'){
     wbCurrentOpsNeed_(body.confirm==='WB_CURRENT_WATCHDOG_V1','WB_WATCHDOG_INSTALL_CONFIRM');
@@ -10638,6 +10916,86 @@ function wbCurrentWatchdogAa_(){wbCurrentWatchdogTick_('aa');}
 function wbCurrentWatchdogYv_(){wbCurrentWatchdogTick_('yv');}
 // WB_CURRENT_WATCHDOG_V1_END
 
+
+
+// WB_MATURE_COHORT_PRIVATE_PROBE_V1_BEGIN — original-order-date period source, read-only.
+function wbMatureCohortPrivateNeed_(ok,code){if(!ok)throw new Error('WB_MATURE_COHORT_'+code);}
+function wbMatureCohortPrivateHeaders_(){
+  return ['account','start','end','nmId','orders','buyouts','cancels','unresolved','buyouts_per_order','buyouts_per_completed',
+    'forecast_eligible','row_status','coverage','observed_at','source'];
+}
+function wbMatureCohortPrivatePlan_(body,now,known,others,existing) {
+  var need=wbMatureCohortPrivateNeed_,alias=String(body.alias||''),source='WB_ANALYTICS_ORDER_DATE_COHORT_PERIOD_V1',
+      start='2026-11-24',end='2026-12-11',header=wbMatureCohortPrivateHeaders_();
+  need(['aa','yv'].indexOf(alias)>=0&&body.mode==='PROBE'&&body.source===source&&body.start===start&&body.end===end,'SCOPE');
+  var stamp=String(body.observed_at||''),ts=Date.parse(stamp);
+  need(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(stamp)&&isFinite(ts)&&ts<=now&&now-ts<=20*60000&&ts-Date.parse(end+'T23:59:59+03:00')>=12*86400000,'FRESHNESS');
+  function id(v){need(typeof v==='number'&&Number.isSafeInteger(v)&&v>0,'ID');return String(v);}
+  function ids(a){need(Array.isArray(a)&&a.length<=1000,'CATALOG');var map=Object.create(null);a.forEach(function(v){var k=id(v);need(!map[k],'DUP_CATALOG');map[k]=true;});return map;}
+  var catalog=ids(body.catalog),observed=ids(body.observed_catalog),cat=Object.keys(catalog),obs=Object.keys(observed),
+      own=Object.keys(known),matched=cat.filter(function(k){return !!known[k];}),rows=Object.create(null);
+  need(cat.length>0&&own.length>0&&matched.length>=0.65*own.length&&matched.length>=0.65*cat.length,'ACCOUNT_SCOPE');
+  others.forEach(function(other){need(!cat.some(function(k){return !!other[k];}),'FOREIGN_CATALOG');});
+  need(obs.every(function(k){return !!catalog[k];}),'FOREIGN_OBSERVED');
+  need(Array.isArray(body.rows)&&body.rows.length>0&&body.rows.length<=1000,'ROWS');
+  body.rows.forEach(function(r){
+    need(Array.isArray(r)&&r.length===5,'ROW');var k=id(r[0]);
+    need(observed[k]&&!rows[k],'FOREIGN_OR_DUP');
+    need(r.slice(1).every(function(v){return typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;}),'NUMERIC');
+    need(r[1]-r[2]-r[3]===r[4],'BALANCE');rows[k]=r.slice(1);
+  });
+  var count=Object.keys(rows).length,coverage=(count===cat.length?'COMPLETE':'PARTIAL')+':'+count+'/'+cat.length,
+      eligible=0,forecastMissing=0,expected=Object.create(null),plan=cat.map(function(k){
+    var v=rows[k],status=v?'OBSERVED':observed[k]?'MISSING_FIELDS':'NO_API_ROW';
+    var ok=!!v&&v[0]>=20&&v[3]===0;
+    if(ok)eligible++;else forecastMissing++;
+    var row=[alias,start,end,Number(k)].concat(v||['','','',''],[
+      v&&v[0]>0?v[1]/v[0]:'',v&&v[1]+v[2]>0?v[1]/(v[1]+v[2]):'',ok,status,coverage,stamp,source]);
+    expected[k]=row;return row;
+  });
+  var snapshotSeen=Object.create(null),latest=Object.create(null),exact=Object.create(null),historyRows=0;
+  if(existing!==null){
+    need(existing.length>=1&&JSON.stringify(existing[0])===JSON.stringify(header),'NATIVE_HEADER');
+    existing.slice(1).forEach(function(r){
+      need(r.length===header.length&&String(r[0])===alias&&r[14]===source,'NATIVE_SCOPE');
+      var k=id(r[3]),f=String(r[1]),t=String(r[2]),when=String(r[13]),stampMs=Date.parse(when);
+      need(/^\d{4}-\d\d-\d\d$/.test(f)&&/^\d{4}-\d\d-\d\d$/.test(t)&&f<=t&&isFinite(stampMs)&&stampMs<=now,'NATIVE_KEY');
+      var base=[alias,f,t,k].join('|'),key=base+'|'+stampMs;need(!snapshotSeen[key],'NATIVE_DUP_SNAPSHOT');snapshotSeen[key]=true;
+      if(!latest[base]||latest[base]<stampMs)latest[base]=stampMs;
+      if(f===start&&t===end&&catalog[k]){
+        need(stampMs<=ts,'NATIVE_NEWER');
+        if(stampMs===ts)exact[k]=r;
+      }
+      historyRows++;
+    });
+  }
+  var exactMatches=0,exactMismatch=0;
+  function equal(a,b){if(typeof a==='number'&&typeof b==='number')return Math.abs(a-b)<1e-10;return a===b;}
+  Object.keys(exact).forEach(function(k){if(expected[k].every(function(v,i){return equal(exact[k][i],v);}))exactMatches++;else exactMismatch++;});
+  need(exactMismatch===0,'NATIVE_SAME_SNAPSHOT_MISMATCH');
+  return {ok:true,action:'wb_mature_cohort_private_probe',alias:alias,probe:true,native_write:false,source_complete:count===cat.length,
+    catalog_count:cat.length,matched_catalog:matched.length,observed_skus:obs.length,valid_skus:count,missing_skus:cat.length-obs.length,
+    missing_fields_skus:obs.length-count,forecast_eligible_skus:eligible,forecast_fallback_skus:forecastMissing,
+    planned_rows:plan.length,native_present:existing!==null,native_history_rows:historyRows,native_exact_matches:exactMatches,
+    native_exact_missing:plan.length-exactMatches,native_readback_complete:exactMatches===plan.length};
+}
+function sellmonitorGithubWbMatureCohortPrivateProbe_(body){
+  var alias=String(body.alias||''),need=wbMatureCohortPrivateNeed_;need(['aa','yv'].indexOf(alias)>=0,'ALIAS');
+  var stores=SMC_WB_INNER_SUMMARY_V1.stores,routes={ap:stores.sanych_wb.id,aa:stores.air_wb.id,yv:stores.hozyayushka_wb.id},
+      book=SpreadsheetApp.openById(routes[alias]),known=wbCurrentOpsKnown_(book.getSheetByName('01_Дни')),
+      others=Object.keys(routes).filter(function(k){return k!==alias;}).map(function(k){
+        return wbCurrentOpsKnown_(SpreadsheetApp.openById(routes[k]).getSheetByName('01_Дни'));
+      });
+  need(book.getId()===routes[alias],'DESTINATION');
+  var sh=book.getSheetByName('122_Выкуп_зрелый_период'),existing=null,headers=wbMatureCohortPrivateHeaders_();
+  if(sh){
+    need(sh.getLastRow()>=1,'NATIVE_HEADER');
+    existing=sh.getRange(1,1,sh.getLastRow(),headers.length).getValues();
+  }
+  // No creation, no update, no property or trigger mutation. Candidate plan remains in memory.
+  return wbMatureCohortPrivatePlan_(body,Date.now(),known,others,existing);
+}
+// WB_MATURE_COHORT_PRIVATE_PROBE_V1_END
 
 // WB_CONTENT_ROSTER_V1_BEGIN — read-only WB regular Content list, private exact reconciliation.
 function wbContentRosterPayload_(body,now,today) {
@@ -11140,3 +11498,186 @@ function fbsWdDispatch_(action,b){
   throw Error('FBS_WATCHDOG_ROUTE');
 }
 // END FBS_STATUS_NATIVE_WATCHDOG_V1
+// BEGIN OZON_RECEIPT_COHORT_AGGREGATE_V1
+const OZON_RC_AGG_SCHEMA='OZON_RECEIPT_COHORT_AGGREGATE_V1';
+function ozRcNeed_(v,code){if(!v)throw Error('OZON_RC_'+code);}
+function ozRcDate_(x){return typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString().slice(0,10)===x;}
+function ozRcShift_(d,n){return new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);}
+function ozRcInt_(x){return typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;}
+function ozRcSku_(x){return typeof x==='string'&&/^[1-9]\d{0,19}$/.test(x);}
+function ozRcHex_(bytes){return bytes.map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');}
+function ozRcParse_(b,now){
+  var c=String(b.target_cabinet||''),cfg=SMC_OZON_LIGHT_V1[c],a=b.canonical,mode=b.mode,ts=b.observed_at;
+  ozRcNeed_(cfg&&['PROBE','COMPACT_LIVE'].includes(mode)&&b.source===OZON_RC_AGG_SCHEMA&&b.complete===true&&JSON.stringify(b.completed_accounts)===JSON.stringify([c]),'SCOPE');
+  ozRcNeed_(Array.isArray(a)&&a.length===11&&a[0]===OZON_RC_AGG_SCHEMA&&a[1]===c,'CANONICAL');
+  ozRcNeed_(typeof ts==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/.test(ts)&&isFinite(Date.parse(ts))&&Date.parse(ts)<=now+60000&&now-Date.parse(ts)<2*3600000,'STAMP');
+  var today=Utilities.formatDate(new Date(Date.parse(ts)),'Europe/Moscow','yyyy-MM-dd');
+  var rf=a[2],rt=a[3],cf=a[4],ct=a[5],stats=a[6],rr=a[7],rc=a[8],cr=a[9],cc=a[10];
+  ozRcNeed_([rf,rt,cf,ct].every(ozRcDate_)&&rt===today&&rf===ozRcShift_(rt,-30)&&cf===rf&&ct===ozRcShift_(rt,-14),'WINDOW');
+  ozRcNeed_(Array.isArray(stats)&&stats.length===8&&stats.every(ozRcInt_)&&stats[0]>0&&stats[0]===stats[1]&&stats[2]<=stats[0]&&stats[3]>=stats[2]&&stats[4]<=stats[3],'ACCOUNT_PROOF');
+  ozRcNeed_([rr,rc,cr,cc].every(Array.isArray)&&rr.length<=20000&&cr.length<=20000&&rc.length===31&&cc.length===17,'ROW_LIMIT');
+  var seen=new Set(),rByDay=new Map(),cByDay=new Map(),rTotal=0,rUnknown=0;
+  rr.forEach(r=>{
+    ozRcNeed_(Array.isArray(r)&&r.length===4&&ozRcDate_(r[0])&&r[0]>=rf&&r[0]<=rt&&(r[1]===''||ozRcDate_(r[1])&&r[1]<=r[0])&&ozRcSku_(r[2])&&ozRcInt_(r[3])&&r[3]>0,'RECEIPT_ROW');
+    var k=JSON.stringify(r.slice(0,3));ozRcNeed_(!seen.has(k),'RECEIPT_DUP');seen.add(k);
+    var d=rByDay.get(r[0])||[0,0,0];d[0]+=r[3];d[r[1]?1:2]+=r[3];rByDay.set(r[0],d);rTotal+=r[3];if(!r[1])rUnknown+=r[3];
+  });
+  ozRcNeed_(rTotal===stats[3]&&rUnknown===stats[4],'RECEIPT_TOTAL');
+  rc.forEach((r,i)=>{
+    ozRcNeed_(Array.isArray(r)&&r.length===5&&r[0]===ozRcShift_(rf,i)&&r[1]===(r[0]===rt?'CURRENT_PARTIAL':'FULL_CLOSED')&&r.slice(2).every(ozRcInt_)&&JSON.stringify(r.slice(2))===JSON.stringify(rByDay.get(r[0])||[0,0,0]),'RECEIPT_COVERAGE');
+  });
+  seen.clear();cr.forEach(r=>{
+    ozRcNeed_(Array.isArray(r)&&r.length===8&&ozRcDate_(r[0])&&r[0]>=cf&&r[0]<=ct&&ozRcSku_(r[1])&&r.slice(2).every(ozRcInt_)&&r[2]+r[3]+r[4]>0&&r[5]<=r[2]&&r[6]<=r[3]&&r[7]<=r[4],'COHORT_ROW');
+    var k=JSON.stringify(r.slice(0,2));ozRcNeed_(!seen.has(k),'COHORT_DUP');seen.add(k);
+    var d=cByDay.get(r[0])||[0,0,0,0,0,0];r.slice(2).forEach((v,i)=>d[i]+=v);cByDay.set(r[0],d);
+  });
+  var postings=0;cc.forEach((r,i)=>{
+    ozRcNeed_(Array.isArray(r)&&r.length===8&&r[0]===ozRcShift_(cf,i)&&r.slice(1).every(ozRcInt_)&&JSON.stringify(r.slice(2))===JSON.stringify(cByDay.get(r[0])||[0,0,0,0,0,0]),'COHORT_COVERAGE');postings+=r[1];
+  });
+  ozRcNeed_(postings===stats[5],'COHORT_TOTAL');
+  var digest=sellmonitorGithubSha256Hex_(JSON.stringify(a)),sig=ozRcHex_(Utilities.computeHmacSha256Signature(digest+'|'+ts+'|'+mode,String(b.token||'')));
+  ozRcNeed_(digest===b.source_digest&&sig===b.signature,'AUTH_DIGEST');
+  var lookup=new Map(rc.map(r=>[r[0],r[1]]));
+  var specs=[
+    {name:'API_Отказы_Получение_Срезы',head:['Срез ID','Кабинет','Дата возврата API МСК','Дата заказа МСК','SKU','Отказы при получении, шт','Покрытие','Наблюдение UTC','Источник'],stamp:7,key:r=>JSON.stringify(r.slice(0,5)),rows:rr.map(r=>[digest,c,r[0],r[1],r[2],r[3],lookup.get(r[0]),ts,'Ozon Seller /v1/returns/list; explicit receipt reason; source return date'])},
+    {name:'API_Отказы_Получение_Контроль',head:['Срез ID','Кабинет','Дата возврата API МСК','Покрытие','Отказы шт','С датой заказа','Без даты заказа','Строки возвратов в источнике','Подтверждённый кабинет строк','Наблюдение UTC','Источник'],stamp:9,key:r=>JSON.stringify(r.slice(0,3)),rows:rc.map(r=>[digest,c,...r,stats[0],stats[1],ts,'Ozon Seller /v1/returns/list; complete source pagination'])},
+    {name:'API_Когорты_Заказов_Срезы',head:['Срез ID','Кабинет','Дата заказа МСК','SKU','Доставлено шт','Отменено шт','Не завершено шт','Отказы внутри доставленных','Отказы внутри отменённых','Отказы внутри незавершённых','Покрытие','Наблюдение UTC','Источник'],stamp:11,key:r=>JSON.stringify(r.slice(0,4)),rows:cr.map(r=>[digest,c,...r,'MATURE_STATUS_OBSERVATION_NOT_NET_BUYOUT',ts,'Ozon Seller FBO/FBS current posting status; original processing date'])},
+    {name:'API_Когорты_Заказов_Контроль',head:['Срез ID','Кабинет','Дата заказа МСК','Уникальных отправлений','Доставлено шт','Отменено шт','Не завершено шт','Отказы внутри доставленных','Отказы внутри отменённых','Отказы внутри незавершённых','Дубли отправлений устранены*','Несовпадения связи отказа*','Покрытие','Наблюдение UTC','Источник'],stamp:13,key:r=>JSON.stringify(r.slice(0,3)),rows:cc.map(r=>[digest,c,...r,stats[6],stats[7],'MATURE_STATUS_OBSERVATION_NOT_NET_BUYOUT',ts,'Ozon Seller complete FBO/FBS source; *scope-wide metadata'])}
+  ];
+  return {cfg,c,mode,ts,digest,specs};
+}
+function ozRcEqual_(actual,expected,stamp,ignoreStamp){
+  var norm=(r,i)=>r[i]===undefined||r[i]===null?'':r[i];
+  return actual.length===expected.length&&actual.every((r,i)=>expected[i].every((v,k)=>(ignoreStamp&&k===stamp)?typeof r[k]==='string'&&isFinite(Date.parse(r[k])):norm(r,k)===v));
+}
+function ozRcPublish_(b){
+  var p=ozRcParse_(b,Date.now());
+  return sellmonitorGithubWithOzonSummaryLock_(p.c,'publish_ozon_receipt_cohort_aggregate',function(){
+    var meta=Sheets.Spreadsheets.get(p.cfg.id,{fields:'spreadsheetId,sheets(properties(sheetId,title,gridProperties))'});
+    ozRcNeed_(meta.spreadsheetId===p.cfg.id,'TARGET');
+    var props=new Map((meta.sheets||[]).map(x=>[x.properties.title,x.properties])),ids=new Set([...props.values()].map(x=>x.sheetId)),cells=[...props.values()].reduce((s,x)=>s+x.gridProperties.rowCount*x.gridProperties.columnCount,0);
+    var staged=[],existingSnapshot=false,latest=0;
+    p.specs.forEach(t=>{
+      var sheet=props.get(t.name),values=[];
+      if(sheet){
+        ozRcNeed_(sheet.gridProperties.columnCount>=t.head.length,'EXISTING_WIDTH');
+        var col='';for(var n=t.head.length;n;n=Math.floor((n-1)/26))col=String.fromCharCode(65+(n-1)%26)+col;
+        values=Sheets.Spreadsheets.Values.get(p.cfg.id,"'"+t.name+"'!A1:"+col,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+        ozRcNeed_(values.length>0&&JSON.stringify(values[0])===JSON.stringify(t.head),'EXISTING_HEADER');
+        var seen=new Set();
+        values.slice(1).forEach(r=>{
+          ozRcNeed_(Array.isArray(r)&&typeof r[0]==='string'&&/^[a-f0-9]{64}$/.test(r[0])&&r[1]===p.c&&isFinite(Date.parse(r[t.stamp])),'EXISTING_SCOPE');
+          var k=t.key(r);ozRcNeed_(!seen.has(k),'EXISTING_DUP');seen.add(k);latest=Math.max(latest,Date.parse(r[t.stamp]));
+          if(r[0]===p.digest)existingSnapshot=true;
+        });
+      }
+      staged.push({t,sheet,values});
+    });
+    if(existingSnapshot){
+      staged.forEach(x=>{
+        var actual=x.values.slice(1).filter(r=>r[0]===p.digest);
+        ozRcNeed_(ozRcEqual_(actual,x.t.rows,x.t.stamp,true),'IDEMPOTENT_READBACK');
+      });
+      return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:p.mode==='PROBE',idempotent:true,readback:p.mode!=='PROBE',existing_readback_verified:true,new_rows:0,native_writes:0,source_digest:p.digest};
+    }
+    ozRcNeed_(Date.parse(p.ts)>=latest,'STALE_SNAPSHOT');
+    var requests=[],checks=[],newRows=0;
+    function userCell(value){return {userEnteredValue:typeof value==='number'?{numberValue:value}:{stringValue:String(value)}};}
+    staged.forEach(x=>{
+      var t=x.t,sheet=x.sheet,rows=t.rows,start=x.values.length,sid;
+      if(!sheet){
+        do{sid=1000000000+Math.floor(Math.random()*1000000000);}while(ids.has(sid));ids.add(sid);
+        var needed=Math.max(2,rows.length+1);cells+=needed*t.head.length;
+        requests.push({addSheet:{properties:{sheetId:sid,title:t.name,hidden:true,gridProperties:{rowCount:needed,columnCount:t.head.length,frozenRowCount:1}}}});
+        rows=[t.head,...rows];start=0;
+      }else{
+        sid=sheet.sheetId;
+        if(start+rows.length>sheet.gridProperties.rowCount){
+          var extra=start+rows.length-sheet.gridProperties.rowCount;cells+=extra*sheet.gridProperties.columnCount;
+          requests.push({appendDimension:{sheetId:sid,dimension:'ROWS',length:extra}});
+        }
+      }
+      newRows+=t.rows.length;
+      if(rows.length){
+        requests.push({updateCells:{start:{sheetId:sid,rowIndex:start,columnIndex:0},rows:rows.map(r=>({values:r.map(userCell)})),fields:'userEnteredValue'}});
+        var col='';for(var n=t.head.length;n;n=Math.floor((n-1)/26))col=String.fromCharCode(65+(n-1)%26)+col;
+        checks.push({range:"'"+t.name+"'!A"+(start+1)+":"+col+(start+rows.length),expected:rows});
+      }
+    });
+    ozRcNeed_(cells<=9900000,'GRID_LIMIT');
+    ozRcNeed_(JSON.stringify(requests).length<=5*1024*1024,'NATIVE_REQUEST_LIMIT');
+    if(p.mode==='PROBE')return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:true,idempotent:false,readback:false,new_rows:newRows,native_writes:0,source_digest:p.digest};
+    // One atomic Advanced Sheets request; append only, no archive or visible
+    // RNP cells changed, no prior snapshot deleted or overwritten.
+    if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},p.cfg.id);
+    var got=Sheets.Spreadsheets.Values.batchGet(p.cfg.id,{ranges:checks.map(x=>x.range),valueRenderOption:'UNFORMATTED_VALUE'}).valueRanges||[];
+    ozRcNeed_(got.length===checks.length,'READBACK_COUNT');
+    checks.forEach((x,i)=>ozRcNeed_(ozRcEqual_(got[i].values||[],x.expected,-1,false),'NATIVE_READBACK'));
+    return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:false,idempotent:false,readback:true,new_rows:newRows,native_writes:newRows,source_digest:p.digest};
+  });
+}
+// END OZON_RECEIPT_COHORT_AGGREGATE_V1
+
+
+// BEGIN OZON_LIGHT_ORDERS_FRESHNESS_PROBE_V1
+function ozLightOrdersFreshnessProbe_(body) {
+  // Existing sellmonitorGithubWebAuth_ has already validated this action.
+  // Never accept a spreadsheet locator, raw range, account ID, date or write mode.
+  var action='ozon_light_orders_freshness_probe',c=body&&body.target_cabinet;
+  var fail=function(code){return {ok:false,action:action,error:code};};
+  if(typeof c!=='string'||!['1','2'].includes(c)||!body||body.action!==action||
+     Object.keys(body).some(function(k){return !['token','key','action','target_cabinet'].includes(k);}))return fail('OZON_FRESHNESS_SCOPE');
+  var cfg=SMC_OZON_LIGHT_V1[c],now=new Date(),today=Utilities.formatDate(now,'Europe/Moscow','yyyy-MM-dd');
+  var head=['Дата','Заказы','Отправления','Штук','SKU','Строки','Статус','Срез UTC','Сумма заказов, ₽ (полное покрытие)','Единиц с подтверждённой ценой','Строк с полной ценой','Покрытие суммы','Срез цены UTC'];
+  function key(v){
+    if(v instanceof Date&&!isNaN(v.getTime()))return Utilities.formatDate(v,'Europe/Moscow','yyyy-MM-dd');
+    if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v+'T00:00:00Z'))||new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v)return '';
+    return v;
+  }
+  function stamp(v){
+    var d;
+    if(v instanceof Date)d=v;
+    else if(typeof v==='string'&&/(Z|[+-]\d\d:\d\d)$/.test(v))d=new Date(v);
+    else return null;
+    if(!Number.isFinite(d.getTime())||d.getTime()>now.getTime()+60000)return null;
+    return d;
+  }
+  try{
+    if(!cfg||!cfg.id)return fail('OZON_FRESHNESS_TARGET');
+    var ss=SpreadsheetApp.openById(cfg.id);
+    if(ss.getId()!==cfg.id)return fail('OZON_FRESHNESS_TARGET');
+    var sh=ss.getSheetByName('API_Заказы_магазин');
+    if(!sh||sh.getMaxColumns()<head.length)return fail('OZON_FRESHNESS_SCHEMA');
+    if(JSON.stringify(sh.getRange(1,1,1,head.length).getValues()[0])!==JSON.stringify(head))return fail('OZON_FRESHNESS_HEADER');
+    var last=sh.getLastRow();
+    if(!Number.isInteger(last)||last<1||last>2000)return fail('OZON_FRESHNESS_BOUNDS');
+    var seen=new Set(),at=0;
+    // Read keys only, never order quantities, prices, sales or individual postings.
+    if(last>1){
+      var keys=sh.getRange(2,1,last-1,1).getValues();
+      if(keys.length!==last-1)return fail('OZON_FRESHNESS_READ');
+      for(var i=0;i<keys.length;i++){
+        var raw=keys[i][0];if(raw===''||raw===null)return fail('OZON_FRESHNESS_BAD_AXIS');
+        var k=key(raw);
+        if(!k||k>today||seen.has(k))return fail('OZON_FRESHNESS_BAD_AXIS');
+        seen.add(k);if(k===today)at=i+2;
+      }
+    }
+    var out={ok:true,action:action,target:'LIGHT',cabinet:c,today:today,native_readback:true,
+      checked_at:now.toISOString(),row_found:!!at,state:'TODAY_ROW_MISSING',observed_at:null,price_state:null,price_observed_at:null};
+    if(!at)return out;
+    var state=sh.getRange(at,7,1,2).getValues()[0],price=sh.getRange(at,12,1,2).getValues()[0],d=stamp(state[1]);
+    if(!['CURRENT','ABSENT_IN_COMPLETE_EXPORT'].includes(state[0])||!d||Utilities.formatDate(d,'Europe/Moscow','yyyy-MM-dd')!==today)return fail('OZON_FRESHNESS_CURRENT_ROW');
+    var priceState=price[0],pd=price[1]===''||price[1]===null?null:stamp(price[1]);
+    if(!['COMPLETE_RUB','PARTIAL_RUB','LEGACY_V2','ABSENT_PRICE'].includes(priceState))return fail('OZON_FRESHNESS_PRICE_STATUS');
+    if((priceState==='LEGACY_V2'&&price[1]!==''&&price[1]!==null)||
+       (priceState!=='LEGACY_V2'&&!pd)||(pd&&pd.getTime()>d.getTime()+60000))return fail('OZON_FRESHNESS_PRICE_STAMP');
+    // Verify the exact same key/stamp again to reject a concurrently moving row.
+    var again=sh.getRange(at,7,1,2).getValues()[0],againDate=stamp(again[1]);
+    if(key(sh.getRange(at,1,1,1).getValues()[0][0])!==today||again[0]!==state[0]||!againDate||againDate.getTime()!==d.getTime())return fail('OZON_FRESHNESS_CHANGED_DURING_READ');
+    out.state=state[0];out.observed_at=d.toISOString();out.price_state=priceState;out.price_observed_at=pd?pd.toISOString():null;
+    return out;
+  }catch(e){return fail('OZON_FRESHNESS_NATIVE_READ_FAILED');} // No raw exception/IDs in public response.
+}
+// END OZON_LIGHT_ORDERS_FRESHNESS_PROBE_V1
+
