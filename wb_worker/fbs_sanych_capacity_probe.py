@@ -1,0 +1,60 @@
+"""Read-only native Sanych capacity/status check after dedicated worker deploy.
+No WB token, status poll, native write, timer install, cursor or lease change.
+"""
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+def need(ok,code):
+    if not ok:raise RuntimeError("FBS_CAPACITY_PROOF_"+code)
+def validate(r):
+    need(isinstance(r,dict) and r.get("ok") is True and r.get("action")=="fbs_status_capacity_probe" and r.get("client")=="SANYCH","SCOPE")
+    need(r.get("native_writes")==0 and r.get("source_requests")==0,"READ_ONLY")
+    keys=["allocated_cells","headroom","order_rows","order_columns","history_rows","history_columns","reserve_cells","max_events"]
+    need(all(type(r.get(k)) is int and r[k]>=0 for k in keys),"METRICS")
+    need(r["headroom"]==max(0,10_000_000-r["allocated_cells"]) and r["reserve_cells"]==10000
+         and r["history_columns"]>=12 and r["order_columns"]>=23 and r["tail_proof"]=="CONSERVATIVE_FULL_GRID","GRID")
+    need(r["max_events"]==max(0,r["headroom"]-r["reserve_cells"])//r["history_columns"]
+         and type(r.get("warning")) is bool and r["warning"]==(r["headroom"]<=50000),"BUDGET")
+    need(r.get("trigger_count")==1 and r.get("enabled") is True,"EXISTING_TIMER")
+    status=r.get("last_status")
+    need(status is None or isinstance(status,str) and re.fullmatch(r"[A-Z0-9_]{1,70}",status),"STATUS")
+    observed=r.get("last_observed_at")
+    need(observed is None or isinstance(observed,str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T[0-9:.]+Z",observed),"STAMP")
+    return {"client":"SANYCH","headroom":r["headroom"],"reserve_cells":r["reserve_cells"],"max_events":r["max_events"],"warning":r["warning"],"tail_proof":r["tail_proof"],
+            "trigger_count":1,"enabled":True,"last_status":status,"last_observed_at":observed,"native_writes":0,"source_requests":0}
+def run():
+    secret=os.environ.get("GOOGLE_BRIDGE_KEY","")
+    need(bool(secret),"AUTH")
+    workflow=(Path(__file__).resolve().parents[1]/".github/workflows/wb-fbs-status-only-autonomous.yml").read_text()
+    urls=re.findall(r"^\s+GOOGLE_BRIDGE_URL:\s*(https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec)\s*$",workflow,re.MULTILINE)
+    need(len(urls)==1,"BRIDGE_CONFIG")
+    req=urllib.request.Request(urls[0],method="POST",data=json.dumps({"token":secret,"action":"fbs_status_capacity_probe","client":"SANYCH"}).encode(),
+        headers={"Content-Type":"application/json","Accept":"application/json"})
+    try:
+        with urllib.request.urlopen(req,timeout=120) as resp:r=json.load(resp)
+    except (urllib.error.URLError,OSError,TimeoutError,ValueError):
+        raise RuntimeError("FBS_CAPACITY_PROOF_NETWORK") from None
+    print("FBS_SANYCH_CAPACITY_PROOF="+json.dumps(validate(r)),flush=True)
+def check():
+    r={"ok":True,"action":"fbs_status_capacity_probe","client":"SANYCH","native_writes":0,"source_requests":0,
+        "allocated_cells":9_950_000,"headroom":50_000,"order_rows":50000,"order_columns":80,"history_rows":100000,
+        "history_columns":20,"reserve_cells":10000,"max_events":2000,"tail_proof":"CONSERVATIVE_FULL_GRID","warning":True,
+        "trigger_count":1,"enabled":True,"last_status":"READBACK_PASS","last_observed_at":"2026-12-24T15:00:00.000Z"}
+    assert validate(r)["max_events"]==2000
+    assert "order_rows" not in validate(r) and "allocated_cells" not in validate(r) and "history_rows" not in validate(r)
+    for bad in [{"native_writes":1},{"source_requests":1},{"client":"AIR"},{"max_events":9999},{"trigger_count":2}]:
+        try:validate({**r,**bad})
+        except RuntimeError:pass
+        else:raise AssertionError("reject bad proof")
+if __name__=="__main__":
+    try:
+        if sys.argv[1:]==["--check"]:check()
+        else:run()
+    except Exception as exc:
+        v=str(exc);code=v if re.fullmatch(r"FBS_CAPACITY_PROOF_[A-Z0-9_]{1,80}",v) else "UNCLASSIFIED"
+        print("FBS_SANYCH_CAPACITY_PROOF_BLOCKED="+json.dumps({"code":code}),flush=True)
+        raise SystemExit(1) from None

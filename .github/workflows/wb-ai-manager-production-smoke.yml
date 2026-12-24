@@ -13,7 +13,7 @@ jobs:
   smoke:
     # Failed or canceled runtime is already reported at its own exact job; do not
     # re-read the previous native snapshot as though it belonged to that run.
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'mainggg' && !contains(github.event.workflow_run.head_commit.message, '[skip-wb-runtime]') && !contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') && !contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'mainggg' && !contains(github.event.workflow_run.head_commit.message, '[skip-wb-runtime]') && !contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') && !contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') && !contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
