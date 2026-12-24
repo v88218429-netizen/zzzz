@@ -3,19 +3,30 @@ No source business rows, credentials, spreadsheet IDs, or HTTP bodies in logs.
 """
 from __future__ import annotations
 import argparse, json, os, re, sys, urllib.request
+from pathlib import Path
 from wb_current_funnel_light import GoogleResponseRedirect, BRIDGE_CODES
 
 ALIASES=("ap","aa","yv")
 WATCHDOG_CODES={"WB_WATCHDOG_"+s for s in (
-    "ALIAS TOKEN_MISSING RAW_HEADER VIEW_HEADER RAW_SCOPE RAW_DUP RAW_TIMESTAMP STORE_ROW DUP_STORE VIEW_TIMESTAMP DESTINATION SOURCE_MISSING SOURCE_TIMEOUT NETWORK JSON HTTP_400 HTTP_401 HTTP_403 HTTP_429 HTTP_500 HTTP_502 HTTP_503 HTTP_504 HTTP_OTHER NUMERIC TEXT PERIOD_RESPONSE PERIOD_SHAPE PERIOD_SCOPE PRICE_RESPONSE PRICE_DUP PAGINATION SOURCE_UNVERIFIED PROBE_FAILED MODE INSTALL_CONFIRM INSTALL_BUSY DUP_TRIGGER INSTALL_FAILED READBACK INTERNAL").split()}
+    "ALIAS ROUTE TOKEN_SCOPE TOKEN_MISSING RAW_HEADER VIEW_HEADER RAW_SCOPE RAW_DUP RAW_TIMESTAMP STORE_ROW DUP_STORE VIEW_TIMESTAMP DESTINATION SOURCE_MISSING SOURCE_TIMEOUT NETWORK JSON HTTP_400 HTTP_401 HTTP_403 HTTP_429 HTTP_500 HTTP_502 HTTP_503 HTTP_504 HTTP_OTHER NUMERIC TEXT PERIOD_RESPONSE PERIOD_SHAPE PERIOD_SCOPE PRICE_RESPONSE PRICE_DUP PAGINATION SOURCE_UNVERIFIED PROBE_FAILED MODE INSTALL_CONFIRM INSTALL_BUSY DUP_TRIGGER INSTALL_FAILED READBACK INTERNAL").split()}
 SAFE_CODES=WATCHDOG_CODES|BRIDGE_CODES
 
 def fail(code):
     raise ValueError(code)
+def deployment_config():
+    # Reuse the already-approved current WB workflow deployment config; no duplicate ID.
+    configured=os.environ.get("WEBAPP_DEPLOYMENT_ID","")
+    if configured:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+",configured):fail("BRIDGE_CONFIGURATION")
+        return configured
+    source=Path(__file__).resolve().parents[1]/".github/workflows/wb-current-funnel-light.yml"
+    matches=re.findall(r"^\s+WEBAPP_DEPLOYMENT_ID:\s*([A-Za-z0-9_-]+)\s*$",source.read_text(),re.MULTILINE)
+    if len(matches)!=1:fail("BRIDGE_CONFIGURATION")
+    return matches[0]
 def call(alias,mode):
-    deployment=os.environ.get("WEBAPP_DEPLOYMENT_ID","")
+    deployment=deployment_config()
     secret=os.environ.get("WEBHOOK_SECRET","")
-    if not re.fullmatch(r"[A-Za-z0-9_-]+",deployment) or not secret: fail("BRIDGE_CONFIGURATION")
+    if not secret: fail("BRIDGE_CONFIGURATION")
     action="wb_current_watchdog_"+mode.lower()
     payload={"token":secret,"action":action,"alias":alias,"mode":mode}
     if mode=="INSTALL":payload["confirm"]="WB_CURRENT_WATCHDOG_V1"
