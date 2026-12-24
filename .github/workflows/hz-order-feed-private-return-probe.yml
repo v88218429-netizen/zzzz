@@ -1,4 +1,4 @@
-name: HZ Order-feed private Google route probe
+name: HZ Order-feed source permission probe
 on:
   push:
     branches:
@@ -12,28 +12,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Validate existing authorized Google route only
+      - name: Read-only HZ Analytics schema, no private values
         env:
-          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
         shell: bash
         run: |
           set -euo pipefail
           node <<'NODE'
           (async()=>{
-            const raw=JSON.parse(process.env.CLASPRC_JSON||'{}');
-            const t=raw.tokens?.default;
-            if(!t?.refresh_token)throw Error('NO_EXISTING_CLASP_REFRESH');
-            const p=new URLSearchParams({client_id:t.client_id,client_secret:t.client_secret,refresh_token:t.refresh_token,grant_type:'refresh_token'});
-            const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:p,signal:AbortSignal.timeout(20000),redirect:'error'});
-            console.log('GOOGLE_OAUTH_HTTP='+r.status);
+            const token=process.env.WB_API_TOKEN_YV;
+            if(!token)throw Error('MISSING_SCOPED_HZ_TOKEN');
+            console.log('::add-mask::'+token);
+            const end=new Date(),start=new Date(end.getTime()-30*86400000);
+            const body={selectedPeriod:{start:start.toISOString(),end:end.toISOString()},pagination:{offset:0,limit:1}};
+            const r=await fetch('https://seller-analytics-api.wildberries.ru/api/analytics/v1/order-feed',{method:'POST',headers:{Authorization:token,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(60000),redirect:'error'});
+            console.log('HZ_ORDER_FEED_HTTP='+r.status);
             if(!r.ok)return;
-            const a=(await r.json()).access_token;
-            if(!a)throw Error('NO_OAUTH_ACCESS');
-            console.log('::add-mask::'+a);
-            // Existing repository known private HZ FBS workbook; no new locator in public code.
-            const id='1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk';
-            const x=await fetch('https://sheets.googleapis.com/v4/spreadsheets/'+id+'?fields=spreadsheetId',{headers:{Authorization:'Bearer '+a},signal:AbortSignal.timeout(20000),redirect:'error'});
-            console.log('GOOGLE_SHEETS_READ_HTTP='+x.status);
-            if(x.ok){const v=await x.json();console.log('GOOGLE_SHEETS_EXACT_SCOPE='+String(v.spreadsheetId===id));}
-          })().catch(e=>{console.log('GOOGLE_ROUTE_ERROR='+e.name);process.exitCode=1;});
+            const data=(await r.json()).data;
+            if(!data||!Array.isArray(data.orders)){console.log('HZ_ORDER_FEED_SHAPE_INVALID');return;}
+            const fields=['nmId','chrtId','srid','createdAt','updatedAt','status','cancelType','isMp'];
+            const types={};for(const k of fields){if(data.orders[0]&&Object.hasOwn(data.orders[0],k))types[k]=typeof data.orders[0][k];}
+            console.log(JSON.stringify({orders_count:data.orders.length,field_types:types,snapshot_present:typeof data.snapshotTime==='string'&&Number.isFinite(Date.parse(data.snapshotTime)),currency_rub:data.currency==='RUB'}));
+          })().catch(e=>{console.log('ORDER_FEED_PROBE_ERROR='+e.name);process.exitCode=1;});
           NODE
