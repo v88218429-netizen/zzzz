@@ -1,0 +1,54 @@
+import unittest
+from datetime import datetime
+import wb_current_funnel_light as m
+
+NOW=datetime.fromisoformat("2026-12-24T11:00:00+03:00")
+OBS="2026-12-24T10:59:00+03:00"
+def view(*rows): return [["title"],[],[],m.HEADER]+list(rows)
+def source(rows=None):
+    return {"day":"2026-12-24","observed":OBS,"catalog":{100,101,102},"rows":rows or {100:[2,350,10,3],101:[1,150,6,2]}}
+def row(day,name,n="",status="",vals=None):
+    return [day,n,name,*(vals or [""]*4),*([""]*4),18,23470,2,3986,1276,"","",status]
+
+class Tests(unittest.TestCase):
+    def test_exact_today_only(self):
+        raw=[{"product":{"nmId":100},"history":[{"date":"2026-12-23","orderCount":42},
+            {"date":"2026-12-24","orderCount":0,"orderSum":0,"openCount":2,"cartCount":0}]},
+             {"product":{"nmId":101},"history":[{"date":"2026-12-24","orderCount":2}]}]
+        self.assertEqual(m.extract(raw,{100,101},"2026-12-24"),{100:[0,0.0,2,0]})
+    def test_foreign_rejected(self):
+        with self.assertRaises(ValueError): m.extract([{"product":{"nmId":999}}],{100},"2026-12-24")
+    def test_current_only_preserves_sm_and_history(self):
+        v=view(row("23.12.2026","ВСЕ",status="historical",vals=[99,99,99,99]),
+               row("24.12.2026","Весь магазин",status="SM 08:56"),
+               row("24.12.2026","SKU",100,status="SM distinct"))
+        plan,matched,seen,requested=m.build_plan(v,{100:"SKU",101:"another"},source(),NOW)
+        by={x["range"].split("!")[-1]:x["values"][0] for x in plan}
+        self.assertEqual(by["D6:G6"],[3,500,16,5])
+        self.assertEqual(by["D7:G7"],[2,350,10,3])
+        self.assertEqual(by["A8:G8"],["2026-12-24",101,"another",1,150,6,2])
+        self.assertTrue(by["S6"][0].startswith("SM 08:56"))
+        self.assertFalse(any("5" in k for k in by))
+        self.assertEqual((matched,seen,requested),(2,2,3))
+    def test_existing_unversioned_wb_blocked(self):
+        with self.assertRaises(ValueError):
+            m.build_plan(view(row("24.12.2026","Весь магазин",vals=[9,2,4,0])),
+                         {100:"SKU"},source(),NOW)
+    def test_existing_known_earlier_wb_can_refresh(self):
+        plan,*_=m.build_plan(view(row("24.12.2026","Весь магазин",status="ВБ API 07:01 МСК",vals=[9,2,4,0])),
+                             {100:"SKU"},source(),NOW)
+        self.assertEqual(plan[0]["values"],[[3,500,16,5]])
+    def test_newer_wb_blocked(self):
+        with self.assertRaises(ValueError):
+            m.build_plan(view(row("24.12.2026","Весь магазин",status="WB API 12:00 МСК",vals=[9,2,4,0])),
+                         {100:"SKU"},source(),NOW)
+    def test_scope_and_cross_scope(self):
+        self.assertEqual(m.route_gate({1,2,3},{1,2,3},[{10,20}]),{1,2,3})
+        with self.assertRaises(ValueError): m.route_gate({1,2,3},{4,5,6},[])
+        with self.assertRaises(ValueError): m.route_gate({1,2,3},{1,2,3},[{1}])
+    def test_bad_header_blocked(self):
+        with self.assertRaises(ValueError): m.build_plan([[]]*4,{100:"SKU"},source(),NOW)
+    def test_stale_blocked(self):
+        with self.assertRaises(ValueError):
+            m.build_plan(view(),{100:"SKU"},source(),datetime.fromisoformat("2026-12-24T12:00:00+03:00"))
+if __name__=="__main__": unittest.main()
