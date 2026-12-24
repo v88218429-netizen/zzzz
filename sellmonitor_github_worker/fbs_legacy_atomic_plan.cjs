@@ -11,7 +11,8 @@ const human=(s,w)=>SELLER[s]+' / '+WB[w];
 const value=x=>({userEnteredValue:num(x)?{numberValue:x}:typeof x==='boolean'?{boolValue:x}:{stringValue:String(x??'')}});
 const cells=(sheet,row,col,rows)=>({updateCells:{start:{sheetId:sheet,rowIndex:row-1,columnIndex:col-1},rows:rows.map(r=>({values:r.map(value)})),fields:'userEnteredValue'}});
 const idOk=x=>/^\d{6,20}$/.test(String(x));
-function eventKey(row){return JSON.stringify([row[0],String(row[1]),row[4],row[5],row[6],row[7],row[9],row[11]]);}
+function eventKey(row){return JSON.stringify([Math.round(Number(row[0])*86400000),String(row[1]),row[4],row[5],row[6],row[7],row[9],row[11]]);}
+function description(h,src){return src==='WB_STATUS_API_OBSERVED'?h+' · наблюдение API, не точная дата события':h;}
 function build(input){
   need(input&&input.mode==='DRY_ONLY'&&['SANYCH','AIR','HOZYAYUSHKA'].includes(input.client),'SCOPE');
   const g=input.grid;
@@ -37,17 +38,17 @@ function build(input){
       if(same(o.observed,n.w)){
         need(!changed,'SAME_TIMESTAMP_CONFLICT');
         if(o.expectedPrior){
-          const e=[o.observed,id,String(n.article||''),o.created,o.expectedPrior.seller,s,o.expectedPrior.wb,w,'','СМЕНА СТАТУСА',h,src];
-          need(prior.has(eventKey(e)),'REPLAY_EVENT_MISSING');
+          const e=[o.observed,id,String(n.article||''),o.created,o.expectedPrior.seller,s,o.expectedPrior.wb,w,'','СМЕНА СТАТУСА',description(h,src),src];
+          need(prior.has(eventKey(e))&&e.every((v,i)=>same(v,prior.get(eventKey(e))[i])),'REPLAY_EVENT_MISSING');
         }
         replay.push(id);continue;
       }
       if(!changed){unchanged.push(id);continue;}
       if(o.expectedPrior)need(o.expectedPrior.seller===n.seller&&o.expectedPrior.wb===n.wb,'PRIOR_STATE');
-      const event=[o.observed,id,String(n.article||''),o.created,n.seller,s,n.wb,w,'','СМЕНА СТАТУСА',h,src];
+      const event=[o.observed,id,String(n.article||''),o.created,n.seller,s,n.wb,w,'','СМЕНА СТАТУСА',description(h,src),src];
       need(!prior.has(eventKey(event)),'PREEXISTING_EVENT_WITH_OLD_STATE');
       updates.push({row:n.row,id,seller:s,wb:w,human:h,stamp:o.observed});events.push(event);
-      expected.push({row:n.row,id,seller:s,wb:w,v:o.observed,w:o.observed});
+      expected.push({row:n.row,id,seller:s,wb:w,human:h,v:o.observed,w:o.observed});
       continue;
     }
     need(o.absentProven===true&&Array.isArray(o.insertRow)&&o.insertRow.length===45,'INSERT_PROOF');
@@ -56,7 +57,7 @@ function build(input){
     const row=g.orderLast+inserts.length+1,age=Math.max(0,Math.floor((o.observed-o.created)*1440));
     const event=[o.observed,id,String(r[7]||''),o.created,'',s,'',w,age+' мин','СНИМОК СТАТУСА','Статус WB подтверждён при импорте из GitHub',src];
     need(!prior.has(eventKey(event)),'INSERT_EVENT_PREEXISTS');
-    inserts.push(r);events.push(event);expected.push({row,id,seller:s,wb:w,v:o.observed,w:o.observed,insertRow:r});
+    inserts.push(r);events.push(event);expected.push({row,id,seller:s,wb:w,human:h,v:o.observed,w:o.observed,insertRow:r});
   }
   const orderGrowth=Math.max(0,g.orderLast+inserts.length-g.orderRows),historyGrowth=Math.max(0,g.historyLast+events.length-g.historyRows);
   const added=orderGrowth*g.orderCols+historyGrowth*g.historyCols;
@@ -78,10 +79,10 @@ function build(input){
 function verify(plan,actual){
   need(plan&&plan.mode==='DRY_ONLY'&&actual&&Array.isArray(actual.state)&&Array.isArray(actual.history),'READBACK_SCOPE');
   const rows=new Map(actual.state.map(x=>[x.row,x]));need(rows.size===actual.state.length,'READBACK_DUP_ROW');
-  for(const e of plan.expected){const r=rows.get(e.row);need(r&&String(r.id)===e.id&&r.seller===e.seller&&r.wb===e.wb&&same(r.v,e.v)&&same(r.w,e.w),'READBACK_STATE');
+  for(const e of plan.expected){const r=rows.get(e.row);need(r&&String(r.id)===e.id&&r.seller===e.seller&&r.wb===e.wb&&r.human===e.human&&same(r.v,e.v)&&same(r.w,e.w),'READBACK_STATE');
     if(e.insertRow)need(Array.isArray(r.insertRow)&&e.insertRow.every((x,i)=>same(x,r.insertRow[i])),'READBACK_INSERT');}
-  const index=new Map();for(const e of actual.history){const k=eventKey(e);index.set(k,(index.get(k)||0)+1);}
-  for(const e of plan.events)need(index.get(eventKey(e))===1,'READBACK_HISTORY');
+  const index=new Map();for(const e of actual.history){const k=eventKey(e),a=index.get(k)||[];a.push(e);index.set(k,a);}
+  for(const e of plan.events){const a=index.get(eventKey(e))||[];need(a.length===1&&e.every((v,i)=>same(v,a[0][i])),'READBACK_HISTORY');}
   return {ok:true,state:plan.expected.length,history:plan.events.length};
 }
 // No blind timeout retry: caller must reconcile actual state AND history first.
