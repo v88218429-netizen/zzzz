@@ -44,3 +44,16 @@ test("wrong or incomplete account rejected; no AP; duplicates, stale rejected",(
   const state=ctx.wbContentRosterPayload_(payload([999,998]),now,day);
   assert.throws(()=>ctx.wbContentRosterCompare_(state,raw([100,101]),{"100":"a","101":"b"}),/WB_CONTENT_ACCOUNT_MISMATCH/);
 });
+
+test("roster text ranges formatted before write; date-like vendor remains literal",()=>{
+ const calls=[],target={getRange:(...args)=>({
+  setNumberFormat:f=>calls.push(["format",args,f]),
+  setValues:v=>calls.push(["values",args,v])
+ })};
+ const values=[[day,"aa",123,"07,09,2022","title",day,day+"T11:59:00+03:00",true,true,true,true,"","status","source"]];
+ ctx.wbContentRosterWriteGroup_(target,{start:5,values},14);
+ assert.deepEqual(calls[0],["format",[5,4,1,4],"@"]);
+ assert.deepEqual(calls[1],["format",[5,12,1,3],"@"]);
+ assert.deepEqual(calls[2],["values",[5,1,1,14],values]);
+ assert.equal(calls[2][2][0][3],"07,09,2022");
+});
