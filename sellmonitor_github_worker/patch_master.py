@@ -147,7 +147,7 @@ if worker.exists():
         audit_code = """/* SELLMONITOR_GITHUB_FBS_ACCEPTANCE_AUDIT_V1 */
 function sellmonitorGithubFbsAcceptanceAuditV1_(body) {
   var targets=[
-    {client:'SANYCH',id:'1v0qt-thJDOw3tLFdZVGhdXJdBM8rDPRz9mHlcHmuuyM'},
+    {client:'SANYCH',id:fbsSanychActiveBookId_()},
     {client:'AIR',id:'1qJvhEOIku7sOMydfrUz0PR5dkcU0sLjv433pa1MFBcM'},
     {client:'HOZYAYUSHKA',id:'1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk'}
   ];
