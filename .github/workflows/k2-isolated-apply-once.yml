@@ -1,0 +1,108 @@
+name: K2 one-time isolated apply (held until reviewed marker)
+on:
+  push:
+    branches: [codex/k2-isolated-apply-once]
+permissions:
+  contents: read
+concurrency:
+  group: wb-os-k2-live-deploy
+  cancel-in-progress: false
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Synthetic manifest and isolated apply tests without secrets
+        run: |
+          python3 -B wb_os/tools/test_k2_readonly_manifest.py
+          python3 -B wb_os/tools/test_k2_isolated_apply.py
+          node wb_os/test_k2_pool_projection_guard.js
+  apply:
+    needs: synthetic
+    if: github.event.head_commit.message == 'K2_ISOLATED_APPLY_ONCE'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: One exact isolated K2 source replacement and independent readback
+        shell: bash
+        env:
+          REVIEWED_PARENT: ${{ github.event.before }}
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse HEAD^)" != "$REVIEWED_PARENT" ] || ! git diff --quiet HEAD^ HEAD; then
+            echo "APPLY_REFUSED_NONEMPTY_OR_NONLINEAR_MARKER"
+            exit 2
+          fi
+          umask 077
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+          REPO="$PWD"
+          export WORK REPO
+          mkdir -p "$WORK/home" "$WORK/original" "$WORK/candidate" "$WORK/prepush" "$WORK/readback"
+          export HOME="$WORK/home"
+          if ! python3 - 2>"$WORK/config.log" <<'PY'
+          import json, os, pathlib, re
+          root=pathlib.Path(os.environ['WORK'])
+          repo=pathlib.Path(os.environ['REPO'])
+          config=(repo/'.github/workflows/wb-os-deploy-k2.yml').read_text()
+          ids=re.findall(r'(?m)^\s+SCRIPT_ID:\s*"([A-Za-z0-9_-]+)"\s*$',config)
+          if len(ids)!=1: raise SystemExit(2)
+          credentials=json.loads(os.environ['CLASPRC_JSON'])
+          if not isinstance(credentials,dict) or not credentials: raise SystemExit(2)
+          (root/'home/.clasprc.json').write_text(json.dumps(credentials))
+          for d in ('original','prepush','readback'):
+              (root/d/'.clasp.json').write_text(json.dumps({'scriptId':ids[0],'rootDir':'.'}))
+          PY
+          then
+            echo "APPLY_REFUSED_CONFIG"
+            exit 2
+          fi
+          unset CLASPRC_JSON
+          # Never publish clasp stdout/stderr, live source, filenames, auth or artifacts.
+          if ! (cd "$WORK/original" && npx --yes @google/clasp@3.4.1 pull) >"$WORK/original.log" 2>&1; then
+            echo "APPLY_REFUSED_INITIAL_PULL"
+            exit 2
+          fi
+          cp -a "$WORK/original/." "$WORK/candidate/"
+          python3 -B "$REPO/wb_os/tools/k2_isolated_apply.py" prepare --root "$WORK/candidate" \
+            --candidate "$REPO/wb_os/apps_script/K2_EVOLUTION_ENGINE.gs"
+          # Independent immediate pre-push pull, full old manifest must still match.
+          if ! (cd "$WORK/prepush" && npx --yes @google/clasp@3.4.1 pull) >"$WORK/prepush.log" 2>&1; then
+            echo "APPLY_REFUSED_PREPUSH_PULL"
+            exit 2
+          fi
+          python3 -B "$REPO/wb_os/tools/k2_isolated_apply.py" verify-old --root "$WORK/prepush"
+          # Apps Script updateContent transfers the project, but preflight permits
+          # exactly one logical K2 file change and all other raw bytes are pinned.
+          # No version deployment, trigger change, live function run or native write.
+          PUSH_EXIT=0
+          (cd "$WORK/candidate" && npx --yes @google/clasp@3.4.1 push -f) >"$WORK/push.log" 2>&1 || PUSH_EXIT=$?
+          # Exactly one push. A nonzero response is ambiguous; no blind retry or rollback.
+          if ! (cd "$WORK/readback" && npx --yes @google/clasp@3.4.1 pull) >"$WORK/readback.log" 2>&1; then
+            echo "APPLY_UNKNOWN_READBACK_FAILED"
+            exit 3
+          fi
+          if ! python3 -B "$REPO/wb_os/tools/k2_isolated_apply.py" verify-new --root "$WORK/readback"; then
+            python3 -B "$REPO/wb_os/tools/k2_isolated_apply.py" verify-either --root "$WORK/readback" || true
+            echo "APPLY_NOT_VERIFIED_NO_RETRY"
+            exit 3
+          fi
+          if [ "$PUSH_EXIT" -ne 0 ]; then
+            echo "APPLY_VERIFIED_AFTER_AMBIGUOUS_PUSH_RESPONSE"
+          else
+            echo "APPLY_VERIFIED_EXACT_ONE_FILE_SEMANTIC_CHANGE"
+          fi
