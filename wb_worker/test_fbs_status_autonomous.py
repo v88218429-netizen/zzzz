@@ -1,5 +1,7 @@
 """Static workflow guard and executable fairness regression for status queue."""
 import ast
+import datetime as dt
+from fbs_status_fallback_guard import decision, POLL_STEP
 import json
 from pathlib import Path
 import unittest
@@ -40,6 +42,39 @@ class AutonomousTest(unittest.TestCase):
         self.assertIn("range(0,len(rows),1000)",text)
         self.assertIn("range(0,len(obs),200)",text)
         self.assertIn("archive_required",text)
+
+class FallbackTest(unittest.TestCase):
+    now=dt.datetime(2026,12,24,12,0,tzinfo=dt.timezone.utc)
+    def run_row(self,id,status="completed",minutes=20):
+        return {"id":id,"status":status,"created_at":(self.now-dt.timedelta(minutes=minutes)).isoformat()}
+    def job(self,client="AIR",minutes=20,step="success",status="completed",conclusion="success"):
+        return {"name":"FBS status "+client,"status":status,"conclusion":conclusion,
+                "completed_at":(self.now-dt.timedelta(minutes=minutes)).isoformat(),
+                "steps":[{"name":POLL_STEP,"conclusion":step}]}
+    def check(self,runs,by_id):
+        return decision(runs,by_id.__getitem__,"AIR",99,self.now)
+    def test_recent_native_job_only(self):
+        self.assertEqual(self.check([self.run_row(1)],{1:[self.job()]}),(False,"CLIENT_RECENT_VERIFIED",20))
+        self.assertTrue(self.check([self.run_row(1)],{1:[self.job("SANYCH") ]})[0])
+    def test_skipped_and_failed_are_not_fresh(self):
+        for step,conclusion in [("skipped","success"),("failure","failure")]:
+            self.assertTrue(self.check([self.run_row(1)],{1:[self.job(step=step,conclusion=conclusion)]})[0])
+    def test_exact_threshold_and_stale(self):
+        self.assertFalse(self.check([self.run_row(1,minutes=45)],{1:[self.job(minutes=45)]})[0])
+        self.assertEqual(self.check([self.run_row(1,minutes=46)],{1:[self.job(minutes=46)]}),(True,"CLIENT_STALE_VERIFIED",46))
+    def test_active_and_older_unknown_queued(self):
+        self.assertEqual(self.check([self.run_row(1,"in_progress")],{1:[self.job(status="in_progress")]}),(False,"CLIENT_ALREADY_ACTIVE",None))
+        self.assertEqual(self.check([self.run_row(1,"queued")],{1:[]}),(False,"OLDER_RUN_PENDING_UNSCOPED",None))
+    def test_own_and_younger_queue_do_not_deadlock(self):
+        self.assertTrue(self.check([self.run_row(99,"in_progress"),self.run_row(100,"queued")],{100:[self.job(status="queued")]})[0])
+    def test_workflow_fallback_only_proven_schedules(self):
+        text=WORKFLOW.read_text()
+        self.assertIn('workflows: ["WB FBS GitHub recovery", "WB FBS supply sync via GitHub"]',text)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'",text)
+        self.assertIn("github.event.workflow_run.event == 'schedule'",text)
+        self.assertIn("github.event.workflow_run.head_branch == 'mainggg'",text)
+        self.assertIn("steps.freshness.outputs.run == 'yes'",text)
+        self.assertIn("actions: read",text)
 
 if __name__=="__main__":
     unittest.main()
