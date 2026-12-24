@@ -9,6 +9,7 @@ on:
       - 'ozon_performance_radar/worker.py'
       - 'sellmonitor_github_worker/patch_ozon_sku_stats.py'
       - 'sellmonitor_github_worker/patch_typed_values.py'
+      - 'sellmonitor_github_worker/patch_master.py'
       - 'sellmonitor_github_worker/patch_content_manager.py'
       - 'sellmonitor_github_worker/patch_ozon_article_append.py'
       - '.github/workflows/ozon-light-route-ci.yml'
@@ -33,6 +34,13 @@ jobs:
           set -euo pipefail
           temp="$(mktemp -d)"
           cp sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs "$temp/"
+          # patch_master writes the worker before looking for the separately hosted master.
+          # CI has no private Apps Script project: assert that exact expected boundary.
+          if python3 sellmonitor_github_worker/patch_master.py "$temp" >"$temp/master-patch.log" 2>&1; then
+            echo "Unexpected success without a master source"; exit 1
+          fi
+          cat "$temp/master-patch.log"
+          grep -Fxq "expected exactly one master source, found=0" "$temp/master-patch.log"
           python3 sellmonitor_github_worker/patch_typed_values.py "$temp"
           python3 sellmonitor_github_worker/patch_ozon_sku_stats.py "$temp"
           python3 sellmonitor_github_worker/patch_content_manager.py "$temp"
