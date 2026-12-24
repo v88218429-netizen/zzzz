@@ -140,6 +140,8 @@ jobs:
           STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
         run: |
           set -euo pipefail
+          runtime_phase_started=$SECONDS
+          trap 'printf "runtime_phase encrypt_runtime invocations=1 elapsed_seconds=%s\\n" "$((SECONDS-runtime_phase_started))"' EXIT
           mkdir -p "$RUNNER_TEMP/wb-runtime-publish/state"
           tar -czf "$RUNNER_TEMP/runtime.tar.gz" -C wb_ai_manager/source/data/github-runtime .
           STATE_CIPHER="$RUNNER_TEMP/wb-runtime-publish/state/runtime.tar.gz.enc"
@@ -155,6 +157,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          runtime_phase_started=$SECONDS
+          trap 'printf "runtime_phase publish_optimizer_state invocations=1 elapsed_seconds=%s\\n" "$((SECONDS-runtime_phase_started))"' EXIT
           test -s traffic_state_public.pem
           test -s wb_ai_manager/source/github_site/data/optimizer-state.json
           mkdir -p "$RUNNER_TEMP/wb-optimizer-publish/state"
@@ -183,6 +187,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          runtime_phase_started=$SECONDS
+          trap 'printf "runtime_phase build_status invocations=1 elapsed_seconds=%s\\n" "$((SECONDS-runtime_phase_started))"' EXIT
           mkdir -p "$RUNNER_TEMP/wb-runtime-publish"
           OUT="$RUNNER_TEMP/wb-runtime-publish/README.md" python - <<'PY'
           import json, os, pathlib
@@ -254,6 +260,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          runtime_phase_started=$SECONDS
+          trap 'printf "runtime_phase publish_runtime_state invocations=1 elapsed_seconds=%s\\n" "$((SECONDS-runtime_phase_started))"' EXIT
           git config user.name "wb-ai-manager[bot]"
           git config user.email "wb-ai-manager[bot]@users.noreply.github.com"
           git checkout --orphan runtime-state-next
