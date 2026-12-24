@@ -7821,7 +7821,7 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
       SpreadsheetApp.flush();
       var rb=archive.getRange(at,1,part.length,7).getValues();
       for(var j=0;j<part.length;j++){
-        if(String(rb[j][5])!==String(part[j][5])||String(rb[j][1])!==String(part[j][1])||String(rb[j][2])!==String(part[j][2])||archivePeriodKey_(rb[j][3])!==archivePeriodKey_(part[j][3])||String(rb[j][4])!==String(part[j][4])||String(rb[j][6])!==String(part[j][6]))throw new Error('WB_RNP_ARCHIVE_READBACK_FAILED:'+part[j][2]+':'+part[j][3]+':'+part[j][4]);
+        if(String(rb[j][5])!==String(part[j][5])||String(rb[j][1])!==String(part[j][1])||String(rb[j][2])!==String(part[j][2])||archivePeriodKey_(rb[j][3])!==archivePeriodKey_(part[j][3])||String(rb[j][4])!==String(part[j][4])||String(rb[j][6])!==String(part[j][6])||(String(part[j][6])==='SANYCH_AXIS_SPARSE_PRIVATE_BACKUP_V1'&&String(rb[j][5])!==String(part[j][5])))throw new Error('WB_RNP_ARCHIVE_READBACK_FAILED:'+part[j][2]+':'+part[j][3]+':'+part[j][4]);
         archiveSignatures[archiveRecordSignature_(part[j])]=true;
       }
     }
@@ -7969,6 +7969,97 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
     if(code==='cr_sale_order')return ratio('paid_order_qty','orders_qty');
     return null;
   }
+  function sanychAxisSame_(a,b){
+    if((a===''||a==null)&&(b===''||b==null))return true;
+    if(typeof a==='number'&&typeof b==='number')return isFinite(a)&&isFinite(b)&&Math.abs(a-b)<=1e-8;
+    return a===b;
+  }
+  function sanychAxisOwnedFormula_(code,formula){
+    var f=String(formula||'');
+    if(code==='expAdCosts')return (f.indexOf("=IF(COUNTIFS('90_SM_Факт_Дни'!")===0&&f.indexOf("FACTUAL_INNER_ANALYTICS")>=0&&f.indexOf("'96_RNP_Агрегаты'!")>=0)||/^=IFERROR\(VLOOKUP\(INT\(\$?[A-Z]+\$?2\)/.test(f)&&f.indexOf("'96_RNP_Агрегаты'!")>=0;
+    if(code==='drr_orders'||code==='fin_DRR')return /^=IFERROR\(LET\(x,\$?[A-Z]+\$?\d+,y,\$?[A-Z]+\$?\d+,IF\(AND\(ISNUMBER\(x\),ISNUMBER\(y\),y<>0\),x\/y,""\)\),""\)$/.test(f);
+    return false;
+  }
+  function sanychAxisSparsePlan_(current,next,formulas,meta,period){
+    var result=[],uniqueCodes=Object.create(null),kept=0;
+    for(var r=0;r<next.length;r++){
+      if(r===1)continue; // Existing date headers are immutable in this path.
+      var code=r<2?'':String(meta[r-2][8]||'');
+      if(r>1&&(!supported(code)||code==='cr_sale_order'))continue;
+      var f=String(formulas[r]||'');
+      if(f&&sanychAxisOwnedFormula_(code,f)){kept++;uniqueCodes[code]=true;continue;}
+      if(sanychAxisSame_(current[r],next[r]))continue;
+      if(f)throw new Error('WB_RNP_AXIS_OWNED_CELL_FORMULA_PRESENT:01_Дни:'+period+':row_'+(r+1)+':'+code);
+      var v=next[r];
+      if(r===0 ? !/^(?:🟢 ФАКТ|🟡 ЧАСТИЧНО|🟡 ПРЕДВ\.|🟠 НЕПОЛНЫЙ)$/.test(String(v)) : !(v===''||v==null||typeof v==='number'&&isFinite(v)))throw new Error('WB_RNP_AXIS_SPARSE_BAD_TYPE:row_'+(r+1));
+      result.push({row:r,raw:v});
+    }
+    return {cells:result,managedFormulaRowsPreserved:kept,formulaMetricCodes:Object.keys(uniqueCodes)};
+  }
+  function sanychAxisSparseRequests_(sheetId, col, plan){
+    var requests=[], start=0;
+    while(start<plan.length){
+      var end=start+1;
+      while(end<plan.length&&plan[end].row===plan[end-1].row+1)end++;
+      var rows=plan.slice(start,end).map(function(cell){
+        var v=cell.raw,u=(v===''||v==null)?{}:(typeof v==='number'?{userEnteredValue:{numberValue:v}}:{userEnteredValue:{stringValue:v}});
+        return {values:[u]};
+      });
+      requests.push({updateCells:{start:{sheetId:sheetId,rowIndex:plan[start].row,columnIndex:col-1},rows:rows,fields:'userEnteredValue'}});
+      start=end;
+    }
+    return requests;
+  }
+  function sanychAxisSparseWrite_(sh,items,last){
+    var stats={cells:0,formulas:0,managed:0,addresses:0,storeRows:0};
+    if(!items.length)return stats;
+    var req=[];
+    items.forEach(function(entry){
+      var pre=sh.getRange(1,entry.col,last,1),currentFormulas=pre.getFormulas(),liveValues=pre.getValues();
+      if(key(sh.getRange(2,entry.col).getValue())!==entry.period)throw new Error('WB_RNP_AXIS_SPARSE_HEADER_MOVED:'+entry.period);
+      for(var n=0;n<last;n++)if(String(currentFormulas[n][0]||'')!==String(entry.formulas[n]||''))throw new Error('WB_RNP_AXIS_SPARSE_FORMULA_CONCURRENT_CHANGED:'+entry.period+':row_'+(n+1));
+      var expected=Object.create(null);
+      entry.plan.cells.forEach(function(cell){
+        if(!sanychAxisSame_(liveValues[cell.row][0],entry.current[cell.row]))throw new Error('WB_RNP_AXIS_SPARSE_CONCURRENT_VALUE_CHANGED:'+entry.period+':row_'+(cell.row+1));
+        if(cell.row===1||cell.row<0||cell.row>=last||expected[cell.row])throw new Error('WB_RNP_AXIS_SPARSE_WRITE_ADDRESS_GUARD');
+        expected[cell.row]=true;
+      });
+      var own=sanychAxisSparseRequests_(sh.getSheetId(),entry.col,entry.plan.cells), checked=0;
+      own.forEach(function(request){
+        var unit=request.updateCells,start=unit.start;
+        if(start.sheetId!==sh.getSheetId()||start.columnIndex!==entry.col-1||unit.fields!=='userEnteredValue')throw new Error('WB_RNP_AXIS_SPARSE_WRITE_SCOPE_GUARD');
+        unit.rows.forEach(function(x,j){
+          if(!expected[start.rowIndex+j]||x.values.length!==1)throw new Error('WB_RNP_AXIS_SPARSE_WRITE_ADDRESS_GUARD');
+          delete expected[start.rowIndex+j];checked++;
+        });
+      });
+      if(checked!==entry.plan.cells.length||Object.keys(expected).length)throw new Error('WB_RNP_AXIS_SPARSE_WRITE_COVERAGE_GUARD');
+      stats.addresses+=checked;
+      req=req.concat(own);
+    });
+    if(req.length){
+      var response=UrlFetchApp.fetch('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(ss.getId())+':batchUpdate',{
+        method:'post',contentType:'application/json',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},
+        payload:JSON.stringify({requests:req}),muteHttpExceptions:true
+      });
+      var http=response.getResponseCode();
+      if(http<200||http>=300)throw new Error('WB_RNP_AXIS_SPARSE_HTTP_'+http);
+    }
+    items.forEach(function(entry){
+      var bounded=sh.getRange(1,entry.col,last,1),read=bounded.getValues(),f=bounded.getFormulas();
+      for(var i=0;i<last;i++){
+        if(String(f[i][0]||'')!==String(entry.formulas[i]||''))throw new Error('WB_RNP_AXIS_SPARSE_FORMULA_READBACK_CHANGED:'+entry.period+':row_'+(i+1));
+        if(f[i][0])stats.formulas++;
+      }
+      entry.plan.cells.forEach(function(cell){
+        if(!sanychAxisSame_(read[cell.row][0],cell.raw))throw new Error('WB_RNP_AXIS_SPARSE_VALUE_READBACK_MISMATCH:'+entry.period+':row_'+(cell.row+1));
+        stats.cells++;
+        if(cell.row<entry.storeEnd)stats.storeRows++;
+      });
+      stats.managed+=entry.plan.managedFormulaRowsPreserved;
+    });
+    return stats;
+  }
   var supportedCache=Object.create(null);
   function supported(code){var k=String(code||'');if(!Object.prototype.hasOwnProperty.call(supportedCache,k))supportedCache[k]=val({length:built.metricHeaders.length+10},k)!==null;return supportedCache[k];}
   function aggregate(list,code){
@@ -8013,7 +8104,9 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
   specs.forEach(function(spec){
     var sh=ss.getSheetByName(spec.name);if(!sh)throw new Error('WB_RNP_MATRIX_MISSING:'+spec.name);
     var periodMap={},periodStatus={};
-    var baseStatus=restoreBase_(spec,sh);
+    var sparseSanychDay=storeId==='sanych_wb'&&spec.name==='01_Дни';
+    if(sparseSanychDay&&(ss.getId()!=='1kdeQ-N80Ul0WvekuPxM1QS8FRz0I3g5eOpsgcK0g9Ls'||String(sh.getRange('A2').getDisplayValue())!=='Уровень'||String(sh.getRange('I2').getDisplayValue())!=='parameter'))throw new Error('WB_RNP_AXIS_SPARSE_BASE_SCOPE_GUARD');
+    var baseStatus=sparseSanychDay?{alreadyRestored:true}:restoreBase_(spec,sh);
     spec.rows.forEach(function(r){
       var period=String(r[1]||''),nm=String(r[6]||''),status=String(r[10+built.metricHeaders.length]||'');
       if(period<spec.min||(spec.grain==='day'&&onlyPeriodPrefix&&period.indexOf(onlyPeriodPrefix)!==0)||(spec.grain==='day'&&onlyPeriodStart&&(period<onlyPeriodStart||period>onlyPeriodEnd)))return;
@@ -8110,6 +8203,7 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
       var metadataKey=isPresetHelper?'__Показывать_по_пресету':'__Пустой_статус_оси';
       var metadataReason='Служебный столбец не является периодом; значение сохранено перед сортировкой оси периодов';
       axisArchiveRows+=archiveSnapshot(sh,metadataColumn,metadataKey,metadataReason,metadataLast,metadataValues);
+      if(sparseSanychDay)throw new Error('WB_RNP_AXIS_SPARSE_NO_IMPLICIT_METADATA_CLEAR:'+metadataColumn);
       metadataRange.clearContent();SpreadsheetApp.flush();
       if(!metadataRange.isBlank())throw new Error('WB_RNP_AXIS_METADATA_CLEAR_READBACK_FAILED:'+spec.name+':'+metadataColumn);
       heads[hm]='';
@@ -8126,6 +8220,7 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
         if(outOfOrder||actualAxis[ax].col!==startCol+ax)compactNeeded=true;
       }
       Object.keys(existingColumns).forEach(function(period){if(existingColumns[period].length>1)throw new Error('WB_RNP_AXIS_DUPLICATE_HEADER:'+spec.name+':'+period);});
+      if(compactNeeded&&sparseSanychDay)throw new Error('WB_RNP_AXIS_SPARSE_NO_IMPLICIT_AXIS_COMPACTION');
       if(compactNeeded){
         var currentLast=sh.getLastRow(),blankStart=-1;
         for(var bc=0;bc<=heads.length;bc++){
@@ -8182,12 +8277,13 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
     targets.forEach(function(period){
       if(positions[period]&&positions[period].length)return;
       var insertAt=lastCol+1;
-      for(var ci=0;ci<heads.length;ci++){var old=key(heads[ci]);if(old&&old>period){insertAt=startCol+ci;break;}}
+      for(var ci=0;ci<heads.length;ci++){var old=key(heads[ci]);if(old&&(sparseSanychDay?old<period:old>period)){insertAt=startCol+ci;break;}}
       if(!missingByAnchor[insertAt])missingByAnchor[insertAt]=[];
       missingByAnchor[insertAt].push(period);
     });
     Object.keys(missingByAnchor).map(Number).sort(function(a,b){return b-a;}).forEach(function(insertAt){
-      var added=missingByAnchor[insertAt].sort(),count=added.length;
+      var added=missingByAnchor[insertAt].sort();if(sparseSanychDay)added.reverse();
+      var count=added.length;
       if(insertAt<=lastCol)sh.insertColumnsBefore(insertAt,count);else sh.insertColumnsAfter(Math.max(startCol-1,lastCol),count);
       var styleSource=insertAt>startCol?insertAt-1:(lastCol>=startCol?insertAt+count:0);
       var newHeaders=sh.getRange(2,insertAt,1,count);
@@ -8205,6 +8301,7 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
     var matrixStartCol=targetCols.length?Math.min.apply(null,targetCols):startCol;
     var matrixEndCol=targetCols.length?Math.max.apply(null,targetCols):startCol-1;
     var currentMatrix=matrixEndCol>=matrixStartCol?sh.getRange(1,matrixStartCol,matrixLast,matrixEndCol-matrixStartCol+1).getValues():[];
+    var sparseItems=[],sparseStats={cells:0,formulas:0,managed:0,addresses:0,storeRows:0},sparseBackupRows=0;
     var updates=[],written=0,archives=axisArchiveRows,periodCount=0;
     var storeSummaryWrites=[],storeSummaryRows=0;
     while(storeSummaryRows<meta.length&&String(meta[storeSummaryRows][0]||'')==='МАГАЗИН')storeSummaryRows++;
@@ -8233,6 +8330,22 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
         next[ri+2]=v;
         if(v!==''&&v!=null)written++;
       }
+      if(sparseSanychDay){
+        var formulaColumn=sh.getRange(1,col,last,1).getFormulas().map(function(row){return row[0];});
+        if(key(current[1])!==period)throw new Error('WB_RNP_AXIS_SPARSE_HEADER_MISMATCH:'+period);
+        var sparsePlan=sanychAxisSparsePlan_(current,next,formulaColumn,meta,period);
+        var backupWanted=sparsePlan.cells.length>0||period==='2026-12-09';
+        if(backupWanted){
+          var before=current.map(function(v,i){
+            return {row:i+1,value:v instanceof Date?{date:v.toISOString()}:v,formula:String(formulaColumn[i]||'')};
+          });
+          var backupRows=archiveSnapshot(sh,col,period,'SANYCH_AXIS_SPARSE_PRIVATE_BACKUP_V1',last,before,true);
+          sparseBackupRows+=backupRows;archives+=backupRows;
+          if(sparsePlan.cells.length)periodCount++;
+        }
+        sparseItems.push({col:col,period:period,plan:sparsePlan,formulas:formulaColumn,current:current,storeEnd:storeSummaryRows+2,backupWanted:backupWanted});
+        return;
+      }
       var changed=false;for(var q=0;q<last;q++)if(cellKey(current[q])!==cellKey(next[q])){changed=true;break;}
       var storeSummaryChanged=false;
       for(var sRow=0;sRow<storeSummaryRows;sRow++)if(cellKey(current[sRow+2])!==cellKey(next[sRow+2])){storeSummaryChanged=true;break;}
@@ -8241,6 +8354,7 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
       if(changed){if(existedBefore[period]){var overwriteFormulas=sh.getRange(1,col,last,1).getFormulas();if(overwriteFormulas.some(function(row){return String(row[0]||'')!=='';}))throw new Error('WB_RNP_AXIS_FORMULA_PRESENT:'+spec.name+':'+period);archives+=archiveSnapshot(sh,col,period,'Значения заменены проверенными фактами Sellmonitor Inner',last,current,true);}updates.push({col:col,values:next});periodCount++;}
     });
     if(queuedArchiveRecords.length){archiveWrite_(queuedArchiveRecords);queuedArchiveRecords=[];}
+    if(sparseSanychDay)sparseStats=sanychAxisSparseWrite_(sh,sparseItems,matrixLast);
     updates.sort(function(a,b){return a.col-b.col;});
     var ui=0,rowChunk=2500;
     while(ui<updates.length){
@@ -8268,7 +8382,7 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
         storeSummaryReadbackCells++;
       }
     });
-    if(spec.name==='01_Дни'&&exactMax){
+    if(spec.name==='01_Дни'&&exactMax&&!sparseSanychDay){
       var oldExactValue=sh.getRange('H1').getValue(),oldExactKey=key(oldExactValue),newExact=Utilities.formatDate(date_(exactMax),ss.getSpreadsheetTimeZone(),'dd.MM.yyyy');
       if(!oldExactKey||exactMax>oldExactKey){
         var at=archive.getLastRow()+1;if(at>archive.getMaxRows())archive.insertRowsAfter(archive.getMaxRows(),100);
@@ -8281,7 +8395,7 @@ function sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,storeName,storeId,onl
     var readbackPeriods=targets.map(function(period){var cols=positions[period]||[];return cols.length===1?key(sh.getRange(2,cols[0]).getValue()):'';});
     var coverageVerified=readbackPeriods.length===targets.length&&readbackPeriods.every(function(period,index){return !!period&&period===targets[index]&&(positions[targets[index]]||[]).length===1;});
     if(!coverageVerified)throw new Error('WB_RNP_PERIOD_COVERAGE_READBACK_FAILED:'+spec.name+':'+JSON.stringify({source:targets,readback:readbackPeriods}));
-    stats.push({sheet:spec.name,target_periods:targets.length,source_periods:targets,readback_periods:readbackPeriods,coverage_verified:coverageVerified,axis_rebuilt:axisRebuilt,axis_archive_segments:axisArchiveRows,axis_headers_restored:axisHeaderRestored,updated_columns:updates.length,store_summary_columns:storeSummaryWrites.length,store_summary_rows_verified:storeSummaryReadbackCells,store_summary_readback:true,archived_segments:archives,written_values:written,duplicates_removed:dupDates.length,min:targets[0]||'',max:targets.length?targets[targets.length-1]:''});
+    stats.push({sheet:spec.name,target_periods:targets.length,source_periods:targets,readback_periods:readbackPeriods,coverage_verified:coverageVerified,axis_rebuilt:axisRebuilt,axis_archive_segments:axisArchiveRows,axis_headers_restored:axisHeaderRestored,updated_columns:updates.length,store_summary_columns:storeSummaryWrites.length,store_summary_rows_verified:storeSummaryReadbackCells,store_summary_readback:true,sanych_sparse_store_rows_verified:sparseStats.storeRows,sanych_sparse_cells_verified:sparseStats.cells,sanych_sparse_addresses_verified:sparseStats.addresses,sanych_private_snapshot_new_segments:sparseBackupRows,sanych_private_snapshot_verified:sparseSanychDay&&sparseItems.some(function(item){return item.backupWanted;}),sanych_preserved_formulas_verified:sparseStats.formulas,sanych_owned_live_formulas_preserved:sparseStats.managed,archived_segments:archives,written_values:sparseSanychDay?sparseStats.cells:written,duplicates_removed:dupDates.length,min:targets[0]||'',max:targets.length?targets[targets.length-1]:''});
   });
   archive.hideSheet();
   var chartTab=ss.getSheetByName('05_Графики_РНП'),charts=chartTab?chartTab.getCharts():[];
