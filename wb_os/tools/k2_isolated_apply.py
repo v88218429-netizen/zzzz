@@ -4,13 +4,13 @@ import argparse, collections, json, pathlib, re, subprocess, sys
 from k2_readonly_manifest import collect, digest, manifest, norm, marker_count
 
 PINS={
-    'old_whole':'7baa85821dd3c41746fce86dbee48e8e79c4d57e183e816a596d74bda8709558',
-    'other':'9eb9e2b95840d5c87395cade0733296c78fd01f94f08d5deac905164247a8de6',
-    'old_engine':'ff0862ff1218402b24e3edf081e4dc1f15d9055ccb51e2e0e846349619519831',
-    'new_engine':'ea8cfd66c6b091d8f8a6e07c2cfbb6de50a179545df4dfbfb0a59499ec378356',
+    'old_whole':'86cdf8d57dc87ed15ad07eda3f11fbe2a41f66358373fa3fe0f4d98641f7f2fe',
+    'other':'666c23031d54c95c96128ea3ae744ae90acea20c6502f240808d338455531b09',
+    'old_engine':'ea8cfd66c6b091d8f8a6e07c2cfbb6de50a179545df4dfbfb0a59499ec378356',
+    'new_engine':'d702eaa9689176fb4d42aa68ec0ab3da1e8adc74d219df83cc9fba5d56cb5b61',
     # The earlier proof published aggregate manifests only. Derive prospective
     # whole digest from exact pinned old files + pinned new engine in private preflight.
-    'new_whole':None,
+    'new_whole':'094b06069b84a98af2acd6676ccae2efe7ad299e31298ab5601467f1ba5da48b',
     'count':30,
 }
 def fail(code):raise ValueError(code)
