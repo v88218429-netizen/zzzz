@@ -3,18 +3,30 @@
   "request": "HOME_20261122_1948_SCHEDULED.json",
   "query": "современные дома для семьи обзор планировок 150 200 м2",
   "knowledge_tag": "HOME",
-  "generated_at": "2026-12-23T21:17:45.790130+00:00",
+  "generated_at": "2026-12-24T21:16:20.386343+00:00",
   "videos": [
     {
-      "video_id": "LGQAjB8KESo",
-      "url": "https://www.youtube.com/watch?v=LGQAjB8KESo",
-      "title": "🔥🔥🔥DON'T BUILD A HOUSE UNTIL YOU SEE THE BEST HOUSE EVER \\ 150 m2 House for 1,500,000 Rubles",
-      "channel": "Доступный Дом",
-      "duration": 1546,
+      "video_id": "idrX8JYojI4",
+      "url": "https://www.youtube.com/watch?v=idrX8JYojI4",
+      "title": "ДОМ 150 м/2 ЗА 1 800 000 ОБЗОР / КАК ПОСТРОИТЬ ДОМ СВОИМИ РУКАМИ / какой выбрать дом для себя",
+      "channel": "Город Возможностей",
+      "duration": 1827,
       "timestamp": null,
-      "query": "современные дома для семьи обзор планировок 150 200 м2 shorts",
+      "query": "современные дома для семьи обзор планировок 150 200 м2",
       "kind": "video",
-      "transcript": "transcripts/2026-12-23_HOME_video_LGQAjB8KESo.md",
+      "transcript": "transcripts/2026-12-24_HOME_video_idrX8JYojI4.md",
+      "method": "FreeTranscriptAPI"
+    },
+    {
+      "video_id": "6hQ-sFpquA8",
+      "url": "https://www.youtube.com/watch?v=6hQ-sFpquA8",
+      "title": "Светлый дом 135 м2 | Обзор мансардного дома #Shorts",
+      "channel": "Уютный дом 116",
+      "duration": 82,
+      "timestamp": null,
+      "query": "современный одноэтажный дом обзор shorts",
+      "kind": "short",
+      "transcript": "transcripts/2026-12-24_HOME_short_6hQ-sFpquA8.md",
       "method": "FreeTranscriptAPI"
     }
   ],
@@ -42,12 +54,6 @@
       "url": "https://www.youtube.com/watch?v=KJGUhg6XfOY",
       "title": "Лучший проект 2022 года «‎Тана» от строительной компании Михайловский дворик.",
       "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=KJGUhg6XfOY! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
-    },
-    {
-      "video_id": "YnKK0R_H9eU",
-      "url": "https://www.youtube.com/watch?v=YnKK0R_H9eU",
-      "title": "Zx137 Современный одноэтажный дом с гаражом на две машины",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=YnKK0R_H9eU! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     }
   ]
 }
