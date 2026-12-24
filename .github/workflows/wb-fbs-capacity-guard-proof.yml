@@ -1,0 +1,40 @@
+name: Sanych FBS capacity guard read-only proof
+on:
+  workflow_run:
+    workflows: ["Sellmonitor GitHub worker deploy"]
+    types: [completed]
+    branches: [mainggg]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'mainggg' &&
+      github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[integrated-private-probes-readonly]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[ozon-native-freshness-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-current-fast-plan-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-campaign-v3-private-candidate-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-mature-cohort-private-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-current-roster-read-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[ozon-atomic-plan-only]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[ozon-receipt-cohort-aggregate-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[fbs-status-native-watchdog-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[fbs-status-native-watchdog-install]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[seed-tokens]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[inner-finance-tick]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[publish-sellmonitor]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - run: python3 wb_worker/fbs_sanych_capacity_probe.py

@@ -1,6 +1,6 @@
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 const root=path.join(__dirname,"..",".github","workflows"),repo="v88218429-netizen/zzzz";
-const pairs=[["wb-current-funnel-light.yml","probe"],["wb-current-watchdog-admin.yml","admin"],["wb-campaign-v3-private-probe.yml","probe"],["wb-mature-cohort-private-probe.yml","probe"],["integrated-private-probes.yml","probe"],["wb-current-roster-read-probe.yml","probe"],["integrated-native-readonly-probes.yml","probe"],["ozon-sku-accrual-private-probe.yml","probe"]],markers=["[integrated-private-probes-readonly]","[integrated-native-readonly-probes]","[ozon-sku-accrual-private-probe-readonly]","[ozon-native-freshness-probe]","[wb-current-fast-plan-probe]","[wb-campaign-v3-private-candidate-probe]","[wb-mature-cohort-private-probe]","[wb-current-roster-read-probe]","[ozon-atomic-plan-only]","[ozon-receipt-cohort-aggregate-probe]"];
+const pairs=[["wb-current-funnel-light.yml","probe"],["wb-current-watchdog-admin.yml","admin"],["wb-campaign-v3-private-probe.yml","probe"],["wb-mature-cohort-private-probe.yml","probe"],["integrated-private-probes.yml","probe"],["wb-current-roster-read-probe.yml","probe"],["integrated-native-readonly-probes.yml","probe"],["ozon-sku-accrual-private-probe.yml","probe"]],markers=["[integrated-private-probes-readonly]","[integrated-native-readonly-probes]","[ozon-sku-accrual-private-probe-readonly]","[ozon-native-freshness-probe]","[wb-current-fast-plan-probe]","[wb-campaign-v3-private-candidate-probe]","[wb-mature-cohort-private-probe]","[wb-current-roster-read-probe]","[ozon-atomic-plan-only]","[ozon-receipt-cohort-aggregate-probe]","[fbs-capacity-guard-only]"];
 function expr(file,j){let a=fs.readFileSync(path.join(root,file),"utf8").split("\n"),start=a.indexOf("  "+j+":");assert.ok(start>=0);
  for(let i=start+1;i<a.length&&!/^  [a-zA-Z0-9_-]+:\s*$/.test(a[i]);i++)if(/^    if:/.test(a[i])){
    if(a[i].includes(">-")){let b=[];for(let n=i+1;n<a.length&&/^      \S/.test(a[n]);n++)b.push(a[n].trim());return b.join(" ");}
@@ -22,7 +22,7 @@ test("every measured offline job keeps PR/ordinary CI, manual and schedule behav
  }
 });
 test("on workflow_run offline eligibility exactly equals actual source/admin eligibility",()=>{
- const msgs=["normal",...markers,"[wb-current-watchdog-probe]","[wb-current-retry-ap]","[publish-sellmonitor]","[wb-current-first-apply]",markers[1]+"[wb-current-retry-ap]",markers[2]+markers[0]];
+ const msgs=["normal",...markers,"[wb-current-watchdog-probe]","[wb-current-retry-ap]","[publish-sellmonitor]","[wb-current-first-apply]",markers[1]+"[wb-current-retry-ap]",markers[2]+markers[0],"[fbs-capacity-guard-only]"+markers[0],"[fbs-capacity-guard-only]"+markers[1]];
  for(const [file,j] of pairs){let o=expr(file,"offline"),p=expr(file,j);
    for(const msg of msgs)for(const opt of [{},{conclusion:"failure"},{branch:"other"},{headRepo:"outside/other"},{sourceRepo:"outside/other"},{runEvent:"workflow_dispatch"}])
      assert.equal(evalGate(o,"workflow_run",msg,opt),evalGate(p,"workflow_run",msg,opt),file+" "+msg+" "+JSON.stringify(opt));
@@ -39,4 +39,5 @@ test("new integrated deploy only runs its own offline proof; normal deploy keeps
  assert.deepEqual(selected("[integrated-native-readonly-probes]"),["integrated-native-readonly-probes.yml"]);
  assert.deepEqual(selected("[ozon-sku-accrual-private-probe-readonly]"),["ozon-sku-accrual-private-probe.yml"]);
  assert.deepEqual(selected("normal"),["wb-current-funnel-light.yml"]);
+ assert.deepEqual(selected("[fbs-capacity-guard-only]"),[]);
 });
