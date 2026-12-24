@@ -9839,22 +9839,41 @@ function ozLightParse_(b,kind){
   var today=Utilities.formatDate(new Date(),'Europe/Moscow','yyyy-MM-dd');
   if(to>today)throw Error('OZON_LIGHT_FUTURE');
   var num=v=>{if(v===null||v===''||!isFinite(Number(v)))throw Error('OZON_LIGHT_NUMBER');return Number(v);};
-  var canonical=[],tables=[];
+  var canonical=[],tables=[],orderVersion=2;
   if(kind==='orders'){
+    // v2 remains an accepted quantity-only payload. v3 authenticates the price
+    // columns in the same source digest; it cannot downgrade to v2 semantics.
+    orderVersion=b.order_schema_version===undefined?2:b.order_schema_version;
+    if(orderVersion!==2&&orderVersion!==3)throw Error('OZON_LIGHT_ORDER_VERSION');
     if(b.source!=='ozon_seller_api'||!Array.isArray(b.records)||!b.records.length)throw Error('OZON_LIGHT_EMPTY');
     var seen=new Set(),products=new Map(),days=new Map(),fields=['cabinet','day','posting','order','offer','sku','title','qty'];
+    if(orderVersion===3)fields.push('currency','order_amount_minor','priced_qty');
     b.records.forEach(r=>{
       var x=fields.map(k=>String(r[k]==null?'':r[k])),d=x[1],q=num(x[7]);
       if(x[0]!==c||!valid(d)||d<from||d>to||!x[2]||!x[3]||!x[4]||!x[5]||!Number.isInteger(q)||q<=0||x.slice(2,7).some(z=>z.startsWith('=')))throw Error('OZON_LIGHT_RECORD');
       var key=JSON.stringify(x.slice(0,6));if(seen.has(key))throw Error('OZON_LIGHT_DUPLICATE');seen.add(key);canonical.push(x);
-      function add(map,k,p){var v=map.get(k)||{day:d,sku:p?x[5]:'',offer:p?x[4]:'',title:p?x[6]:'',offers:new Set(),orders:new Set(),posts:new Set(),skuSet:new Set(),qty:0,lines:0};
-        if(p){v.offers.add(x[4]);if(v.offers.size>1){v.offer='';v.title='Ozon SKU '+v.sku+' · несколько артикулов';}}v.orders.add(x[3]);v.posts.add(x[2]);v.skuSet.add(x[5]);v.qty+=q;v.lines++;map.set(k,v);}
+      var priced=0,minor=null;
+      if(!Number.isSafeInteger(q))throw Error('OZON_LIGHT_QTY_RANGE');
+      if(orderVersion===3){
+        if(!Object.prototype.hasOwnProperty.call(r,'currency')||!Object.prototype.hasOwnProperty.call(r,'order_amount_minor')||!Object.prototype.hasOwnProperty.call(r,'priced_qty'))throw Error('OZON_LIGHT_PRICE_FIELDS');
+        if(!/^\d+$/.test(x[10])||!Number.isSafeInteger(Number(x[10]))||Number(x[10])>q)throw Error('OZON_LIGHT_PRICE_QTY');
+        priced=Number(x[10]);
+        if(priced===q){
+          if(x[8]!=='RUB'||!/^\d+$/.test(x[9])||!Number.isSafeInteger(Number(x[9])))throw Error('OZON_LIGHT_PRICE_VALUE');
+          minor=Number(x[9]);
+        }else if(x[8]!==''||x[9]!=='')throw Error('OZON_LIGHT_PRICE_PARTIAL');
+      }
+      function add(map,k,p){var v=map.get(k)||{day:d,sku:p?x[5]:'',offer:p?x[4]:'',title:p?x[6]:'',offers:new Set(),orders:new Set(),posts:new Set(),skuSet:new Set(),qty:0,lines:0,priced:0,minor:0,pricedLines:0};
+        if(p){v.offers.add(x[4]);if(v.offers.size>1){v.offer='';v.title='Ozon SKU '+v.sku+' · несколько артикулов';}}v.orders.add(x[3]);v.posts.add(x[2]);v.skuSet.add(x[5]);v.qty+=q;v.lines++;
+        v.priced+=priced;if(minor!==null){v.minor+=minor;v.pricedLines++;}if(!Number.isSafeInteger(v.qty)||!Number.isSafeInteger(v.minor))throw Error('OZON_LIGHT_AMOUNT_RANGE');map.set(k,v);}
       add(products,d+'|'+x[5],true);add(days,d,false);
     });
     canonical.sort((x,y)=>{for(var i=0;i<6;i++)if(x[i]!==y[i])return x[i]<y[i]?-1:1;return 0;});
-    var sk=Array.from(products.values()).sort((a,b)=>(a.day+'|'+a.sku).localeCompare(b.day+'|'+b.sku)).map(x=>[x.day,x.sku,x.offer,x.title,x.orders.size,x.posts.size,x.qty,x.lines,(x.day===today?'CURRENT':'CLOSED')+(x.offers.size>1?' · OFFER_VARIANTS':''),Array.from(x.offers).sort().join(' | '),ts]);
-    var ds=Array.from(days.values()).sort((a,b)=>a.day.localeCompare(b.day)).map(x=>[x.day,x.orders.size,x.posts.size,x.qty,x.skuSet.size,x.lines,x.day===today?'CURRENT':'CLOSED',ts]);
-    tables=[['API_Заказы_SKU',['Дата','SKU','Артикул','Товар','Заказы','Отправления','Штук','Строки','Статус','Артикулы API','Срез UTC'],sk,2,8],['API_Заказы_магазин',['Дата','Заказы','Отправления','Штук','SKU','Строки','Статус','Срез UTC'],ds,1,6]];
+    var priceHead=['Сумма заказов, ₽ (полное покрытие)','Единиц с подтверждённой ценой','Строк с полной ценой','Покрытие суммы','Срез цены UTC'];
+    var priceTail=x=>orderVersion===2?['','','','LEGACY_V2','']:[x.priced===x.qty&&x.pricedLines===x.lines?x.minor/100:'',x.priced,x.pricedLines,x.priced===x.qty&&x.pricedLines===x.lines?'COMPLETE_RUB':'PARTIAL_RUB',ts];
+    var sk=Array.from(products.values()).sort((a,b)=>(a.day+'|'+a.sku).localeCompare(b.day+'|'+b.sku)).map(x=>[x.day,x.sku,x.offer,x.title,x.orders.size,x.posts.size,x.qty,x.lines,(x.day===today?'CURRENT':'CLOSED')+(x.offers.size>1?' · OFFER_VARIANTS':''),Array.from(x.offers).sort().join(' | '),ts,...priceTail(x)]);
+    var ds=Array.from(days.values()).sort((a,b)=>a.day.localeCompare(b.day)).map(x=>[x.day,x.orders.size,x.posts.size,x.qty,x.skuSet.size,x.lines,x.day===today?'CURRENT':'CLOSED',ts,...priceTail(x)]);
+    tables=[['API_Заказы_SKU',['Дата','SKU','Артикул','Товар','Заказы','Отправления','Штук','Строки','Статус','Артикулы API','Срез UTC',...priceHead],sk,2,8,10],['API_Заказы_магазин',['Дата','Заказы','Отправления','Штук','SKU','Строки','Статус','Срез UTC',...priceHead],ds,1,6,7]];
   }else if(kind==='finance'){
     if(b.source!=='ozon_seller_api_accrual'||!Array.isArray(b.daily)||!b.daily.length)throw Error('OZON_LIGHT_EMPTY_FINANCE');
     var fields=['cabinet','day','rows','total','item','posting','non_item','other','unknown_categories'],seen=new Set();
@@ -9868,9 +9887,9 @@ function ozLightParse_(b,kind){
     canonical.sort((a,b)=>a[1].localeCompare(b[1]));ar.sort((a,b)=>a[0].localeCompare(b[0]));
     tables=[['API_Начисления',['Дата','Начислено (не прибыль)','ITEM','POSTING','NON_ITEM','OTHER','Строки','Прочие категории','Статус','Срез UTC'],ar,1,8]];
   }else throw Error('OZON_LIGHT_KIND');
-  var digest=sellmonitorGithubSha256Hex_(JSON.stringify(canonical)),source=(kind==='orders'?'ozon-orders-v2':'ozon-finance-v2')+'|cabinet='+c+'|period='+from+'..'+to+'|sha256='+digest;
+  var digest=sellmonitorGithubSha256Hex_(JSON.stringify(canonical)),source=(kind==='orders'?'ozon-orders-v'+orderVersion:'ozon-finance-v2')+'|cabinet='+c+'|period='+from+'..'+to+'|sha256='+digest;
   if(String(b.source_key||'')!==source||(kind==='orders'&&String(b.source_data_sha256||'')!==digest))throw Error('OZON_LIGHT_DIGEST');
-  return{cfg,c,kind,from,to,ts,tables,digest,n:canonical.length,source};
+  return{cfg,c,kind,from,to,ts,tables,digest,n:canonical.length,source,orderVersion};
 }
 function ozLightProject_(ss,p){
   if(ss.getId()!==p.cfg.id)throw Error('OZP_TARGET');
@@ -9890,28 +9909,44 @@ function ozLightProject_(ss,p){
     let r=t.rows[i];if(l==='SKU'&&offer&&r[3]&&String(r[3])!==String(offer)&&!String(r[26]).includes('Артикул API отличается'))r[26]=String(r[26]||'')+' | Артикул API отличается, SKU совпадает; исходное название сохранено';return r;
   }
   const touched=new Set(),stamp=p.ts;
+  // Money coverage persists separately from the API_AUTO tag; the finance
+  // publisher may replace API_AUTO later without forgetting price provenance.
+  const rubTag=(status,label)=>{let v=String(status||'').replace(/\s*\|\s*\[ORDER_RUB\][^|]*/g,'');let at=v.indexOf(' | [API_AUTO]');let tag=' | [ORDER_RUB] '+label;return at<0?v+tag:v.slice(0,at)+tag+v.slice(at);};
+  function rubDay(r,amount,priced,total,state){
+    if(p.orderVersion!==3){
+      if(String(r[26]).includes('[ORDER_RUB] COMPLETE '))r[26]=rubTag(r[26],'STALE_PREVIOUS · v2 количества без проверки цены; прежняя сумма сохранена');
+      return;
+    }
+    const complete=state==='COMPLETE_RUB'&&typeof amount==='number'&&Number.isFinite(amount)&&priced===total;
+    if(complete)r[7]=amount;
+    r[26]=rubTag(r[26],(complete?'COMPLETE':'PARTIAL')+' '+priced+'/'+total+' единиц; '+stamp+(complete?'':' · прежняя сумма сохранена, не подтверждена новым срезом'));
+  }
   if(p.kind==='orders'){
     let sku=p.tables.find(t=>t[0]==='API_Заказы_SKU')[2],stores=p.tables.find(t=>t[0]==='API_Заказы_магазин')[2];let incoming=new Set(sku.map(r=>k(r[0],'SKU',r[1])).concat(stores.map(r=>k(r[0],'МАГАЗИН',''))));
     day.rows.forEach(r=>{let d=String(r[0]);if(d>=boundary&&d>=p.from&&d<=p.to&&Number(r[8])>0&&!incoming.has(key(r)))throw Error('OZP_ABSENT_RECONCILE '+d+' '+r[2]);});
-    sku.forEach(x=>{if(x[0]<boundary)return;let r=up(day,x[0],'SKU',String(x[1]),x[2],x[3]);r[6]='1/1 API';r[8]=x[6];r[9]=x[4];r[28]=x[5];r[26]=mark(r[26],(x[0]===today?'Текущий':'Закрытый')+' · количества '+stamp+'; ₽ и прибыль отдельно'+(String(x[8]).includes('OFFER_VARIANTS')?'; несколько артикулов API на одном SKU, уникальные заказы без дублей':''));touched.add(x[0]);});
-    stores.forEach(x=>{if(x[0]<boundary)return;let r=up(day,x[0],'МАГАЗИН','','',p.cfg.name);r[6]=x[4];r[8]=x[3];r[9]=x[1];r[28]=x[2];r[26]=mark(r[26],(x[0]===today?'Текущий':'Закрытый')+' · количества '+stamp+'; ₽ и прибыль отдельно');touched.add(x[0]);});
+    sku.forEach(x=>{if(x[0]<boundary)return;let r=up(day,x[0],'SKU',String(x[1]),x[2],x[3]);r[6]='1/1 API';r[8]=x[6];r[9]=x[4];r[28]=x[5];r[26]=mark(r[26],(x[0]===today?'Текущий':'Закрытый')+' · количества '+stamp+'; ₽ заказов и прибыль раздельно'+(String(x[8]).includes('OFFER_VARIANTS')?'; несколько артикулов API на одном SKU, уникальные заказы без дублей':''));rubDay(r,x[11],x[12],x[6],x[14]);touched.add(x[0]);});
+    stores.forEach(x=>{if(x[0]<boundary)return;let r=up(day,x[0],'МАГАЗИН','','',p.cfg.name);r[6]=x[4];r[8]=x[3];r[9]=x[1];r[28]=x[2];r[26]=mark(r[26],(x[0]===today?'Текущий':'Закрытый')+' · количества '+stamp+'; ₽ заказов и прибыль раздельно');rubDay(r,x[8],x[9],x[3],x[11]);touched.add(x[0]);});
   }else p.tables.find(t=>t[0]==='API_Начисления')[2].forEach(x=>{if(x[0]<boundary)return;let r=up(day,x[0],'МАГАЗИН','','',p.cfg.name);r[27]=x[1];r[26]=mark(r[26],(x[0]===today?'Текущий':'Закрытый')+' · начисления '+stamp+' (не прибыль); количества отдельно');touched.add(x[0]);});
   function range(d,weekly){let a=new Date(d+'T00:00:00Z');if(weekly)a.setUTCDate(a.getUTCDate()-((a.getUTCDay()+6)%7));else a.setUTCDate(1);let b=new Date(a);if(weekly)b.setUTCDate(b.getUTCDate()+6);else{b.setUTCMonth(b.getUTCMonth()+1);b.setUTCDate(0);}return [a.toISOString().slice(0,10),b.toISOString().slice(0,10)];}
   function roll(t,weekly){
     let periods=new Map();touched.forEach(d=>{if(d>=today)return;let q=range(d,weekly);periods.set(q.join(' — '),q);});
     periods.forEach(([from,to],period)=>{
-      const m=new Map();day.rows.forEach(r=>{let d=String(r[0]);if(d<from||d>to||d>=today)return;let id=r[1]+'|'+r[2],v=m.get(id)||{r,cols:{8:[],9:[],27:[],28:[]},dates:new Set()};
-        if(typeof r[8]==='number')v.dates.add(d);[8,9,27,28].forEach(c=>{if(typeof r[c]==='number')v.cols[c].push(r[c]);});m.set(id,v);});
+      const m=new Map();day.rows.forEach(r=>{let d=String(r[0]);if(d<from||d>to||d>=today)return;let id=r[1]+'|'+r[2],v=m.get(id)||{r,cols:{7:[],8:[],9:[],27:[],28:[]},dates:new Set(),moneyDates:new Set()};
+        if(typeof r[8]==='number')v.dates.add(d);[8,9,27,28].forEach(c=>{if(typeof r[c]==='number')v.cols[c].push(r[c]);});
+        if(typeof r[7]==='number'&&(d<boundary||String(r[26]).includes('[ORDER_RUB] COMPLETE '))){v.cols[7].push(r[7]);v.moneyDates.add(d);}m.set(id,v);});
       m.forEach(v=>{let s=v.r,r=up(t,period,s[1],String(s[2]),s[3],s[5]);
-        if(p.kind==='orders'){[8,9,28].forEach(c=>{if(v.cols[c].length)r[c]=v.cols[c].reduce((a,b)=>a+b,0);});let len=Math.round((Date.parse(to)-Date.parse(from))/86400000)+1;r[6]=v.dates.size+'/'+len+' количества';}
+        if(p.kind==='orders'){[8,9,28].forEach(c=>{if(v.cols[c].length)r[c]=v.cols[c].reduce((a,b)=>a+b,0);});let len=Math.round((Date.parse(to)-Date.parse(from))/86400000)+1;r[6]=v.dates.size+'/'+len+' количества';
+          if(p.orderVersion===3&&v.cols[7].length){let minor=v.cols[7].reduce((a,b)=>a+Math.round(b*100),0);if(!Number.isSafeInteger(minor))throw Error('OZP_AMOUNT_RANGE');r[7]=minor/100;}
+        }
         else if(s[1]==='МАГАЗИН'&&v.cols[27].length)r[27]=Math.round(v.cols[27].reduce((a,b)=>a+b,0)*100)/100;
         r[26]=mark(r[26],'закрытые дни; '+(p.kind==='orders'?'количества, уник. заказы '+v.cols[9].length+' наблюд. дней':'начисления')+' пересчитаны '+stamp+'; рубли и SM финансы отдельного покрытия');
+        if(p.kind==='orders'&&p.orderVersion===3)r[26]=rubTag(r[26],(v.moneyDates.size===v.dates.size&&v.dates.size>0?'COMPLETE_OBSERVED':'PARTIAL')+' '+v.moneyDates.size+'/'+v.dates.size+' наблюдаемых дат с подтверждённой суммой; из '+(Math.round((Date.parse(to)-Date.parse(from))/86400000)+1)+' дней периода'+(v.cols[7].length?'':' · прежняя сумма сохранена'));
       });
     });
   }
   roll(week,true);roll(month,false);
   const blocks=[];[day,week,month].forEach(t=>{
-    const allowed=new Set([6,8,9,26,27,28]);
+    const allowed=new Set([6,8,9,26,27,28]);if(p.kind==='orders'&&p.orderVersion===3)allowed.add(7);
     t.rows.forEach((r,i)=>{if(i>=t.orig.length){if(/^[=]/.test(String(r[3]))||/^[=]/.test(String(r[5])))throw Error('OZP_FORMULA_INJECTION');return;}r.forEach((v,c)=>{if(!eq(t.orig[i][c],v)&&(!allowed.has(c)||t.fm[i][c]))throw Error('OZP_PROTECTED '+t.sh.getName()+' '+(i+4)+':'+(c+1));});});
     const a=t.orig.length,b=t.rows.length;
     if(b>a)blocks.push({t,row:a+4,col:1,values:t.rows.slice(a)});
@@ -9934,16 +9969,35 @@ function ozLightPublish_(b,kind,action){
   return sellmonitorGithubWithOzonSummaryLock_(p.c,action,function(){
     var readback=0;
     p.tables.forEach(t=>{
-      var[name,head,incoming,keyWidth,statusCol]=t,sh=ss.getSheetByName(name);
+      var[name,head,incoming,keyWidth,statusCol,stampCol]=t,sh=ss.getSheetByName(name);
       if(!sh)sh=ss.insertSheet(name);
+      var pricedTable=Number.isInteger(stampCol),tsCol=pricedTable?stampCol:head.length-1;
       var key=r=>JSON.stringify(r.slice(0,keyWidth).map(String)),map=new Map();
+      var pad=r=>Array.from({length:head.length},(_,i)=>r[i]===undefined?'':r[i]);
       if(sh.getLastRow()>0){
-        if(JSON.stringify(sh.getRange(1,1,1,head.length).getValues()[0])!==JSON.stringify(head))throw Error('OZON_LIGHT_SCHEMA');
-        if(sh.getLastRow()>1)sh.getRange(2,1,sh.getLastRow()-1,head.length).getValues().forEach(r=>{var k=key(r);if(map.has(k))throw Error('OZON_LIGHT_EXISTING_DUPLICATE');map.set(k,r);});
+        var width=Math.min(head.length,sh.getMaxColumns()),actualHead=pad(sh.getRange(1,1,1,width).getValues()[0]);
+        var existingFull=JSON.stringify(actualHead)===JSON.stringify(head);
+        var legacyHead=pricedTable&&JSON.stringify(actualHead.slice(0,tsCol+1))===JSON.stringify(head.slice(0,tsCol+1))&&actualHead.slice(tsCol+1).every(x=>x==='');
+        if(!existingFull&&!legacyHead)throw Error('OZON_LIGHT_SCHEMA');
+        if(sh.getLastRow()>1)sh.getRange(2,1,sh.getLastRow()-1,width).getValues().forEach(rr=>{
+          var r=pad(rr),k=key(r);if(map.has(k))throw Error('OZON_LIGHT_EXISTING_DUPLICATE');
+          if(legacyHead&&r.slice(tsCol+1).some(x=>x!==''))throw Error('OZON_LIGHT_SCHEMA_TAIL_OCCUPIED');
+          map.set(k,r);
+        });
       }
       var incomingKeys=new Set(incoming.map(key));
-      map.forEach((r,k)=>{if(String(r[0])>=p.from&&String(r[0])<=p.to){if(Date.parse(r[r.length-1])>Date.parse(p.ts))throw Error('OZON_LIGHT_STALE');if(!incomingKeys.has(k)){r[statusCol]='ABSENT_IN_COMPLETE_EXPORT';r[r.length-1]=p.ts;}}});
-      incoming.forEach(r=>map.set(key(r),r));
+      map.forEach((r,k)=>{if(String(r[0])>=p.from&&String(r[0])<=p.to){if(Date.parse(r[tsCol])>Date.parse(p.ts))throw Error('OZON_LIGHT_STALE');if(!incomingKeys.has(k)){
+        r[statusCol]='ABSENT_IN_COMPLETE_EXPORT';r[tsCol]=p.ts;
+        if(pricedTable&&p.orderVersion===3){r[tsCol+4]='ABSENT_PRICE';r[tsCol+5]=p.ts;}
+      }}});
+      incoming.forEach(r=>{var k=key(r),old=map.get(k);
+        // Keep earlier verified amounts on quantity-only legacy input. Mark
+        // old price coverage stale rather than claim that v2 revalidated it.
+        if(pricedTable&&p.orderVersion===2&&old&&old.slice(tsCol+1).some(x=>x!=='')){
+          r=r.slice(0,tsCol+1).concat(old.slice(tsCol+1));r[tsCol+4]='LEGACY_V2_STALE';
+        }
+        map.set(k,r);
+      });
       var out=[head,...Array.from(map.values()).sort((a,b)=>key(a).localeCompare(key(b)))];
       if(out.length>sh.getMaxRows())sh.insertRowsAfter(sh.getMaxRows(),out.length-sh.getMaxRows());
       if(head.length>sh.getMaxColumns())sh.insertColumnsAfter(sh.getMaxColumns(),head.length-sh.getMaxColumns());
