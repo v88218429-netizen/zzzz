@@ -41,6 +41,7 @@ on:
   # Повторная выгрузка после исправления подсчёта SKU в неделях и месяцах.
   schedule:
     - cron: "13 * * * *"
+    - cron: "43 * * * *"
 
 permissions:
   actions: read
@@ -77,6 +78,7 @@ jobs:
         env:
           INPUT_STORE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_store || 'all' }}
           MATRIX_STORE: ${{ matrix.store }}
+          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -84,6 +86,8 @@ jobs:
           requested = os.environ.get('INPUT_STORE', 'all').strip()
           matrix_store = os.environ['MATRIX_STORE'].strip()
           selected = requested == 'all' or matrix_store in {x.strip() for x in requested.split(',') if x.strip()}
+          if matrix_store == 'Хозяюшка' and os.environ.get('EVENT_SCHEDULE') == '43 * * * *':
+              selected = False  # keep old HZ cadence until its Light cutover is verified
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write('run=' + ('true' if selected else 'false') + chr(10))
           print('OZON_SCOPE=store=' + matrix_store + ';run=' + str(selected).lower(), flush=True)
@@ -249,6 +253,11 @@ jobs:
           target_store_name = os.environ.get("TARGET_STORE", "").strip()
           if target_cabinet not in {"1", "2"} or target_store_name not in {"ДОМ", "Хозяюшка"}:
               raise SystemExit("INVALID_MATRIX_CABINET")
+          if target_cabinet == "1":
+              # DOM Light has the historical archive; replay only recent closed and current dates.
+              # Re-fetch overlaps for corrections without repeatedly loading 26k old orders.
+              COVERAGE_FROM=max("2026-12-23",(now.astimezone(MOSCOW).date()-datetime.timedelta(days=3)).isoformat())
+              since=datetime.datetime.combine(datetime.date.fromisoformat(COVERAGE_FROM),datetime.time.min,tzinfo=MOSCOW).astimezone(UTC).isoformat().replace("+00:00","Z")
           checkpoint_header_written = False
           def checkpoint(phase, store, state, source_version="pending", readback="pending", next_action=""):
               global checkpoint_header_written

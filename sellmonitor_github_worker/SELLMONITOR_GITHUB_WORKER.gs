@@ -9842,14 +9842,14 @@ function ozLightParse_(b,kind){
       var x=fields.map(k=>String(r[k]==null?'':r[k])),d=x[1],q=num(x[7]);
       if(x[0]!==c||!valid(d)||d<from||d>to||!x[2]||!x[3]||!x[4]||!x[5]||!Number.isInteger(q)||q<=0||x.slice(2,7).some(z=>z.startsWith('=')))throw Error('OZON_LIGHT_RECORD');
       var key=JSON.stringify(x.slice(0,6));if(seen.has(key))throw Error('OZON_LIGHT_DUPLICATE');seen.add(key);canonical.push(x);
-      function add(map,k,p){var v=map.get(k)||{day:d,sku:p?x[5]:'',offer:p?x[4]:'',title:p?x[6]:'',orders:new Set(),posts:new Set(),skuSet:new Set(),qty:0,lines:0};
-        if(p&&v.offer!==x[4])throw Error('OZON_LIGHT_SKU_OFFER_DRIFT');v.orders.add(x[3]);v.posts.add(x[2]);v.skuSet.add(x[5]);v.qty+=q;v.lines++;map.set(k,v);}
+      function add(map,k,p){var v=map.get(k)||{day:d,sku:p?x[5]:'',offer:p?x[4]:'',title:p?x[6]:'',offers:new Set(),orders:new Set(),posts:new Set(),skuSet:new Set(),qty:0,lines:0};
+        if(p){v.offers.add(x[4]);if(v.offers.size>1){v.offer='';v.title='Ozon SKU '+v.sku+' · несколько артикулов';}}v.orders.add(x[3]);v.posts.add(x[2]);v.skuSet.add(x[5]);v.qty+=q;v.lines++;map.set(k,v);}
       add(products,d+'|'+x[5],true);add(days,d,false);
     });
     canonical.sort((x,y)=>{for(var i=0;i<6;i++)if(x[i]!==y[i])return x[i]<y[i]?-1:1;return 0;});
-    var sk=Array.from(products.values()).sort((a,b)=>(a.day+'|'+a.sku).localeCompare(b.day+'|'+b.sku)).map(x=>[x.day,x.sku,x.offer,x.title,x.orders.size,x.posts.size,x.qty,x.lines,x.day===today?'CURRENT':'CLOSED',ts]);
+    var sk=Array.from(products.values()).sort((a,b)=>(a.day+'|'+a.sku).localeCompare(b.day+'|'+b.sku)).map(x=>[x.day,x.sku,x.offer,x.title,x.orders.size,x.posts.size,x.qty,x.lines,(x.day===today?'CURRENT':'CLOSED')+(x.offers.size>1?' · OFFER_VARIANTS':''),Array.from(x.offers).sort().join(' | '),ts]);
     var ds=Array.from(days.values()).sort((a,b)=>a.day.localeCompare(b.day)).map(x=>[x.day,x.orders.size,x.posts.size,x.qty,x.skuSet.size,x.lines,x.day===today?'CURRENT':'CLOSED',ts]);
-    tables=[['API_Заказы_SKU',['Дата','SKU','Артикул','Товар','Заказы','Отправления','Штук','Строки','Статус','Срез UTC'],sk,2,8],['API_Заказы_магазин',['Дата','Заказы','Отправления','Штук','SKU','Строки','Статус','Срез UTC'],ds,1,6]];
+    tables=[['API_Заказы_SKU',['Дата','SKU','Артикул','Товар','Заказы','Отправления','Штук','Строки','Статус','Артикулы API','Срез UTC'],sk,2,8],['API_Заказы_магазин',['Дата','Заказы','Отправления','Штук','SKU','Строки','Статус','Срез UTC'],ds,1,6]];
   }else if(kind==='finance'){
     if(b.source!=='ozon_seller_api_accrual'||!Array.isArray(b.daily)||!b.daily.length)throw Error('OZON_LIGHT_EMPTY_FINANCE');
     var fields=['cabinet','day','rows','total','item','posting','non_item','other','unknown_categories'],seen=new Set();
@@ -9882,13 +9882,13 @@ function ozLightProject_(ss,p){
   const day=table('Дни'),week=table('Недели'),month=table('Месяцы'),cat=new Map();day.rows.forEach(r=>{if(r[1]==='SKU'&&r[4])cat.set(String(r[2]),r[4]);});
   function up(t,d,l,s,offer,title){
     let kk=k(d,l,s),i=t.ix.get(kk);if(i===undefined){i=t.rows.length;let r=Array(29).fill('');r[0]=d;r[1]=l;r[2]=s||'';r[3]=offer||'';r[4]=cat.get(String(s))||'';r[5]=title||p.cfg.name;t.rows.push(r);t.fm.push(Array(29).fill(''));t.ix.set(kk,i);}
-    let r=t.rows[i];if(l==='SKU'&&offer&&r[3]&&String(r[3])!==String(offer))throw Error('OZP_OFFER_DRIFT');return r;
+    let r=t.rows[i];if(l==='SKU'&&offer&&r[3]&&String(r[3])!==String(offer)&&!String(r[26]).includes('Артикул API отличается'))r[26]=String(r[26]||'')+' | Артикул API отличается, SKU совпадает; исходное название сохранено';return r;
   }
   const touched=new Set(),stamp=p.ts;
   if(p.kind==='orders'){
     let sku=p.tables.find(t=>t[0]==='API_Заказы_SKU')[2],stores=p.tables.find(t=>t[0]==='API_Заказы_магазин')[2];let incoming=new Set(sku.map(r=>k(r[0],'SKU',r[1])).concat(stores.map(r=>k(r[0],'МАГАЗИН',''))));
     day.rows.forEach(r=>{let d=String(r[0]);if(d>=boundary&&d>=p.from&&d<=p.to&&Number(r[8])>0&&!incoming.has(key(r)))throw Error('OZP_ABSENT_RECONCILE '+d+' '+r[2]);});
-    sku.forEach(x=>{if(x[0]<boundary)return;let r=up(day,x[0],'SKU',String(x[1]),x[2],x[3]);r[6]='1/1 API';r[8]=x[6];r[9]=x[4];r[28]=x[5];r[26]=mark(r[26],(x[0]===today?'Текущий':'Закрытый')+' · количества '+stamp+'; ₽ и прибыль отдельно');touched.add(x[0]);});
+    sku.forEach(x=>{if(x[0]<boundary)return;let r=up(day,x[0],'SKU',String(x[1]),x[2],x[3]);r[6]='1/1 API';r[8]=x[6];r[9]=x[4];r[28]=x[5];r[26]=mark(r[26],(x[0]===today?'Текущий':'Закрытый')+' · количества '+stamp+'; ₽ и прибыль отдельно'+(String(x[8]).includes('OFFER_VARIANTS')?'; несколько артикулов API на одном SKU, уникальные заказы без дублей':''));touched.add(x[0]);});
     stores.forEach(x=>{if(x[0]<boundary)return;let r=up(day,x[0],'МАГАЗИН','','',p.cfg.name);r[6]=x[4];r[8]=x[3];r[9]=x[1];r[28]=x[2];r[26]=mark(r[26],(x[0]===today?'Текущий':'Закрытый')+' · количества '+stamp+'; ₽ и прибыль отдельно');touched.add(x[0]);});
   }else p.tables.find(t=>t[0]==='API_Начисления')[2].forEach(x=>{if(x[0]<boundary)return;let r=up(day,x[0],'МАГАЗИН','','',p.cfg.name);r[27]=x[1];r[26]=mark(r[26],(x[0]===today?'Текущий':'Закрытый')+' · начисления '+stamp+' (не прибыль); количества отдельно');touched.add(x[0]);});
   function range(d,weekly){let a=new Date(d+'T00:00:00Z');if(weekly)a.setUTCDate(a.getUTCDate()-((a.getUTCDay()+6)%7));else a.setUTCDate(1);let b=new Date(a);if(weekly)b.setUTCDate(b.getUTCDate()+6);else{b.setUTCMonth(b.getUTCMonth()+1);b.setUTCDate(0);}return [a.toISOString().slice(0,10),b.toISOString().slice(0,10)];}
