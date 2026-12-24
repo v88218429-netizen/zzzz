@@ -11159,7 +11159,7 @@ function ozRcParse_(b,now){
   var rf=a[2],rt=a[3],cf=a[4],ct=a[5],stats=a[6],rr=a[7],rc=a[8],cr=a[9],cc=a[10];
   ozRcNeed_([rf,rt,cf,ct].every(ozRcDate_)&&rt===today&&rf===ozRcShift_(rt,-30)&&cf===rf&&ct===ozRcShift_(rt,-14),'WINDOW');
   ozRcNeed_(Array.isArray(stats)&&stats.length===8&&stats.every(ozRcInt_)&&stats[0]>0&&stats[0]===stats[1]&&stats[2]<=stats[0]&&stats[3]>=stats[2]&&stats[4]<=stats[3],'ACCOUNT_PROOF');
-  ozRcNeed_([rr,rc,cr,cc].every(Array.isArray)&&rr.length<=100000&&cr.length<=100000&&rc.length===31&&cc.length===17,'ROW_LIMIT');
+  ozRcNeed_([rr,rc,cr,cc].every(Array.isArray)&&rr.length<=20000&&cr.length<=20000&&rc.length===31&&cc.length===17,'ROW_LIMIT');
   var seen=new Set(),rByDay=new Map(),cByDay=new Map(),rTotal=0,rUnknown=0;
   rr.forEach(r=>{
     ozRcNeed_(Array.isArray(r)&&r.length===4&&ozRcDate_(r[0])&&r[0]>=rf&&r[0]<=rt&&(r[1]===''||ozRcDate_(r[1])&&r[1]<=r[0])&&ozRcSku_(r[2])&&ozRcInt_(r[3])&&r[3]>0,'RECEIPT_ROW');
@@ -11249,6 +11249,7 @@ function ozRcPublish_(b){
       }
     });
     ozRcNeed_(cells<=9900000,'GRID_LIMIT');
+    ozRcNeed_(JSON.stringify(requests).length<=5*1024*1024,'NATIVE_REQUEST_LIMIT');
     if(p.mode==='PROBE')return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:true,readback:false,new_rows:newRows,source_digest:p.digest};
     // One atomic Advanced Sheets request; append only, no archive or visible
     // RNP cells changed, no prior snapshot deleted or overwritten.
