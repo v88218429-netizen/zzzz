@@ -83,3 +83,19 @@ test("growth preserves existing rows, reserves bounded space and refuses cap bef
   assert.throws(()=>context.wbCurrentOpsViewGrowth_(2000,2010,19,9899900,0),/WB_CURRENT_VIEW_CAPACITY_LIMIT/);
   assert.throws(()=>context.wbCurrentOpsViewGrowth_(2000,1999,19,9899900,200),/WB_CURRENT_GRID_LIMIT/);
 });
+
+test("full current catalog validates expanded active roster even when period observations are partial",()=>{
+ const map=(n,start=1000)=>Object.fromEntries(Array.from({length:n},(_,i)=>[start+i,true]));
+ const known=map(109),catalog=map(104),observed=map(70);
+ assert.equal(context.wbCurrentOpsScope_({catalog,observed},known,[map(40,2000)]).length,104);
+ // The same partial set must not pass as a complete account catalog.
+ assert.throws(()=>context.wbCurrentOpsScope_({observed},known,[]),/WB_CURRENT_ACCOUNT_SCOPE/);
+ assert.throws(()=>context.wbCurrentOpsScope_({catalog,observed:{...observed,9999:true}},known,[]),/WB_CURRENT_OBSERVED_OUTSIDE_CATALOG/);
+ assert.throws(()=>context.wbCurrentOpsScope_({catalog:map(104,2000),observed:map(70,2000)},known,[]),/WB_CURRENT_ACCOUNT_SCOPE/);
+});
+test("observed foreign subset is rejected even when full catalog overlap passes",()=>{
+ const map=(n,start=1000)=>Object.fromEntries(Array.from({length:n},(_,i)=>[start+i,true]));
+ const known=map(109),other=map(2,2000);
+ const catalog={...map(104),...other},observed={...map(10),...other};
+ assert.throws(()=>context.wbCurrentOpsScope_({catalog,observed},known,[other]),/WB_CURRENT_OTHER_ACCOUNT/);
+});
