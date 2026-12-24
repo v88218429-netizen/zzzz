@@ -44,9 +44,8 @@ concurrency:
 
 jobs:
   offline:
-    # Gate default OFF. After a successful native probe and apply/readback,
-    # arm with repository variable or an explicit reviewed false->true code switch.
-    if: github.event_name != 'schedule' || vars.WB_CURRENT_LIGHT_PUBLISH == '1' || false
+    # AIR and Hozy schedule armed after independent native readback 51550802125.
+    # AP remains excluded from scheduled scope until its separate first native apply passes.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,12 +62,12 @@ jobs:
       github.repository == 'v88218429-netizen/zzzz' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg') ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'mainggg') ||
-      (github.event_name == 'schedule' && github.ref == 'refs/heads/mainggg' &&
-      (vars.WB_CURRENT_LIGHT_PUBLISH == '1' || false)) ||
+      (github.event_name == 'schedule' && github.ref == 'refs/heads/mainggg') ||
       (github.event_name == 'push' && github.ref == 'refs/heads/wb-current-funnel-light-safe') ||
       (github.event_name == 'push' && github.ref == 'refs/heads/wb-current-first-apply-healthy') ||
       (github.event_name == 'push' && github.ref == 'refs/heads/mainggg' &&
-      contains(github.event.head_commit.message, '[wb-current-first-apply]')))
+      (contains(github.event.head_commit.message, '[wb-current-first-apply]') ||
+      contains(github.event.head_commit.message, '[wb-current-all-apply]'))))
     needs: offline
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -89,8 +88,8 @@ jobs:
           WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
           SOURCE_ONLY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/wb-current-funnel-light-safe' }}
-          ACCOUNT_SCOPE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/wb-current-first-apply-healthy') && 'ap' || (github.event_name == 'push' && github.ref == 'refs/heads/mainggg') && 'aa_yv' || (github.event_name == 'workflow_dispatch' && inputs.scope) || 'all' }}
-          APPLY: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'apply') || (github.event_name == 'push' && github.ref == 'refs/heads/mainggg' && contains(github.event.head_commit.message, '[wb-current-first-apply]')) }}
+          ACCOUNT_SCOPE: ${{ (github.event_name == 'schedule') && 'aa_yv' || (github.event_name == 'push' && github.ref == 'refs/heads/mainggg' && contains(github.event.head_commit.message, '[wb-current-all-apply]')) && 'ap' || (github.event_name == 'push' && github.ref == 'refs/heads/wb-current-first-apply-healthy') && 'ap' || (github.event_name == 'push' && github.ref == 'refs/heads/mainggg') && 'aa_yv' || (github.event_name == 'workflow_dispatch' && inputs.scope) || 'all' }}
+          APPLY: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'apply') || (github.event_name == 'push' && github.ref == 'refs/heads/mainggg' && (contains(github.event.head_commit.message, '[wb-current-first-apply]') || contains(github.event.head_commit.message, '[wb-current-all-apply]'))) }}
         run: |
           set -euo pipefail
           args=()
