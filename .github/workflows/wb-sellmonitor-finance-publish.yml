@@ -20,7 +20,7 @@ on:
       store:
         description: Кабинет
         type: choice
-        options: [all, air_wb, hozyayushka_wb, sanych_wb]
+        options: [all, hozyayushka_wb, sanych_wb]
         default: all
         required: true
       resume_phase:
@@ -55,7 +55,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        store: [air_wb, hozyayushka_wb, sanych_wb]
+        # AIR legacy matrix is archived; its independent cloud source publishes into Light.
+        store: [hozyayushka_wb, sanych_wb]
     concurrency:
       group: wb-summary-${{ matrix.store }}
       queue: max
