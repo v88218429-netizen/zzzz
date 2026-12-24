@@ -48,16 +48,16 @@ function build(input){
       const event=[o.observed,id,String(n.article||''),o.created,n.seller,s,n.wb,w,'','СМЕНА СТАТУСА',description(h,src),src];
       need(!prior.has(eventKey(event)),'PREEXISTING_EVENT_WITH_OLD_STATE');
       updates.push({row:n.row,id,seller:s,wb:w,human:h,stamp:o.observed});events.push(event);
-      expected.push({row:n.row,id,seller:s,wb:w,human:h,v:o.observed,w:o.observed});
+      expected.push({row:n.row,id,seller:s,wb:w,human:h,v:o.observed,w:o.observed,before:{id,seller:n.seller,wb:n.wb,human:n.human,v:n.v,w:n.w}});
       continue;
     }
-    need(o.absentProven===true&&Array.isArray(o.insertRow)&&o.insertRow.length===45,'INSERT_PROOF');
+    need(src==='GITHUB_WB_FBS'&&o.absentProven===true&&Array.isArray(o.insertRow)&&o.insertRow.length===45,'INSERT_PROOF');
     const r=o.insertRow.slice();
     need(String(r[0])===id&&same(r[1],o.created)&&r[4]===s&&r[5]===w&&r[6]===h&&same(r[21],o.observed)&&same(r[22],o.observed)&&r[32]==='GITHUB_WB_FBS','INSERT_SCHEMA');
     const row=g.orderLast+inserts.length+1,age=Math.max(0,Math.floor((o.observed-o.created)*1440));
     const event=[o.observed,id,String(r[7]||''),o.created,'',s,'',w,age+' мин','СНИМОК СТАТУСА','Статус WB подтверждён при импорте из GitHub',src];
     need(!prior.has(eventKey(event)),'INSERT_EVENT_PREEXISTS');
-    inserts.push(r);events.push(event);expected.push({row,id,seller:s,wb:w,human:h,v:o.observed,w:o.observed,insertRow:r});
+    inserts.push(r);events.push(event);expected.push({row,id,seller:s,wb:w,human:h,v:o.observed,w:o.observed,insertRow:r,before:{absent:true}});
   }
   const orderGrowth=Math.max(0,g.orderLast+inserts.length-g.orderRows),historyGrowth=Math.max(0,g.historyLast+events.length-g.historyRows);
   const added=orderGrowth*g.orderCols+historyGrowth*g.historyCols;
@@ -85,6 +85,24 @@ function verify(plan,actual){
   for(const e of plan.events){const a=index.get(eventKey(e))||[];need(a.length===1&&e.every((v,i)=>same(v,a[0][i])),'READBACK_HISTORY');}
   return {ok:true,state:plan.expected.length,history:plan.events.length};
 }
+// Ambiguous transport result: only exact native readback may identify whether
+// the atomic batch committed. A caller must hold the same verified writer lease
+// and re-read exact target ranges/tails before any separately approved retry.
+function classifyAmbiguous(plan,actual){
+  if(!plan.requests.length)return 'NO_WRITE_REQUIRED';
+  if(!actual||actual.sameLease!==true||actual.nativeSnapshotStable!==true)return 'AMBIGUOUS_HALT';
+  try{verify(plan,actual);return 'COMMITTED_VERIFIED';}catch(e){}
+  if(!Array.isArray(actual.state)||!Array.isArray(actual.history))return 'AMBIGUOUS_HALT';
+  const rows=new Map(actual.state.map(r=>[r.row,r]));if(rows.size!==actual.state.length)return 'AMBIGUOUS_HALT';
+  const keys=new Set(actual.history.map(eventKey));
+  if(plan.events.some(e=>keys.has(eventKey(e))))return 'AMBIGUOUS_HALT';
+  for(const e of plan.expected){
+    const r=rows.get(e.row),b=e.before;
+    if(b.absent){if(!r||r.blankVerified!==true||r.id)return 'AMBIGUOUS_HALT';continue;}
+    if(!r||String(r.id)!==b.id||r.seller!==b.seller||r.wb!==b.wb||!same(r.human,b.human)||!same(r.v,b.v)||!same(r.w,b.w))return 'AMBIGUOUS_HALT';
+  }
+  return 'NOT_COMMITTED_VERIFIED';
+}
 // No blind timeout retry: caller must reconcile actual state AND history first.
 // Start conservatively, increase only following measured successful isolated
 // readback; provider response time is not inferred from dry plan.
@@ -95,4 +113,4 @@ function nextBatchSize(previous,measurements){
   const recent=measurements.slice(-3);if(recent.every(x=>x.elapsedMs<=60000))return Math.min(50,previous+5);
   return previous;
 }
-module.exports={build,verify,nextBatchSize,eventKey};
+module.exports={build,verify,classifyAmbiguous,nextBatchSize,eventKey};
