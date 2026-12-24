@@ -16,8 +16,16 @@ def scan():
     cursor=2
     seen,dup,candidates=set(),set(),[]
     total=0
-    for _ in range(100):
+    for page_index in range(1,101):
         p=poll.bridge("fbs_status_poll_candidates",start_row=cursor,page_rows=3000,stale_hours=0,archive_only=True)
+        if not isinstance(p.get("known"),list) or not isinstance(p.get("candidates"),list) or type(p.get("archive_required")) is not int:
+            raise RuntimeError("FBS_ARCHIVE_PAGE_SCHEMA")
+        if len(p["candidates"])!=p["archive_required"]:
+            print("FBS_ARCHIVE_PAGE_COUNT_DIAGNOSTIC="+json.dumps({"client":poll.CLIENT,
+                "page_index":page_index,"archive_required":p["archive_required"],
+                "candidate_count":len(p["candidates"]),"known_count":len(p["known"]),
+                "created_day_fields":sum(isinstance(row,dict) and "created_day" in row for row in p["candidates"])}),flush=True)
+            raise RuntimeError("FBS_ARCHIVE_CANDIDATE_COUNT")
         for oid in p["known"]:
             if oid in seen: dup.add(oid)
             seen.add(oid)
