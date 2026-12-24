@@ -10229,10 +10229,19 @@ function wbCurrentOpsKnown_(sheet) {
   return out;
 }
 function wbCurrentOpsScope_(state,known,others) {
-  var own=Object.keys(known), actual=Object.keys(state.observed), matched=actual.filter(function(k){return !!known[k];});
-  wbCurrentOpsNeed_(matched.length>=0.65*own.length&&matched.length>=0.65*actual.length,'WB_CURRENT_ACCOUNT_SCOPE');
+  // For current funnel, the authenticated full price catalog verifies the account;
+  // period rows are only an observed subset and never define the full assortment.
+  // Content roster passes its complete list as observed, without a separate catalog.
+  var own=Object.keys(known), observed=Object.keys(state.observed),
+      actual=Object.keys(state.catalog||state.observed),
+      matched=actual.filter(function(k){return !!known[k];}),
+      seen=observed.filter(function(k){return !!known[k];});
+  wbCurrentOpsNeed_(own.length>0&&actual.length>0&&observed.length>0,'WB_CURRENT_ACCOUNT_SCOPE');
+  if(state.catalog)wbCurrentOpsNeed_(observed.every(function(k){return !!state.catalog[k];}),'WB_CURRENT_OBSERVED_OUTSIDE_CATALOG');
+  wbCurrentOpsNeed_(matched.length>=0.65*own.length&&matched.length>=0.65*actual.length&&seen.length>=0.65*observed.length,'WB_CURRENT_ACCOUNT_SCOPE');
   others.forEach(function(other){
-    wbCurrentOpsNeed_(actual.filter(function(k){return !!other[k];}).length<0.10*actual.length,'WB_CURRENT_OTHER_ACCOUNT');
+    wbCurrentOpsNeed_(actual.filter(function(k){return !!other[k];}).length<0.10*actual.length&&
+      observed.filter(function(k){return !!other[k];}).length<0.10*observed.length,'WB_CURRENT_OTHER_ACCOUNT');
   });
   return matched;
 }
@@ -10499,7 +10508,12 @@ function sellmonitorGithubPublishWbContentRoster_(body) {
       var groups=[]; writes.sort(function(a,b){return a.r-b.r;}).forEach(function(w){
         var g=groups[groups.length-1];if(!g||g.start+g.values.length!==w.r){g={start:w.r,values:[]};groups.push(g);}g.values.push(w.row);
       });
-      groups.forEach(function(g){target.getRange(g.start,1,g.values.length,header.length).setValues(g.values);});
+      groups.forEach(function(g){
+        // WB vendor codes can look like dates (e.g. 07,09,2022). Keep exact source strings.
+        target.getRange(g.start,4,g.values.length,4).setNumberFormat('@');
+        target.getRange(g.start,12,g.values.length,3).setNumberFormat('@');
+        target.getRange(g.start,1,g.values.length,header.length).setValues(g.values);
+      });
       SpreadsheetApp.flush();
       groups.forEach(function(g){
         var back=target.getRange(g.start,1,g.values.length,header.length).getValues();
