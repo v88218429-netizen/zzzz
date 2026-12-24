@@ -2,6 +2,8 @@ import datetime as dt,hashlib,hmac,json,unittest
 from ozon_sku_accrual_aggregate import aggregate
 from ozon_sku_accrual_payload import make_payload, canonical_json
 from ozon_sku_accrual_catalog import own_roster,accrual_day
+from ozon_sku_accrual_source import SameOriginRedirect
+from ozon_sku_accrual_private_probe import OwnerBridgeRedirect
 def m(v):return {"amount":str(v),"currency":"RUB"}
 class Test(unittest.TestCase):
     def test_exact_canonical_hmac_and_no_record_identifiers(self):
@@ -55,4 +57,10 @@ class Test(unittest.TestCase):
         def wrong(path,body):
             return {"result":{"items":[{"product_id":"21"}],"last_id":"","total_items":2}}
         with self.assertRaisesRegex(RuntimeError,"CATALOG_TOTAL_MATCH"):own_roster(wrong)
+    def test_external_redirect_is_rejected_before_forwarding(self):
+        for handler in (SameOriginRedirect(),OwnerBridgeRedirect()):
+            with self.assertRaisesRegex(RuntimeError,"REDIRECT"):
+                handler.redirect_request(None,None,307,"",{},"https://outside.invalid/secret")
+            with self.assertRaisesRegex(RuntimeError,"REDIRECT"):
+                handler.redirect_request(None,None,307,"",{},"http://script.google.com/secret")
 if __name__=="__main__":unittest.main()
