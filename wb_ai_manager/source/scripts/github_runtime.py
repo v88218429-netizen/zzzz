@@ -6,6 +6,8 @@ import json
 import os
 import shutil
 import traceback
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -29,6 +31,47 @@ CABINETS = (
     ("air", "AIR", "WB_API_TOKEN_AA"),
     ("hozyushka", "Хозяюшка", "WB_API_TOKEN_YV"),
 )
+
+
+class RuntimePhaseMetrics:
+    """Aggregate elapsed time and invocation counts only; no request or SKU details."""
+    PHASES = frozenset({
+        "portfolio_source", "portfolio_fallback", "cabinet_connect",
+        "advertising_monitor", "advertising_optimizer", "other_agents",
+        "search_native_publish", "query_manager", "public_product_identity", "dashboard_native_publish",
+        "cabinet_agent_cycle",
+    })
+
+    def __init__(self, clock=None):
+        self.clock = clock or time.perf_counter
+        self.values: dict[str, dict[str, float | int]] = {}
+
+    @contextmanager
+    def measure(self, phase: str):
+        started = self.clock()
+        try:
+            yield
+        finally:
+            # Unknown labels never enter the telemetry. Counts are invocations,
+            # not API requests; concurrent cabinet sums can exceed wall time.
+            if phase in self.PHASES:
+                row = self.values.setdefault(phase, {"invocations": 0, "elapsed_seconds": 0.0})
+                row["invocations"] += 1
+                row["elapsed_seconds"] += max(0.0, self.clock() - started)
+
+    def summary(self) -> dict[str, dict[str, float | int]]:
+        return {
+            phase: {"invocations": row["invocations"], "elapsed_seconds": round(row["elapsed_seconds"], 3)}
+            for phase, row in sorted(self.values.items())
+        }
+
+
+def measure_runtime_agent(original, metrics: RuntimePhaseMetrics):
+    async def timed(name, *args, **kwargs):
+        phase = {"advertising_monitor": "advertising_monitor", "advertising_optimizer": "advertising_optimizer"}.get(name, "other_agents")
+        with metrics.measure(phase):
+            return await original(name, *args, **kwargs)
+    return timed
 
 
 def dump(name: str, value: Any) -> None:
@@ -283,6 +326,7 @@ async def run_cabinet(
     token: str,
     portfolio_snapshot: dict[str, Any],
     shared_live_path: Path,
+    metrics: RuntimePhaseMetrics | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     cab_dir = DATA_ROOT / "cabinets" / slug
     cab_dir.mkdir(parents=True, exist_ok=True)
@@ -311,24 +355,28 @@ async def run_cabinet(
         operation_mode="shadow",
     )
     center = ControlCenter(settings)
+    metrics = metrics or RuntimePhaseMetrics()
+    center.run_agent = measure_runtime_agent(center.run_agent, metrics)
     errors: list[dict[str, str]] = []
     wb_connected = False
     run_results: list[dict[str, Any]] = []
     snap: dict[str, Any] = {}
     try:
         try:
-            await center.wb.start()
+            with metrics.measure("cabinet_connect"):
+                await center.wb.start()
             wb_connected = True
         except Exception as exc:
             errors.append({"stage": "wb.start", "error": str(exc)})
         # Continue the cursor-based ad scan every runtime cycle, while all other
         # agents follow their persisted policy cadence (prices: 30 min, finance: 6 h, etc.).
         continuation_depth = os.environ.get("OPTIMIZER_SWEEP_CONTINUATION_DEPTH", "0")
-        run_results = await center.run_due_once(
-            interval_overrides={
-                "advertising_optimizer": optimizer_run_interval_minutes(continuation_depth)
-            }
-        )
+        with metrics.measure("cabinet_agent_cycle"):
+            run_results = await center.run_due_once(
+                interval_overrides={
+                    "advertising_optimizer": optimizer_run_interval_minutes(continuation_depth)
+                }
+            )
         snap = snapshots(center)
         decisions = center.db.current_decisions(limit=500) or center.refresh_decisions()
         events = center.db.recent_events(hours=48, limit=500)
@@ -377,6 +425,7 @@ async def run() -> int:
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
     generated_at = datetime.now(timezone.utc).isoformat()
     source_errors: list[dict[str, str]] = []
+    metrics = RuntimePhaseMetrics()
 
     shared_dir = DATA_ROOT / "shared"
     shared_dir.mkdir(parents=True, exist_ok=True)
@@ -391,9 +440,11 @@ async def run() -> int:
     )
     portfolio_service = PortfolioService(shared_settings)
     try:
-        portfolio_snapshot = portfolio_service.refresh()
+        with metrics.measure("portfolio_source"):
+            portfolio_snapshot = portfolio_service.refresh()
     except Exception as exc:
-        portfolio_snapshot = portfolio_service.snapshot()
+        with metrics.measure("portfolio_fallback"):
+            portfolio_snapshot = portfolio_service.snapshot()
         source_errors.append({"stage": "portfolio.refresh", "error": str(exc)})
     for error in (portfolio_snapshot or {}).get("bridge_source_errors") or []:
         if isinstance(error, dict):
@@ -432,6 +483,7 @@ async def run() -> int:
                 token,
                 portfolio_snapshot,
                 portfolio_service.live_path,
+                metrics,
             )),
         ))
     if jobs:
@@ -464,7 +516,8 @@ async def run() -> int:
             search_publish[slug] = {"ok": True, "skipped": True, "reason": "no_search_positions_snapshot"}
             continue
         try:
-            search_publish[slug] = publish_runtime_search(slug, position_snapshot)
+            with metrics.measure("search_native_publish"):
+                search_publish[slug] = publish_runtime_search(slug, position_snapshot)
         except Exception as exc:
             search_publish[slug] = {"ok": False, "error": str(exc)}
             source_errors.append({"stage": f"search.publish.{slug}", "error": str(exc)})
@@ -597,7 +650,8 @@ async def run() -> int:
         if live_details:
             shop_state["live_product_details_by_nm_id"] = live_details
 
-    q = query_manager(portfolio_snapshot, cabinet_snapshots.get("sanych") or {})
+    with metrics.measure("query_manager"):
+        q = query_manager(portfolio_snapshot, cabinet_snapshots.get("sanych") or {})
     optimizer_state["query_manager"] = q
     # Enrich unmatched advertised nmIDs with public identity only. This never supplies price,
     # cost, profit, or any other input to a monetary decision.
@@ -630,7 +684,8 @@ async def run() -> int:
                 looked_up = {}
                 for nm_id in unique_missing:
                     try:
-                        card = await public_client.product_card_by_nm_id(nm_id)
+                        with metrics.measure("public_product_identity"):
+                            card = await public_client.product_card_by_nm_id(nm_id)
                     except Exception:
                         card = None
                     if isinstance(card, dict):
@@ -668,7 +723,8 @@ async def run() -> int:
     }
     dashboard = owner_dashboard(payload)
     try:
-        dashboard_publish = publish_private_dashboard(dashboard)
+        with metrics.measure("dashboard_native_publish"):
+            dashboard_publish = publish_private_dashboard(dashboard)
     except Exception as exc:
         dashboard_publish = {"ok": False, "error": str(exc)}
         source_errors.append({"stage": "dashboard.publish", "error": str(exc)})
@@ -716,6 +772,7 @@ async def run() -> int:
         "ready_query_actions": (q.get("summary") or {}).get("ready_query_actions"),
         "search_publish": search_publish,
         "source_error_stages": [x.get("stage") for x in source_errors],
+        "phase_timing": metrics.summary(),
     }
     dump("health.json", public_health)
     print(json.dumps(public_health, ensure_ascii=False, indent=2))

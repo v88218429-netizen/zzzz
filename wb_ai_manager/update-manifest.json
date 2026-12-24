@@ -62,7 +62,7 @@
         {
           "path": "scripts/github_runtime.py",
           "url": "https://raw.githubusercontent.com/v88218429-netizen/zzzz/mainggg/wb_ai_manager/source/scripts/github_runtime.py",
-          "sha256": "f42c72a1aa2e2ee579f69529904e1dcf730d61eb0d030d2012b80fe8511b8f5e"
+          "sha256": "02af87e2dca0880f34f89b85285c63c06b5b2e5c32d32704adabb301eda3a420"
         },
         {
           "path": "scripts/install_launchd.sh",
