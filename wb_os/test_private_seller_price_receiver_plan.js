@@ -1,0 +1,18 @@
+'use strict';
+const assert=require('node:assert/strict'),crypto=require('node:crypto'),m=require('./private_seller_price_receiver_plan.js');
+const sha=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex'),now=Date.parse('2026-01-01T10:00:00Z'),at=new Date(now).toISOString();
+const acl={shared:false,sharedDrive:false,ownerVerified:true,permissions:[{type:'user',role:'owner'}]};
+const roster=m.verifiedRoster({account:'AP',rows:[{account:'AP',currentDay:true,nmId:'101',priceExpected:true},{account:'AP',currentDay:true,nmId:'102',priceExpected:true}],checkedAt:now-1000,now,sha256:sha});
+function row(nm,size,price=100){let stable=JSON.stringify(['AP',nm,'SIZE_ID',size]),r=[at,'','FETCH_OBSERVED','AP',nm,size,'A','test','RUB',price,10,90,'WB_API',5,'','NOT_PROVIDED',m.API,'',stable,'',at,'VERIFIED'];r[19]=m.businessDigest(r,sha);return r;}
+function payload(rows=[row('101','1'),row('102','1')]){let ordered=[...rows].sort((a,b)=>a[18]<b[18]?-1:1),revision=sha(['AP',roster.digest,ordered.map(r=>[r[18],r[19]])]);rows.forEach(r=>r[17]=revision);let sizeCounts=[...new Set(rows.map(r=>r[4]))].map(n=>[n,rows.filter(r=>r[4]===n).length]);return {account:'AP',source:m.API,complete:true,rosterDigest:roster.digest,fetchedAt:at,revision,rows,sizeCounts};}
+const base=()=>({acl,rawHeader:m.RAW,manifestHeader:m.MANIFEST,roster,payload:payload(),current:[],capacity:500,now,sha256:sha,snapshotRevision:'v1',expectedRevision:'v1'});
+let n=0;function test(name,fn){fn();n++;console.log('PASS '+name);}
+test('owner-only destination, no public writer',()=>{assert.equal(m.privateAcl(acl),true);assert.throws(()=>m.plan({...base(),acl:{...acl,shared:true,permissions:[...acl.permissions,{type:'anyone',role:'writer'}]}}),/ACL_REFUSED/);});
+test('receiver own roster account/date/freshness independent',()=>{assert.throws(()=>m.verifiedRoster({account:'AP',rows:[{account:'AA',currentDay:true,nmId:'101',priceExpected:true}],checkedAt:now,now,sha256:sha}),/SCOPE/);assert.throws(()=>m.verifiedRoster({account:'AP',rows:[],checkedAt:now-3600001,now,sha256:sha}),/STALE/);});
+test('multi-size coverage preserved',()=>{let p=m.plan({...base(),payload:payload([row('101','1'),row('101','2',200),row('102','1')])});assert.equal(p.changes.length,3);assert.equal(p.manifest[8],2);assert.equal(p.manifest[9],3);});
+test('complete source size manifest rejects omitted size even when nmId coverage matches',()=>{let p=payload();p.sizeCounts=[['101',2],['102',1]];assert.throws(()=>m.plan({...base(),payload:p}),/SIZE_COVERAGE_INCOMPLETE/);});
+test('missing/extra/duplicate keys fail closed',()=>{for(const r of [[row('101','1')],[row('101','1'),row('102','1'),row('103','1')],[row('101','1'),row('101','1'),row('102','1')]])assert.throws(()=>m.plan({...base(),payload:payload(r)}));});
+test('missing/invalid price and forged digest refused',()=>{let r=row('101','1');r[11]='';assert.throws(()=>m.plan({...base(),payload:payload([r,row('102','1')])}),/PRICE_FIELD_INVALID/);r=row('101','1');r[9]=999;assert.throws(()=>m.plan({...base(),payload:payload([r,row('102','1')])}),/DIGEST_MISMATCH/);});
+test('incremental unchanged no rewrite and manifest refreshed',()=>{let b=base(),first=m.plan(b),second=m.plan({...b,current:[...first.expected.values()]});assert.equal(second.changes.length,0);assert.equal(second.manifest[15],2);assert.equal(second.deleteRows,0);assert.equal(second.requireNativeReadback,true);});
+test('revision drift/capacity/retired keys fail before write',()=>{assert.throws(()=>m.plan({...base(),snapshotRevision:'changed'}),/REVISION_CHANGED/);assert.throws(()=>m.plan({...base(),capacity:2}),/CAPACITY/);let old=row('999','1');assert.throws(()=>m.plan({...base(),current:[old]}),/RETIRED_KEYS/);});
+console.log(n+' tests passed');
