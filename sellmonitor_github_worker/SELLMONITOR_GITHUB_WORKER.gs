@@ -8677,6 +8677,10 @@ function doPost(e) {
       return sellmonitorGithubWebJson_(sellmonitorGithubPublishWbContentRoster_(body));
     }
 
+    if (action === 'wb_current_watchdog_probe') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'PROBE'));
+    if (action === 'wb_current_watchdog_install') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'INSTALL'));
+    if (action === 'wb_current_watchdog_status') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'STATUS'));
+
     if (action === 'publish_wb_current_ops') {
       return sellmonitorGithubWebJson_(sellmonitorGithubPublishWbCurrentOps_(body));
     }
@@ -10335,7 +10339,7 @@ function wbCurrentOpsViewGrowth_(current,need,cols,totalCells,rawGrowth) {
   wbCurrentOpsNeed_(max>=need,'WB_CURRENT_VIEW_CAPACITY_LIMIT');
   return need<=current?current:Math.min(max,Math.max(need,current+500));
 }
-function sellmonitorGithubPublishWbCurrentOps_(body) {
+function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
   var current=new Date(), today=Utilities.formatDate(current,'Europe/Moscow','yyyy-MM-dd');
   var state=wbCurrentOpsPayload_(body,current.getTime(),today);
   // Same exact Light destinations as sellmonitorGithubWriteWbTrafficLiteTables_.
@@ -10345,6 +10349,13 @@ function sellmonitorGithubPublishWbCurrentOps_(body) {
     if(!state.probe)lease=wbCurrentOpsClaim_(state.alias);
     var book=SpreadsheetApp.openById(routes[state.alias]);
     wbCurrentOpsNeed_(book.getId()===routes[state.alias],'WB_CURRENT_DESTINATION');
+    if(internalOptions&&internalOptions.watchdog===true){
+      wbCurrentOpsNeed_(!state.probe,'WB_WATCHDOG_MODE');
+      var guardNow=Date.now();
+      if(wbCurrentWatchdogBookFresh_(book,state.alias,state.day,guardNow))
+        return {ok:true,action:'publish_wb_current_ops',alias:state.alias,day:state.day,skippedFresh:true,readback:false};
+      state.coverage+=' · резервный облачный таймер';
+    }
     var known=wbCurrentOpsKnown_(book.getSheetByName('01_Дни'));
     var others=Object.keys(routes).filter(function(k){return k!==state.alias;}).map(function(k){
       return wbCurrentOpsKnown_(SpreadsheetApp.openById(routes[k]).getSheetByName('01_Дни'));
@@ -10390,7 +10401,10 @@ function sellmonitorGithubPublishWbCurrentOps_(body) {
         if(!group||group.start+group.rows.length!==w.r){group={start:w.r,rows:[]};groups.push(group);}
         group.rows.push(project(w));
       });
-      groups.forEach(function(g){sheet.getRange(g.start,col,g.rows.length,g.rows[0].length).setValues(g.rows);});
+      groups.forEach(function(g){
+        if(sheet===source&&col===1&&g.rows[0].length===17)sheet.getRange(g.start,4,g.rows.length,2).setNumberFormat('@');
+        sheet.getRange(g.start,col,g.rows.length,g.rows[0].length).setValues(g.rows);
+      });
       SpreadsheetApp.flush();
       groups.forEach(function(g){
         var back=sheet.getRange(g.start,col,g.rows.length,g.rows[0].length).getValues();
@@ -10417,6 +10431,203 @@ function sellmonitorGithubPublishWbCurrentOps_(body) {
   } finally {try{wbCurrentOpsRelease_(lease);}catch(ignored){}}
 }
 // WB_CURRENT_OPS_V1_END
+
+// WB_CURRENT_WATCHDOG_V1_BEGIN — independent stale-only cloud fallback.
+const WB_CURRENT_WATCHDOG_V1=Object.freeze({
+  ap:{book:'1kdeQ-N80Ul0WvekuPxM1QS8FRz0I3g5eOpsgcK0g9Ls',source:'1-aBDZ7c5xfmVwwiNmUi9-DyfIANXmfiM5-Ti2_zg4zI',key:'FBS_CLIENT__SANYCH__WB_API_TOKEN',handler:'wbCurrentWatchdogAp_'},
+  aa:{book:'1-j79hqo5cKfz72SVqWzgFTV4eJeaNH2W5RsPr1P4rNg',source:'1SmsoG8zKx3hbTtTzS-zLekTFiWEQN8eIwHOxXq-5RHo',key:'FBS_CLIENT__AIR__WB_API_TOKEN',handler:'wbCurrentWatchdogAa_'},
+  yv:{book:'1H_UpoQa0ZsY3hnnS6R4cM2xXiqezFRYa0ZDLhVYfZbQ',source:'1cVT_H_e8a519k_Gtph6fALWnBbtBrAQ2Jb_gFO3bM64',key:'FBS_CLIENT__FBS_14I5XGBA9NIG__WB_API_TOKEN',handler:'wbCurrentWatchdogYv_'}
+});
+function wbCurrentWatchdogRoute_(alias) {
+  wbCurrentOpsNeed_(Object.prototype.hasOwnProperty.call(WB_CURRENT_WATCHDOG_V1,alias),'WB_WATCHDOG_ALIAS');
+  return WB_CURRENT_WATCHDOG_V1[alias];
+}
+function wbCurrentWatchdogToken_(alias) {
+  var r=wbCurrentWatchdogRoute_(alias), key='SMC__'+r.source+'__'+r.key;
+  // Read only the already-seeded account-specific property. No migration or cross-account fallback.
+  var token=PropertiesService.getUserProperties().getProperty(key)||PropertiesService.getScriptProperties().getProperty(key);
+  wbCurrentOpsNeed_(typeof token==='string'&&token.length>=20,'WB_WATCHDOG_TOKEN_MISSING');
+  return token;
+}
+function wbCurrentWatchdogDay_(now) {
+  return Utilities.formatDate(new Date(now),'Europe/Moscow','yyyy-MM-dd');
+}
+function wbCurrentWatchdogStamp_(now) {
+  return Utilities.formatDate(new Date(now),'Europe/Moscow',"yyyy-MM-dd'T'HH:mm:ss")+'+03:00';
+}
+function wbCurrentWatchdogFresh_(raw,view,alias,day,now) {
+  var header=['Дата','Кабинет','nmId','Артикул WB','Название WB','Заказы ВБ, шт','Заказы ВБ, ₽','Переходы','Корзины',
+    'Последнее наблюдение МСК','Проверка МСК','Каталог цен ожидает SKU','Воронка вернула SKU','Свежие показатели','Есть в РНП','Покрытие','Источник'];
+  wbCurrentOpsNeed_(raw.length>=1&&JSON.stringify(raw[0])===JSON.stringify(header),'WB_WATCHDOG_RAW_HEADER');
+  wbCurrentOpsNeed_(view.length>=4&&view[3][0]==='Дата'&&view[3][1]==='nmId'&&view[3][18]==='Статус / источник','WB_WATCHDOG_VIEW_HEADER');
+  var stamps=[], seen=Object.create(null), store=[];
+  raw.slice(1).forEach(function(r){
+    if(wbCurrentOpsDay_(r[0])!==day)return;
+    wbCurrentOpsNeed_(String(r[1])===alias,'WB_WATCHDOG_RAW_SCOPE');
+    var k=wbCurrentOpsId_(r[2]);wbCurrentOpsNeed_(!seen[k],'WB_WATCHDOG_RAW_DUP');seen[k]=true;
+    var ts=r[10] instanceof Date?r[10].getTime():Date.parse(String(r[10]));
+    wbCurrentOpsNeed_(isFinite(ts)&&ts<=now,'WB_WATCHDOG_RAW_TIMESTAMP');
+    stamps.push(ts);
+  });
+  view.slice(4).forEach(function(r){
+    if(wbCurrentOpsDay_(r[0])===day&&(r[1]===''||r[1]==null)){
+      wbCurrentOpsNeed_(String(r[2]).trim()==='Весь магазин','WB_WATCHDOG_STORE_ROW');store.push(String(r[18]||''));
+    }
+  });
+  wbCurrentOpsNeed_(store.length<=1,'WB_WATCHDOG_DUP_STORE');
+  if(!stamps.length||!store.length)return false;
+  var last=Math.max.apply(null,stamps);
+  // A raw-only/partially committed check never masks an older visible store total.
+  if(stamps.some(function(t){return t!==last;}))return false;
+  var parts=store[0].split(' | WB_CUR:');
+  if(parts.length<2)return false;
+  var vts=Date.parse(parts[parts.length-1].split(';')[0]);
+  wbCurrentOpsNeed_(isFinite(vts)&&vts<=now,'WB_WATCHDOG_VIEW_TIMESTAMP');
+  return vts===last&&now-last<=45*60*1000;
+}
+function wbCurrentWatchdogBookFresh_(book,alias,day,now) {
+  var r=wbCurrentWatchdogRoute_(alias);
+  wbCurrentOpsNeed_(book.getId()===r.book,'WB_WATCHDOG_DESTINATION');
+  var raw=book.getSheetByName('119_WB_Текущий_API'), view=book.getSheetByName('00_Оперативный_срез');
+  wbCurrentOpsNeed_(raw&&view&&raw.getLastRow()>=1&&view.getLastRow()>=4,'WB_WATCHDOG_SOURCE_MISSING');
+  return wbCurrentWatchdogFresh_(raw.getRange(1,1,raw.getLastRow(),17).getValues(),
+    view.getRange(1,1,view.getLastRow(),19).getValues(),alias,day,now);
+}
+function wbCurrentWatchdogRead_(token,method,url,body,started) {
+  var opts={method:method,headers:{Authorization:token,Accept:'application/json'},muteHttpExceptions:true,followRedirects:false};
+  if(body!=null){opts.contentType='application/json';opts.payload=JSON.stringify(body);}
+  for(var i=0;i<3;i++){
+    wbCurrentOpsNeed_(Date.now()-started<120000,'WB_WATCHDOG_SOURCE_TIMEOUT');
+    var response=null;
+    try{response=UrlFetchApp.fetch(url,opts);}catch(ignored){
+      if(i===2)throw new Error('WB_WATCHDOG_NETWORK');
+      Utilities.sleep(4000*(i+1));continue;
+    }
+    var status=response.getResponseCode();
+    if(status>=200&&status<300){
+      try{return JSON.parse(response.getContentText());}catch(ignored){throw new Error('WB_WATCHDOG_JSON');}
+    }
+    if(i<2&&[429,500,502,503,504].indexOf(status)>=0){
+      var headers=response.getAllHeaders()||{}, retry=null;
+      Object.keys(headers).forEach(function(k){if(k.toLowerCase()==='retry-after'||k.toLowerCase()==='x-ratelimit-retry')retry=Number(headers[k]);});
+      var wait=isFinite(retry)&&retry!==null?retry:4*(i+1);
+      if(wait<=30){Utilities.sleep(1000*Math.max(1,wait));continue;}
+    }
+    if([400,401,403,429,500,502,503,504].indexOf(status)>=0)throw new Error('WB_WATCHDOG_HTTP_'+status);
+    throw new Error('WB_WATCHDOG_HTTP_OTHER');
+  }
+  throw new Error('WB_WATCHDOG_NETWORK');
+}
+function wbCurrentWatchdogNumber_(v,integer) {
+  if(v==null||v==='')return null;
+  wbCurrentOpsNeed_(typeof v==='number'||typeof v==='string'&&/^\d+(?:\.\d+)?$/.test(v),'WB_WATCHDOG_NUMERIC');
+  var n=Number(v);
+  wbCurrentOpsNeed_(isFinite(n)&&n>=0&&(!integer||Math.floor(n)===n),'WB_WATCHDOG_NUMERIC');
+  return n;
+}
+function wbCurrentWatchdogText_(v) {
+  if(v==null)return '';
+  wbCurrentOpsNeed_(typeof v==='string'&&v.length<=500,'WB_WATCHDOG_TEXT');
+  return v;
+}
+function wbCurrentWatchdogExtract_(response,day,seen,rows,metadata) {
+  wbCurrentOpsNeed_(response&&response.data&&response.data.currency==='RUB'&&Array.isArray(response.data.products),'WB_WATCHDOG_PERIOD_RESPONSE');
+  response.data.products.forEach(function(item){
+    wbCurrentOpsNeed_(item&&item.product&&item.statistic&&item.statistic.selected,'WB_WATCHDOG_PERIOD_SHAPE');
+    var p=item.product,k=wbCurrentOpsId_(p.nmId),stat=item.statistic.selected,period=stat.period||{};
+    wbCurrentOpsNeed_(!seen[k]&&period.start===day&&period.end===day,'WB_WATCHDOG_PERIOD_SCOPE');
+    seen[k]=true;metadata.push([Number(k),wbCurrentWatchdogText_(p.vendorCode),wbCurrentWatchdogText_(p.title)]);
+    var vals=['orderCount','orderSum','openCount','cartCount'].map(function(f,i){return wbCurrentWatchdogNumber_(stat[f],i!==1);});
+    if(vals.every(function(v){return v!==null;}))rows.push([Number(k)].concat(vals));
+  });
+  return response.data.products.length;
+}
+function wbCurrentWatchdogCollect_(alias) {
+  var started=Date.now(), day=wbCurrentWatchdogDay_(started), token=wbCurrentWatchdogToken_(alias),
+      catalog=Object.create(null), seen=Object.create(null), rows=[], metadata=[], n=0,limit=1000;
+  for(var offset=0;offset<=5000;offset+=limit){
+    var price=wbCurrentWatchdogRead_(token,'get','https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter?limit='+limit+'&offset='+offset,null,started);
+    wbCurrentOpsNeed_(price&&price.data&&Array.isArray(price.data.listGoods),'WB_WATCHDOG_PRICE_RESPONSE');
+    var goods=price.data.listGoods;wbCurrentOpsNeed_(goods.length<=limit,'WB_WATCHDOG_PAGINATION');
+    goods.forEach(function(item){var k=wbCurrentOpsId_(item.nmID||item.nmId||item.nm);wbCurrentOpsNeed_(!catalog[k],'WB_WATCHDOG_PRICE_DUP');catalog[k]=true;});
+    wbCurrentOpsNeed_(Object.keys(catalog).length<=5000,'WB_WATCHDOG_PAGINATION');
+    if(goods.length<limit)break;
+    wbCurrentOpsNeed_(offset<5000,'WB_WATCHDOG_PAGINATION');
+  }
+  for(var offset=0;offset<=5000;offset+=limit){
+    if(offset)Utilities.sleep(20000);
+    var raw=wbCurrentWatchdogRead_(token,'post','https://seller-analytics-api.wildberries.ru/api/analytics/v3/sales-funnel/products',
+      {selectedPeriod:{start:day,end:day},nmIds:[],brandNames:[],subjectIds:[],tagIds:[],skipDeletedNm:true,limit:limit,offset:offset},started);
+    n=wbCurrentWatchdogExtract_(raw,day,seen,rows,metadata);wbCurrentOpsNeed_(n<=limit,'WB_WATCHDOG_PAGINATION');
+    wbCurrentOpsNeed_(Object.keys(seen).length<=5000,'WB_WATCHDOG_PAGINATION');
+    if(n<limit)break;
+    wbCurrentOpsNeed_(offset<5000,'WB_WATCHDOG_PAGINATION');
+  }
+  var finish=Date.now();
+  wbCurrentOpsNeed_(wbCurrentWatchdogDay_(finish)===day&&finish-started<15*60*1000&&rows.length>0,'WB_WATCHDOG_SOURCE_UNVERIFIED');
+  return {alias:alias,source:'WB_ANALYTICS_PRODUCTS_PERIOD_V1',day:day,observed_at:wbCurrentWatchdogStamp_(finish),probe:true,
+    catalog:Object.keys(catalog).map(Number),observed_catalog:Object.keys(seen).map(Number),rows:rows,metadata:metadata};
+}
+function wbCurrentWatchdogNativeProbe_(alias) {
+  var payload=wbCurrentWatchdogCollect_(alias), result=sellmonitorGithubPublishWbCurrentOps_(payload);
+  wbCurrentOpsNeed_(result.ok===true&&result.alias===alias&&result.probe===true&&result.readback===false&&result.matched>0,'WB_WATCHDOG_PROBE_FAILED');
+  return result;
+}
+function wbCurrentWatchdogAdmin_(body,mode) {
+  var alias=String(body.alias||''),r=wbCurrentWatchdogRoute_(alias),props=PropertiesService.getScriptProperties(),
+      enabledKey='WB_CURRENT_WATCHDOG_ENABLED_'+alias,lastKey='WB_CURRENT_WATCHDOG_LAST_'+alias;
+  wbCurrentOpsNeed_(body.mode===mode,'WB_WATCHDOG_MODE');
+  if(mode==='PROBE'){
+    var result=wbCurrentWatchdogNativeProbe_(alias);
+    // Strictly read-only, including no proof/property writes.
+    return {ok:true,action:'wb_current_watchdog_probe',alias:alias,source_rows:result.source_rows,requested:result.requested,matched:result.matched,probe:true};
+  }
+  function owned(){return ScriptApp.getProjectTriggers().filter(function(t){return t.getHandlerFunction()===r.handler;});}
+  if(mode==='INSTALL'){
+    wbCurrentOpsNeed_(body.confirm==='WB_CURRENT_WATCHDOG_V1','WB_WATCHDOG_INSTALL_CONFIRM');
+    // Re-probe natively in this invocation; never trust a caller-supplied proof.
+    wbCurrentWatchdogNativeProbe_(alias);
+    var lock=LockService.getUserLock();wbCurrentOpsNeed_(lock.tryLock(5000),'WB_WATCHDOG_INSTALL_BUSY');
+    try{
+      var mine=owned();wbCurrentOpsNeed_(mine.length<=1,'WB_WATCHDOG_DUP_TRIGGER');
+      if(!mine.length)ScriptApp.newTrigger(r.handler).timeBased().everyMinutes(15).create();
+      wbCurrentOpsNeed_(owned().length===1,'WB_WATCHDOG_INSTALL_FAILED');
+      props.setProperty(enabledKey,'1');
+      return {ok:true,action:'wb_current_watchdog_install',alias:alias,trigger_count:1,interval_minutes:15,stale_minutes:45};
+    }finally{lock.releaseLock();}
+  }
+  wbCurrentOpsNeed_(mode==='STATUS','WB_WATCHDOG_MODE');
+  var last=null;try{last=JSON.parse(props.getProperty(lastKey)||'null');}catch(ignored){}
+  return {ok:true,action:'wb_current_watchdog_status',alias:alias,trigger_count:owned().length,enabled:props.getProperty(enabledKey)==='1',
+    last:last&&{checkedAt:last.checkedAt,status:last.status,source_rows:last.source_rows,requested:last.requested,matched:last.matched}};
+}
+function wbCurrentWatchdogTick_(alias) {
+  var r=wbCurrentWatchdogRoute_(alias),props=PropertiesService.getScriptProperties(),lastKey='WB_CURRENT_WATCHDOG_LAST_'+alias,now=Date.now(), persist=true, result={checkedAt:new Date(now).toISOString(),status:'DISABLED'};
+  try{
+    if(props.getProperty('WB_CURRENT_WATCHDOG_ENABLED_'+alias)!=='1')return;
+    if(wbCurrentWatchdogBookFresh_(SpreadsheetApp.openById(r.book),alias,wbCurrentWatchdogDay_(now),now)){result.status='SKIPPED_FRESH';return;}
+    var previous=null;try{previous=JSON.parse(props.getProperty(lastKey)||'null');}catch(ignored){}
+    if(previous&&['WB_WATCHDOG_HTTP_401','WB_WATCHDOG_HTTP_403','WB_WATCHDOG_TOKEN_MISSING'].indexOf(previous.status)>=0&&now-Date.parse(previous.checkedAt)<2*60*60*1000){persist=false;result.status='SKIPPED_AUTH_BACKOFF';return;}
+    var payload=wbCurrentWatchdogCollect_(alias);payload.probe=false;
+    // The existing publisher reacquires the per-account lease and checks freshness again before any write.
+    var applied=sellmonitorGithubPublishWbCurrentOps_(payload,{watchdog:true});
+    wbCurrentOpsNeed_(applied&&applied.ok===true&&(applied.skippedFresh===true||applied.readback===true),'WB_WATCHDOG_READBACK');
+    result.status=applied.skippedFresh===true?'SKIPPED_FRESH_UNDER_LEASE':'READBACK_PASS';
+    result.source_rows=applied.source_rows;result.requested=applied.requested;result.matched=applied.matched;
+  }catch(e){
+    var safe=String(e&&e.message||'');
+    result.status=/^(?:WB_CURRENT_|WB_WATCHDOG_)[A-Z0-9_]{1,60}$/.test(safe)?safe:'WB_WATCHDOG_INTERNAL';
+  }finally{
+    // Private status metadata only; never log raw source rows or credentials.
+    if(persist&&result.status!=='DISABLED')props.setProperty(lastKey,JSON.stringify(result));
+    console.log(JSON.stringify({alias:alias,status:result.status,checkedAt:result.checkedAt}));
+  }
+}
+function wbCurrentWatchdogAp_(){wbCurrentWatchdogTick_('ap');}
+function wbCurrentWatchdogAa_(){wbCurrentWatchdogTick_('aa');}
+function wbCurrentWatchdogYv_(){wbCurrentWatchdogTick_('yv');}
+// WB_CURRENT_WATCHDOG_V1_END
+
 
 // WB_CONTENT_ROSTER_V1_BEGIN — read-only WB regular Content list, private exact reconciliation.
 function wbContentRosterPayload_(body,now,today) {
