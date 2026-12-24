@@ -10,6 +10,7 @@ from wb_daily_private_sender import MOS, need, integer, ident, metric, text, sta
 
 DAY = "2026-12-22"
 ALIAS = "yv"
+EXPECTED_PROBE_SNAPSHOT = "5c78952d142b0390562b1960e0ac805b31b7739597d983d020a69b586aec1882"
 
 def read_archive(path):
     with tarfile.open(path, "r:gz") as archive:
@@ -145,6 +146,7 @@ def run(argv=None):
     print("HZ22_ARCHIVE_PROOF funnel_rows="+str(n)+" order_units="+str(orders)+" snapshot="+body["snapshot"])
     if args.private_probe:
         need(body["alias"]==ALIAS and body["day"]==DAY and body["operation"]=="v2-probe")
+        need(body["snapshot"] == EXPECTED_PROBE_SNAPSHOT)
         body=dict(body,sent_at=int(time.time()*1000))
         result=transmit(os.environ["WB_RX_ENDPOINT"],os.environ["WB_RX_SECRET"],body)
         if result not in ("V2_PROBE_VERIFIED","V2_REPLAY_VERIFIED"):
