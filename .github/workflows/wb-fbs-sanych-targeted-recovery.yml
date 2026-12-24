@@ -162,8 +162,6 @@ jobs:
       FBS_LOOKBACK_DAYS: "3"
       FBS_BATCH_SIZE: "10"
       FBS_INCLUDE_LIVE: "true"
-      # Optional one-shot private permit; absent is the existing legacy path.
-      FBS_ATOMIC_CANARY_GRANT: ${{ secrets.FBS_ATOMIC_CANARY_GRANT }}
     steps:
       - name: Skip stale or superseded scheduled refresh
         id: schedule_guard
