@@ -28,5 +28,11 @@ let sku={store:'DOM',source:'ozon_performance_api',complete:true,exported_at:d.e
 let sr=api.publish(sku,true,'publish_ozon_performance_sku_daily');assert(sr.sku_readback&&sr.coverage_readback&&sr.weekly_rows===1&&sr.monthly_rows===1,'sku projections');
 assert(all.TEST_DOM['API_Реклама_SKU_сырье'].rows[1][3].includes('unknownMetric'),'raw private preservation');
 assert(reject(()=>api.plan({...sku,confirmed_campaign_ids:['2']},true)),'reject SKU scope');
-let partial=api.publish({...sku,complete:false,source_status:'PARTIAL_RETRY_REQUIRED',confirmed_campaign_ids:[],sku_rows:[],sku_errors:[{code:'test'}],exported_at:'2026-12-24T06:00:00Z'},true,'publish_ozon_performance_sku_daily');assert(partial.sku_readback&&all.TEST_DOM['API_Реклама_SKU_дни'].rows[1][13]==='NOT_RETURNED_IN_LATEST_EXPORT','partial retained not zero');
-console.log('PASS 12 assertions');
+let partial=api.publish({...sku,complete:false,source_status:'PARTIAL_RETRY_REQUIRED',confirmed_campaign_ids:[],sku_rows:[],sku_errors:[{code:'test'}],exported_at:'2026-12-24T06:00:00Z'},true,'publish_ozon_performance_sku_daily');assert(partial.sku_readback&&all.TEST_DOM['API_Реклама_SKU_дни'].rows[1][13]!=='NOT_RETURNED_IN_LATEST_EXPORT'&&all.TEST_DOM['API_Реклама_SKU_дни'].rows[1][6]===6,'partial retained prior confirmed observation');
+assert(all.TEST_DOM['API_Реклама_SKU_периоды'].rows.find(r=>r[0]==='W')[9]===6,'partial preserves period spend');
+assert(all.TEST_DOM['API_Реклама_SKU_охват'].rows[1][1]==='PARTIAL_RETRY_REQUIRED','partial coverage status explicit');
+let partialConfirmed=api.publish({...sku,complete:false,source_status:'PARTIAL_RETRY_REQUIRED',requested_campaign_ids:['1','2'],confirmed_campaign_ids:['1'],sku_rows:[],sku_errors:[{code:'test'}],exported_at:'2026-12-24T07:00:00Z'},true,'publish_ozon_performance_sku_daily');
+assert(partialConfirmed.sku_readback&&all.TEST_DOM['API_Реклама_SKU_дни'].rows[1][13]==='NOT_RETURNED_IN_LATEST_EXPORT'&&all.TEST_DOM['API_Реклама_SKU_дни'].rows[1][6]===6,'confirmed missing marked without destroying values');
+let independent=api.plan({...d,period_rows:[{...d.period_rows[0],from:'2026-12-20'}]},false);
+assert(independent.tables[1].rows[0][0]==='2026-12-20','independent valid period start');
+console.log('PASS 16 assertions');
