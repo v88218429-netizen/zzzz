@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   sync:
-    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[sanych-catalog-schedule-only]')) }}
+    if: ${{ ((github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[sanych-catalog-schedule-only]'))) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]')) && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
