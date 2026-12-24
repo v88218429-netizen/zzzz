@@ -132,7 +132,7 @@ def posting_join(fetch,selected,max_records=12):
     return {"posting_join_sample_attempted":attempted,"posting_join_exact_matched":matched,
             "order_date_source_fields":dict(fields),"posting_join_errors":dict(errors)}
 
-def collect_cohorts(fetch,now,receipt_rows,return_coverage):
+def collect_cohorts(fetch,now,receipt_rows,return_coverage,include_cube=False):
     # Mature original-order-date basis is the existing Ozon summary's
     # in_process_at / created_at, not the later delivery or return date.
     today=now.astimezone(MSK).date()
@@ -178,7 +178,7 @@ def collect_cohorts(fetch,now,receipt_rows,return_coverage):
                 if posting in postings:
                     need(postings[posting]["signature"]==signature,"COHORT_DUP_CONFLICT")
                     duplicates+=1;continue
-                postings[posting]={"signature":signature,"order":order,"status":bucket,"qty":dict(sku_qty)}
+                postings[posting]={"signature":signature,"order":order,"status":bucket,"qty":dict(sku_qty),"day":stamp.astimezone(MSK).date().isoformat()}
                 fields[field]+=1;status_postings[bucket]+=1
                 status_units[bucket]+=sum(sku_qty.values())
             if not more:break
@@ -187,7 +187,7 @@ def collect_cohorts(fetch,now,receipt_rows,return_coverage):
             need(nxt and nxt!=cursor and nxt not in seen_cursors,"COHORT_CURSOR")
             seen_cursors.add(nxt);cursor=nxt
         else:raise RuntimeError("OZON_RECEIPT_COHORT_PAGE_LIMIT")
-    refused=Counter();join_rows=0;join_mismatch=0;outside=0;by_key=Counter()
+    refused=Counter();join_rows=0;join_mismatch=0;outside=0;by_key=Counter();receipt_cube=Counter()
     for r in receipt_rows:
         posting=postings.get(r["posting"])
         if posting is None:outside+=1;continue
@@ -198,8 +198,9 @@ def collect_cohorts(fetch,now,receipt_rows,return_coverage):
             join_mismatch+=1;continue
         by_key[(r["posting"],r["sku"])]+=r["qty"];join_rows+=1
         refused[posting["status"]]+=r["qty"]
+        receipt_cube[(posting["day"],r["sku"],posting["status"])]+=r["qty"]
     need(sum(status_postings.values())==len(postings),"COHORT_RECONCILE")
-    return {"mature_order_date_from":first.isoformat(),"mature_order_date_to":last.isoformat(),"minimum_age_days":14,
+    result={"mature_order_date_from":first.isoformat(),"mature_order_date_to":last.isoformat(),"minimum_age_days":14,
             "cohort_source_pages":dict(pages),"cohort_postings":len(postings),"duplicate_postings_merged":duplicates,
             "cohort_units_by_current_status":dict(status_units),"cohort_postings_by_current_status":dict(status_postings),
             "cohort_order_date_fields":dict(fields),"receipt_join_exact_rows":join_rows,"receipt_join_mismatch":join_mismatch,
@@ -207,6 +208,25 @@ def collect_cohorts(fetch,now,receipt_rows,return_coverage):
             "return_source_coverage":return_coverage,
             "buyout_ratio_not_computed":True,
             "interpretation":"current posting status, not proven net purchase; no unresolved/partial-return proxy"}
+    if include_cube:
+        cube=Counter();daily_postings=Counter()
+        for p in postings.values():
+            daily_postings[p["day"]]+=1
+            for sku,qty in p["qty"].items():cube[(p["day"],sku,p["status"])]+=qty
+        rows=[]
+        for day,sku in sorted({(d,n) for d,n,_ in cube}):
+            vals=[cube[(day,sku,s)] for s in ("delivered","canceled","unresolved")]
+            receipt_vals=[receipt_cube[(day,sku,s)] for s in ("delivered","canceled","unresolved")]
+            need(all(a<=b for a,b in zip(receipt_vals,vals)),"COHORT_RECEIPT_EXCEEDS_POSTING")
+            rows.append([day,sku,*vals,*receipt_vals])
+        coverage=[];day=first
+        while day<=last:
+            d=day.isoformat();part=[r for r in rows if r[0]==d]
+            coverage.append([d,daily_postings[d],*[sum(r[i] for r in part) for i in range(2,8)]])
+            day+=dt.timedelta(days=1)
+        need(sum(sum(r[2:5]) for r in rows)==sum(status_units.values()),"COHORT_CUBE_RECONCILE")
+        result["cohort_rows"]=rows;result["cohort_coverage"]=coverage
+    return result
 
 def main():
     store=os.environ.get("OZON_STORE","")

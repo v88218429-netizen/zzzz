@@ -1,0 +1,128 @@
+name: Integrated private read-only probes
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
+      - "sellmonitor_github_worker/integrated_private_probes.test.cjs"
+      - ".github/workflows/integrated-private-probes.yml"
+      - "wb_worker/ozon_native_freshness_probe.py"
+  workflow_run:
+    workflows: ["Sellmonitor GitHub worker deploy"]
+    types: [completed]
+    branches: [mainggg]
+permissions:
+  contents: read
+concurrency:
+  group: integrated-private-probes-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'production' }}
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          node --test sellmonitor_github_worker/integrated_private_probes.test.cjs sellmonitor_github_worker/ozon_receipt_cohort_aggregate.test.cjs sellmonitor_github_worker/test_ozon_native_freshness_probe.cjs sellmonitor_github_worker/wb_current_ops.test.cjs sellmonitor_github_worker/wb_current_watchdog.test.cjs sellmonitor_github_worker/wb_campaign_v3_candidate.test.cjs sellmonitor_github_worker/wb_mature_cohort_private.test.cjs
+          python3 -m py_compile wb_worker/ozon_native_freshness_probe.py wb_worker/ozon_receipt_cohort_aggregate_probe.py wb_worker/wb_current_watchdog_admin.py wb_worker/campaign_v3_private_probe.py wb_worker/wb_mature_cohort_private_probe.py
+  probe:
+    if: >-
+      github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'mainggg' &&
+      github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(github.event.workflow_run.head_commit.message, '[integrated-private-probes-readonly]')
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - name: Current WB batch plan only, all own stores sequential
+        id: wbfast
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          trap 'date +%s > "$RUNNER_TEMP/wb_fast_plan_done"' EXIT
+          python wb_worker/wb_current_watchdog_admin.py --mode batch_plan_probe --scope all
+      - name: Ozon Light native timestamps only, own stores sequential
+        id: ozfresh
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: |
+          set -u
+          status=0
+          TARGET_CABINET=1 python3 wb_worker/ozon_native_freshness_probe.py || status=1
+          TARGET_CABINET=2 python3 wb_worker/ozon_native_freshness_probe.py || status=1
+          exit "$status"
+      - name: Ozon DOM receipt aggregate PROBE only
+        id: ozdom
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          OZON_STORE: DOM
+          OZON_DOM_CLIENT_ID: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
+          OZON_DOM_API_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
+          GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python3 wb_worker/ozon_receipt_cohort_aggregate_probe.py
+      - name: Ozon HZ receipt aggregate PROBE only
+        id: ozhz
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          OZON_STORE: HOZYAYUSHKA
+          OZON_HOZYAYUSHKA_CLIENT_ID: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID }}
+          OZON_HOZYAYUSHKA_API_KEY: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY }}
+          GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python3 wb_worker/ozon_receipt_cohort_aggregate_probe.py
+      - name: WB campaign v3 private retention PROBE, no bids or writes
+        id: wbv3
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          WB_API_TOKEN_AP: ${{ secrets.WB_API_TOKEN_AP }}
+          WB_API_TOKEN_AA: ${{ secrets.WB_API_TOKEN_AA }}
+          WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python wb_worker/campaign_v3_private_probe.py
+      - name: Mature AIR/HZ original-order-date native plan only, stagger Analytics
+        id: wbmature
+        continue-on-error: true
+        timeout-minutes: 40
+        env:
+          WB_API_TOKEN_AA: ${{ secrets.WB_API_TOKEN_AA }}
+          WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/wb_fast_plan_done" || { echo 'MATURE_DEFERRED_FAST_PLAN_TIMESTAMP_UNVERIFIED'; exit 1; }
+          last="$(cat "$RUNNER_TEMP/wb_fast_plan_done")"
+          [[ "$last" =~ ^[0-9]+$ ]]
+          elapsed=$(( $(date +%s) - last ))
+          if (( elapsed < 1800 )); then sleep "$((1800-elapsed))"; fi
+          python wb_worker/wb_mature_cohort_private_probe.py
+      - name: Independent proof outcomes; no retries or broad publishers
+        if: always()
+        env:
+          FAST: ${{ steps.wbfast.outcome }}
+          FRESH: ${{ steps.ozfresh.outcome }}
+          DOM: ${{ steps.ozdom.outcome }}
+          HZ: ${{ steps.ozhz.outcome }}
+          V3: ${{ steps.wbv3.outcome }}
+          MATURE: ${{ steps.wbmature.outcome }}
+        run: |
+          printf 'INTEGRATION_PROBES fast=%s freshness=%s ozon_dom=%s ozon_hz=%s wb_v3=%s mature=%s\n' "$FAST" "$FRESH" "$DOM" "$HZ" "$V3" "$MATURE"
+          for outcome in "$FAST" "$FRESH" "$DOM" "$HZ" "$V3" "$MATURE"; do test "$outcome" = success || exit 1; done

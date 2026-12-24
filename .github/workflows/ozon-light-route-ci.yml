@@ -5,6 +5,11 @@ on:
     paths:
       - 'sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
       - 'sellmonitor_github_worker/ozon_light_route.test.cjs'
+      - 'sellmonitor_github_worker/ozon_receipt_cohort_aggregate.test.cjs'
+      - 'wb_worker/ozon_receipt_cohort_aggregate.py'
+      - 'wb_worker/test_ozon_receipt_cohort_aggregate.py'
+      - 'wb_worker/ozon_receipt_cohort_aggregate_probe.py'
+      - '.github/workflows/ozon-receipt-cohort-aggregate-probe.yml'
       - 'ozon_performance_radar/test_light_ads.cjs'
       - 'ozon_performance_radar/worker.py'
       - 'ozon_performance_radar/deploy_guard.py'
@@ -30,10 +35,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test sellmonitor_github_worker/ozon_light_route.test.cjs ozon_performance_radar/test_light_ads.cjs
+      - run: node --test sellmonitor_github_worker/ozon_light_route.test.cjs ozon_performance_radar/test_light_ads.cjs sellmonitor_github_worker/ozon_receipt_cohort_aggregate.test.cjs
       - run: python3 -m py_compile ozon_performance_radar/worker.py
       - run: python3 ozon_performance_radar/test_lock_retry.py
       - run: python3 ozon_performance_radar/test_deploy_guard.py
+      - run: python3 -m py_compile wb_worker/ozon_receipt_cohort_aggregate.py wb_worker/ozon_receipt_cohort_aggregate_probe.py
+      - run: python3 wb_worker/test_ozon_receipt_cohort_aggregate.py
       - name: Build deployment worker adapter and verify Light route
         shell: bash
         run: |
@@ -53,6 +60,7 @@ jobs:
           python3 sellmonitor_github_worker/patch_ozon_article_append.py "$temp"
           cp "$temp/SELLMONITOR_GITHUB_WORKER.gs" "$temp/worker.js"
           node --check "$temp/worker.js"
+          OZRC_WORKER="$temp/worker.js" node --test sellmonitor_github_worker/ozon_receipt_cohort_aggregate.test.cjs
           python3 - "$temp/worker.js" <<'PY'
           from pathlib import Path
           import sys
@@ -61,6 +69,8 @@ jobs:
           light = "return sellmonitorGithubWebJson_(ozPerfLightPublish_(body, action === 'publish_ozon_performance_sku_daily', action));"
           assert text.count(light) == 1
           assert text.index(auth) < text.index(light)
+          rc = "return sellmonitorGithubWebJson_(ozRcPublish_(body));"
+          assert text.count(rc) == 1 and text.index(auth) < text.index(rc)
           assert "return sellmonitorGithubWebJson_(sellmonitorGithubPublishOzonPerformanceSkuDaily_(body));" not in text
           assert "return sellmonitorGithubWebJson_(sellmonitorGithubPublishOzonPerformanceDaily_(body));" not in text
           assert "function sellmonitorGithubOzonSkuCoverageNote_(ss, erpStore)" in text

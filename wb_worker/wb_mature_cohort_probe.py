@@ -31,14 +31,14 @@ def parse(obj,catalog,start=START,end=END):
     valid={k:v for k,v in rows.items() if v is not None}
     # Exact from original order date; unresolved remains explicit. Zero orders has no rate.
     total=[sum(v[i] for v in valid.values()) for i in range(4)]
-    private={"rows":valid,"orders":total[0],"buyouts":total[1],"cancels":total[2],"unresolved":total[3],
+    private={"rows":valid,"observed_ids":set(rows),"missing_fields_ids":set(rows)-set(valid),"orders":total[0],"buyouts":total[1],"cancels":total[2],"unresolved":total[3],
              "buyout_rate":total[1]/total[0] if total[0] else None}
     stats={"catalog_count":len(catalog),"returned_skus":len(rows),"valid_skus":len(valid),"missing_skus":len(catalog-set(rows)),
            "missing_fields_skus":missing_fields,"skus_with_orders":sum(v[0]>0 for v in valid.values()),
            "skus_with_unresolved":sum(v[3]>0 for v in valid.values()),"skus_fully_resolved":sum(v[0]>0 and v[3]==0 for v in valid.values()),
            "whole_period_not_daily":True,"current_catalog_only":True,"source_complete":len(valid)==len(catalog),"native_write":False}
     return stats,private
-async def one(client,alias,token):
+async def one(client,alias,token,return_private=False):
     catalog=await probe.catalog(client,token)
     need(0<len(catalog)<=1000,"COHORT_CATALOG")
     # One bounded request per own account; never retry a payment/permission/rate refusal.
@@ -48,7 +48,7 @@ async def one(client,alias,token):
     need(response.status_code==200,"COHORT_HTTP_"+str(response.status_code) if response.status_code in (400,401,402,403,429,500,502,503,504) else "COHORT_HTTP_OTHER")
     stats,private=parse(response.json(),catalog)
     need(stats["valid_skus"]>0,"COHORT_EMPTY")
-    return stats,catalog
+    return (stats,catalog,private) if return_private else (stats,catalog)
 def safe_error(e):
     allowed={"COHORT_"+s for s in ("SCHEMA RESPONSE SHAPE FOREIGN_OR_DUP DATE BALANCE CATALOG EMPTY HTTP_400 HTTP_401 HTTP_402 HTTP_403 HTTP_429 HTTP_500 HTTP_502 HTTP_503 HTTP_504 HTTP_OTHER CROSS_SCOPE").split()}
     return str(e) if isinstance(e,ValueError) and str(e) in allowed else probe.safe_error(e)

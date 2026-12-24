@@ -103,3 +103,26 @@ test("publisher performs watchdog second freshness check under real claim before
  const result=context.sellmonitorGithubPublishWbCurrentOps_(payload,{watchdog:true});
  assert.equal(result.skippedFresh,true);assert.equal(result.readback,false);assert.equal(checks,1);assert.equal(released,true);
 });
+
+test("native batch-plan probe is exact owner read-only, no native write, trigger or property mutation",()=>{
+ const ts=Date.now(),d=context.Utilities.formatDate(new Date(ts),"Europe/Moscow","yyyy-MM-dd"),at=context.Utilities.formatDate(new Date(ts),"Europe/Moscow","ISO")+"+03:00";
+ const payload={alias:"aa",source:"WB_ANALYTICS_PRODUCTS_PERIOD_V1",day:d,observed_at:at,probe:true,catalog:[101],observed_catalog:[101],rows:[[101,2,350,10,3]],metadata:[[101,"0021","=literal"]]};
+ context.wbCurrentWatchdogCollect_=alias=>{assert.equal(alias,"aa");return payload;};
+ context.PropertiesService={getScriptProperties:()=>({getProperty(){return null},setProperty(){throw Error("unexpected property write")}})};
+ context.ScriptApp={getProjectTriggers(){throw Error("unexpected trigger access")},newTrigger(){throw Error("unexpected trigger")}};
+ context.wbCurrentOpsClaim_=()=>{throw Error("unexpected lease")};context.wbCurrentOpsRelease_=lease=>{assert.equal(lease,null)};
+ context.Sheets={Spreadsheets:{batchUpdate(){throw Error("unexpected batch write")},Values:{batchGet(){throw Error("unexpected batch readback")}}}};
+ const readSheet=(name,values,last,id)=>({getName:()=>name,getSheetId:()=>id,getLastRow:()=>last,getMaxRows:()=>100,getMaxColumns:()=>19,
+   getRange:()=>({getValues:()=>values,setValues(){throw Error("unexpected write")},setNumberFormat(){throw Error("unexpected format")}}),insertRowsAfter(){throw Error("unexpected resize")}});
+ context.SpreadsheetApp={openById:id=>({getId:()=>id,getSheetByName:name=>{
+   if(name==="01_Дни")return readSheet(name,[[id==="light-aa"?101:id==="light-ap"?201:301,"v","t","pcs_ordersCount"]],3,1);
+   assert.equal(id,"light-aa");
+   if(name==="00_Оперативный_срез")return readSheet(name,[[],[],[],viewHeader],4,2);
+   if(name==="119_WB_Текущий_API")return readSheet(name,[rawHeader],1,3);
+   throw Error("unexpected tab");
+ },insertSheet(){throw Error("unexpected sheet creation")}})};
+ const r=context.wbCurrentWatchdogAdmin_({alias:"aa",mode:"BATCH_PLAN_PROBE"},"BATCH_PLAN_PROBE");
+ assert.equal(r.probe,true);assert.equal(r.native_write,false);assert.equal(r.matched,1);assert.equal(r.plan.gridGrowth,false);
+ assert.equal(r.plan.valueCells,33);assert.ok(r.plan.requestCount>0);assert.ok(r.plan.readRanges>0);
+ assert.throws(()=>context.wbCurrentWatchdogAdmin_({alias:"aa",mode:"BATCH_APPLY"},"BATCH_APPLY"),/WB_WATCHDOG_MODE/);
+});

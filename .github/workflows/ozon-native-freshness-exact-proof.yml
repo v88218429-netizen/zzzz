@@ -1,0 +1,29 @@
+name: Ozon native freshness exact read-only proof
+on:
+  workflow_run:
+    workflows: ["Sellmonitor GitHub worker deploy"]
+    types: [completed]
+    branches: [mainggg]
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: Own Ozon Light native timestamp proof ${{ matrix.cabinet }}
+    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.repository.full_name == 'v88218429-netizen/zzzz' && github.event.workflow_run.head_repository.full_name == 'v88218429-netizen/zzzz' && contains(github.event.workflow_run.head_commit.message, '[ozon-native-freshness-probe]') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        cabinet: ['1','2']
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      TARGET_CABINET: ${{ matrix.cabinet }}
+
+      WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Read own native current-row timestamp only; no source or sheet writes
+        run: python3 wb_worker/ozon_native_freshness_probe.py

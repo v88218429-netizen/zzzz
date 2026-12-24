@@ -9,7 +9,7 @@ from wb_current_funnel_light import GoogleResponseRedirect, BRIDGE_CODES
 ALIASES=("ap","aa","yv")
 WATCHDOG_CODES={"WB_WATCHDOG_"+s for s in (
     "ALIAS ROUTE TOKEN_SCOPE TOKEN_MISSING RAW_HEADER VIEW_HEADER RAW_SCOPE RAW_DUP RAW_TIMESTAMP STORE_ROW DUP_STORE VIEW_TIMESTAMP DESTINATION SOURCE_MISSING SOURCE_TIMEOUT NETWORK JSON HTTP_400 HTTP_401 HTTP_403 HTTP_429 HTTP_500 HTTP_502 HTTP_503 HTTP_504 HTTP_OTHER NUMERIC TEXT PERIOD_RESPONSE PERIOD_SHAPE PERIOD_SCOPE PRICE_RESPONSE PRICE_DUP PAGINATION SOURCE_UNVERIFIED PROBE_FAILED MODE INSTALL_CONFIRM INSTALL_BUSY DUP_TRIGGER INSTALL_FAILED READBACK INTERNAL").split()}
-SAFE_CODES=WATCHDOG_CODES|BRIDGE_CODES
+SAFE_CODES=WATCHDOG_CODES|BRIDGE_CODES|{"WB_CURRENT_BATCH_"+x for x in ("DATE VALUE WIDTH EMPTY READBACK_COUNT READBACK_HEIGHT READBACK_WIDTH READBACK_CELL PROBE_MODE PROBE_FAILED").split()}
 
 def fail(code):
     raise ValueError(code)
@@ -49,7 +49,7 @@ def safe_error(exc):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("--mode",choices=("probe","probe_install","status"),default="probe")
+    parser.add_argument("--mode",choices=("probe","probe_install","status","batch_plan_probe"),default="probe")
     parser.add_argument("--scope",choices=("all",*ALIASES),default="all")
     args=parser.parse_args()
     failed=False
@@ -64,6 +64,17 @@ def main():
                 status=last.get("status","NONE")
                 if status not in SAFE_CODES|{"NONE","READBACK_PASS","SKIPPED_FRESH","SKIPPED_FRESH_UNDER_LEASE","SKIPPED_AUTH_BACKOFF","DISABLED"}:status="UNKNOWN"
                 print(f"{tag}_STATUS=triggers:{count} enabled:{v['enabled']} last:{status}",flush=True)
+                continue
+            if args.mode=="batch_plan_probe":
+                result=call(alias,"BATCH_PLAN_PROBE")
+                plan=result.get("plan") or {}
+                if (result.get("probe") is not True or result.get("native_write") is not False or
+                    not all(type(result.get(k)) is int and result[k]>0 for k in ("source_rows","requested","matched")) or
+                    type(result.get("sourceMs")) is not int or result["sourceMs"]<0 or
+                    not all(type(plan.get(k)) is int and plan[k]>=0 for k in ("requestCount","readRanges","valueCells","planningMs")) or
+                    type(plan.get("gridGrowth")) is not bool):fail("BRIDGE_PROOF_MISMATCH")
+                # Timing and plan size only, no raw rows or values.
+                print(f"{tag}_BATCH_PLAN=PASS source_ms:{result['sourceMs']} planning_ms:{plan['planningMs']} read_ranges:{plan['readRanges']} request_count:{plan['requestCount']} value_cells:{plan['valueCells']} grid_growth:{plan['gridGrowth']}",flush=True)
                 continue
             result=call(alias,"PROBE")
             if result.get("probe") is not True or not all(type(result.get(k)) is int and result[k]>0 for k in ("source_rows","requested","matched")):fail("BRIDGE_PROOF_MISMATCH")

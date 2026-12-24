@@ -21,7 +21,7 @@ on:
       mode:
         type: choice
         description: "Read-only proof / explicitly install after proof / private status"
-        options: [probe, probe_install, status]
+        options: [probe, probe_install, status, batch_plan_probe]
         default: probe
         required: true
       scope:
@@ -57,7 +57,7 @@ jobs:
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.repository.full_name == github.repository &&
-      contains(github.event.workflow_run.head_commit.message, '[wb-current-watchdog-probe]')))
+      (contains(github.event.workflow_run.head_commit.message, '[wb-current-watchdog-probe]') || contains(github.event.workflow_run.head_commit.message, '[wb-current-fast-plan-probe]'))))
     needs: offline
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -73,6 +73,6 @@ jobs:
       - name: Private read-only source proof; install only when explicitly selected and proven
         env:
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
-          MODE: ${{ github.event_name == 'workflow_run' && 'probe' || github.event_name == 'push' && 'probe_install' || inputs.mode }}
+          MODE: ${{ github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[wb-current-fast-plan-probe]') && 'batch_plan_probe' || github.event_name == 'workflow_run' && 'probe' || github.event_name == 'push' && 'probe_install' || inputs.mode }}
           SCOPE: ${{ (github.event_name == 'workflow_run' || github.event_name == 'push') && 'all' || inputs.scope }}
         run: python wb_worker/wb_current_watchdog_admin.py --mode "$MODE" --scope "$SCOPE"
