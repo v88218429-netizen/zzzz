@@ -53,6 +53,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(m.route_gate({1,2,3},{1,2,3},[{10,20}]),{1,2,3})
         with self.assertRaises(ValueError): m.route_gate({1,2,3},{4,5,6},[])
         with self.assertRaises(ValueError): m.route_gate({1,2,3},{1,2,3},[{1}])
+    def test_bridge_stack_returns_only_allowlisted_code(self):
+        self.assertEqual(m.bridge_code('Error: WB_CURRENT_ACCOUNT_SCOPE\n at private path 123'), 'WB_CURRENT_ACCOUNT_SCOPE')
+        self.assertEqual(m.bridge_code('Error: WB_CURRENT_PRIVATE_UNLISTED\n private data'), 'BRIDGE_REJECTED')
     def test_bad_header_blocked(self):
         with self.assertRaises(ValueError): m.build_plan([[]]*4,{100:"SKU"},source(),NOW)
     def test_stale_blocked(self):
