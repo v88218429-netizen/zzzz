@@ -7,6 +7,8 @@ on:
       - "sellmonitor_github_worker/fbs_status_only_poll.test.cjs"
       - "wb_worker/fbs_status_only_poll.py"
       - ".github/workflows/wb-fbs-status-only-pilot.yml"
+      - ".github/workflows/wb-fbs-status-only-autonomous.yml"
+      - "wb_worker/test_fbs_status_autonomous.py"
       - ".github/workflows/wb-fbs-status-only-ci.yml"
 permissions:
   contents: read
@@ -23,6 +25,7 @@ jobs:
           node-version: '22'
       - run: node --test sellmonitor_github_worker/fbs_status_only_poll.test.cjs
       - run: python3 -m py_compile wb_worker/fbs_status_only_poll.py
+      - run: python3 wb_worker/test_fbs_status_autonomous.py
       - name: Check compiled worker and scoped route after deployment transforms
         shell: bash
         run: |
