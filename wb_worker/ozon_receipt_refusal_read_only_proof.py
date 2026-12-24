@@ -1,0 +1,150 @@
+"""Read-only Ozon receipt-refusal reason/quantity and exact posting-join proof.
+
+Uses existing Seller API identity. Refusal reason is explicit only; source
+logistic.return_date is a return date, not claimed as exact refusal timestamp.
+No raw responses, order/return IDs, buyer records, or per-SKU counts in logs.
+"""
+from __future__ import annotations
+from collections import Counter
+import datetime as dt
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+
+MSK=dt.timezone(dt.timedelta(hours=3))
+API="https://api-seller.ozon.ru"
+STORES={"DOM","HOZYAYUSHKA"}
+
+def need(ok,code):
+    if not ok: raise RuntimeError("OZON_RECEIPT_"+code)
+
+def identifier(value,code):
+    need(type(value) is int or (isinstance(value,str) and re.fullmatch(r"[1-9][0-9]{0,19}",value)),code)
+    value=int(value)
+    need(0<value<=2**64-1,code)
+    return str(value)
+
+def aware(value):
+    if not isinstance(value,str) or not re.search(r"(?:Z|[+-]\d{2}:\d{2})$",value):return None
+    try: result=dt.datetime.fromisoformat(value.replace("Z","+00:00"))
+    except (ValueError,TypeError):return None
+    return result if result.tzinfo is not None else None
+
+def reason_category(value):
+    if not isinstance(value,str) or not value.strip():return "missing_reason"
+    v=" ".join(value.casefold().replace("ё","е").split())
+    # Explicit marketplace terminology only, no generic cancellation/unclaimed.
+    if re.match(r"^(?:покупатель|клиент) отказался при (?:вручении|получении)(?:\s*[:.]|$)",v):return "explicit_receipt_ru"
+    if re.match(r"^customer refused on receipt(?:\s*[:.]|$)",v):return "explicit_receipt_en"
+    if any(x in v for x in ("не забрал","истек срок хранения","истек срок выдачи","unclaimed","not picked up","storage period expired")):return "not_picked_up_or_expired"
+    return "other_reason"
+
+def safe_post(client,key,path,body):
+    need(path in {"/v1/returns/list","/v2/posting/fbo/get","/v3/posting/fbs/get"},"METHOD_SCOPE")
+    req=urllib.request.Request(API+path,method="POST",data=json.dumps(body).encode(),
+        headers={"Client-Id":client,"Api-Key":key,"Content-Type":"application/json","Accept":"application/json"})
+    try:
+        with urllib.request.urlopen(req,timeout=120) as response:return json.load(response)
+    except urllib.error.HTTPError as ex:
+        raise RuntimeError("OZON_RECEIPT_HTTP_"+str(ex.code)) from None
+    except (urllib.error.URLError,OSError,TimeoutError,ValueError):
+        raise RuntimeError("OZON_RECEIPT_NETWORK_OR_JSON") from None
+
+def collect_returns(fetch,expected_company,start,end):
+    seen=set();cursors=set();cursor=0
+    counts=Counter();schema_counts=Counter();selected=[];units=0;bad_quantity=0;bad_date=0;bad_sku=0;bad_posting=0;company_matches=0
+    for page in range(1,201):
+        response=fetch("/v1/returns/list",{"filter":{"logistic_return_date":{"time_from":start.isoformat(),"time_to":end.isoformat()}},"limit":500,"last_id":cursor})
+        need(isinstance(response,dict) and isinstance(response.get("returns"),list) and type(response.get("has_next")) is bool,"SOURCE_SCHEMA")
+        rows=response["returns"];need(len(rows)<=500,"SOURCE_SCHEMA")
+        for r in rows:
+            need(isinstance(r,dict),"ROW_SCHEMA")
+            rid=identifier(r.get("id"),"RETURN_ID")
+            need(rid not in seen,"DUP_RETURN_ID");seen.add(rid)
+            company=identifier(r.get("company_id"),"COMPANY_ID")
+            need(company==expected_company,"OTHER_COMPANY");company_matches+=1
+            category=reason_category(r.get("return_reason_name"));counts[category]+=1
+            schema=str(r.get("schema","")).casefold()
+            schema_counts[schema if schema in {"fbo","fbs","rfbs"} else "unknown"]+=1
+            if not category.startswith("explicit_receipt_"):continue
+            product=r.get("product")
+            if not isinstance(product,dict):bad_sku+=1;continue
+            try: sku=identifier(product.get("sku"),"SKU")
+            except RuntimeError:bad_sku+=1;continue
+            qty=product.get("quantity")
+            if type(qty) is not int or qty<=0:bad_quantity+=1;continue
+            logistic=r.get("logistic")
+            date=aware(logistic.get("return_date")) if isinstance(logistic,dict) else None
+            if date is None or not start<=date<=end:bad_date+=1;continue
+            posting=r.get("posting_number")
+            if not isinstance(posting,str) or not re.fullmatch(r"[A-Za-z0-9-]{1,100}",posting):bad_posting+=1;continue
+            # IDs only internal to the read-only proof, never returned as logs.
+            selected.append({"posting":posting,"order_id":r.get("order_id"),"schema":schema,"sku":sku,"qty":qty,"return_date":date})
+            units+=qty
+        if not response["has_next"]:break
+        need(bool(rows),"EMPTY_PAGE_HAS_NEXT")
+        cursor=int(identifier(rows[-1].get("id"),"CURSOR"))
+        need(cursor not in cursors,"DUP_CURSOR");cursors.add(cursor)
+    else:raise RuntimeError("OZON_RECEIPT_PAGE_LIMIT")
+    return {"source_rows":len(seen),"company_verified_rows":company_matches,"pages":page,
+            "reason_categories":dict(counts),"schema_categories":dict(schema_counts),
+            "explicit_receipt_valid_rows":len(selected),"explicit_receipt_valid_units":units,
+            "explicit_missing_quantity":bad_quantity,"explicit_missing_date":bad_date,
+            "explicit_missing_sku":bad_sku,"explicit_missing_posting":bad_posting,
+            "source_return_date_not_exact_refusal_time":True},selected
+
+def posting_join(fetch,selected,max_records=12):
+    fields=Counter();matched=0;attempted=0;errors=Counter();seen=set()
+    for r in selected:
+        key=(r["posting"],r["sku"])
+        if key in seen:continue
+        seen.add(key)
+        if attempted>=max_records:break
+        attempted+=1
+        path={"fbo":"/v2/posting/fbo/get","fbs":"/v3/posting/fbs/get","rfbs":"/v3/posting/fbs/get"}.get(r["schema"])
+        if path is None:errors["unknown_schema"]+=1;continue
+        try: response=fetch(path,{"posting_number":r["posting"],"with":{"analytics_data":False,"financial_data":False}})
+        except RuntimeError as exc:
+            code=str(exc);errors[code if re.fullmatch(r"OZON_RECEIPT_HTTP_[0-9]{3}",code) else "source_error"]+=1;continue
+        row=response.get("result") if isinstance(response,dict) else None
+        if not isinstance(row,dict) or row.get("posting_number")!=r["posting"]:errors["posting_mismatch"]+=1;continue
+        if r["order_id"] is not None and row.get("order_id") is not None and str(row["order_id"])!=str(r["order_id"]):
+            errors["order_id_mismatch"]+=1;continue
+        products=row.get("products")
+        if not isinstance(products,list) or not any(isinstance(p,dict) and str(p.get("sku"))==r["sku"] for p in products):
+            errors["sku_mismatch"]+=1;continue
+        # Same order-date basis as existing Ozon summary: start of processing
+        # when available, otherwise explicit shipment creation. Not assumed
+        # to be the exact customer checkout timestamp.
+        field="in_process_at" if row.get("in_process_at") else "created_at"
+        date=aware(row.get(field))
+        if date is None or date>r["return_date"]:errors["order_date_missing_or_later"]+=1;continue
+        fields[field]+=1;matched+=1
+    return {"posting_join_sample_attempted":attempted,"posting_join_exact_matched":matched,
+            "order_date_source_fields":dict(fields),"posting_join_errors":dict(errors)}
+
+def main():
+    store=os.environ.get("OZON_STORE","")
+    need(store in STORES,"STORE_SCOPE")
+    client=identifier(os.environ.get("OZON_CLIENT_ID"),"CLIENT_ID")
+    key=os.environ.get("OZON_API_KEY","");need(bool(key),"TOKEN")
+    end=dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+    start=dt.datetime.combine(end.astimezone(MSK).date()-dt.timedelta(days=30),dt.time(),MSK).astimezone(dt.timezone.utc)
+    def fetch(path,body):
+        time.sleep(0.25)
+        return safe_post(client,key,path,body)
+    result,selected=collect_returns(fetch,client,start,end)
+    proof=posting_join(fetch,selected)
+    print("OZON_RECEIPT_READ_ONLY_PROOF="+json.dumps({"store":store,**result,**proof,"native_writes":0,
+        "source_complete_pagination":True,"observed_at":dt.datetime.now(dt.timezone.utc).isoformat()}),flush=True)
+
+if __name__=="__main__":
+    try:main()
+    except Exception as exc:
+        value=str(exc)
+        code=value if re.fullmatch(r"OZON_RECEIPT_[A-Z0-9_]{1,80}",value) else "UNCLASSIFIED"
+        print("OZON_RECEIPT_READ_ONLY_BLOCKED="+json.dumps({"code":code}),flush=True)
+        raise SystemExit(1) from None
