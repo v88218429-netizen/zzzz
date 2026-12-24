@@ -11738,7 +11738,7 @@ function ozaOrdersPreflight_(p,loaded){
   if(p.kind!=='orders'||p.orderVersion!==3||!['1','2'].includes(p.c)||loaded.id!==p.cfg.id)ozaFail_('SCOPE');
   let today=Utilities.formatDate(new Date(),'Europe/Moscow','yyyy-MM-dd'),ts=Date.parse(p.ts);
   if(p.from<'2026-12-23'||p.to!==today||Date.parse(p.to)-Date.parse(p.from)>3*86400000||!Number.isFinite(ts)||ts>Date.now()+60000||Utilities.formatDate(new Date(ts),'Europe/Moscow','yyyy-MM-dd')!==today)ozaFail_('CURRENT_WINDOW');
-  let start=Date.now(),blocks=[],growth=new Map(),techEvidence=[];
+  let start=Date.now(),blocks=[],growth=new Map(),techEvidence=[],criticalProof=[];
   function append(name,row,col,values){if(!values.length)return;blocks.push({name:name,row:row,col:col,values:values});}
   p.tables.forEach(t=>{
     let [name,head,incoming,keyWidth,statusCol,tsCol]=t,x=loaded.tables.get(name),w=head.length;
@@ -11759,7 +11759,7 @@ function ozaOrdersPreflight_(p,loaded){
       append(name,i+2,a+1,[rows[i].slice(a,c)]);}}
     if(rows.length>original.length)append(name,original.length+2,1,rows.slice(original.length));
     growth.set(name,rows.length+1);
-    rows.filter(r=>String(r[0])>=p.from&&String(r[0])<=p.to).forEach(r=>techEvidence.push([name,key(r),r.map(String)]));
+    rows.forEach((r,i)=>{if(String(r[0])>=p.from&&String(r[0])<=p.to){techEvidence.push([name,key(r),r.map(String)]);if(name==='API_Заказы_магазин')criticalProof.push({name:name,row:i+2,col:1,values:[r.slice()]});}});
   });
   // Entire legacy plan, including absence and formula protection, BEFORE tech writes.
   let proj=ozLightProject_(ozaAdapter_(loaded),p,{planOnly:true});
@@ -11767,7 +11767,10 @@ function ozaOrdersPreflight_(p,loaded){
   let legacyEvidence=[],periods=new Set();
   function period(d,w){let a=new Date(d+'T00:00:00Z');if(w)a.setUTCDate(a.getUTCDate()-((a.getUTCDay()+6)%7));else a.setUTCDate(1);let z=new Date(a);if(w)z.setUTCDate(z.getUTCDate()+6);else{z.setUTCMonth(z.getUTCMonth()+1);z.setUTCDate(0);}return a.toISOString().slice(0,10)+' — '+z.toISOString().slice(0,10);}
   proj.closed_days.forEach(d=>{periods.add('Недели|'+period(d,true));periods.add('Месяцы|'+period(d,false));});
-  proj.planned.forEach(t=>{growth.set(t.name,t.rows.length+3);t.rows.forEach(r=>{let d=String(r[0]);if((t.name==='Дни'&&d>=p.from&&d<=p.to)||(t.name!=='Дни'&&periods.has(t.name+'|'+d)))legacyEvidence.push([t.name,[d,String(r[1]),String(r[2])].join('|'),OZA_V1.allowed.map(c=>String(r[c]??''))]);});});
+  proj.planned.forEach(t=>{growth.set(t.name,t.rows.length+3);t.rows.forEach((r,i)=>{let d=String(r[0]);if((t.name==='Дни'&&d>=p.from&&d<=p.to)||(t.name!=='Дни'&&periods.has(t.name+'|'+d))){
+    legacyEvidence.push([t.name,[d,String(r[1]),String(r[2])].join('|'),OZA_V1.allowed.map(c=>String(r[c]??''))]);
+    if(r[1]==='МАГАЗИН')[[6,9],[26,26],[28,28]].forEach(q=>criticalProof.push({name:t.name,row:i+4,col:q[0]+1,values:[r.slice(q[0],q[1]+1)]}));
+  }});});
   proj.blocks.forEach(b=>{
     let name=b.t.sh.getName(),original=loaded.tables.get(name).rows.length,w=b.values[0].length;
     if(!['Дни','Недели','Месяцы'].includes(name)||b.row<4||b.values.some(r=>r.length!==w))ozaFail_('PROJECTION_SCOPE');
@@ -11810,7 +11813,7 @@ function ozaOrdersPreflight_(p,loaded){
   }
   let bytes=Utilities.newBlob(JSON.stringify({requests:requests})).getBytes().length;
   if(requests.length>OZA_V1.maxRequests||cells>OZA_V1.maxCells||bytes>OZA_V1.maxBytes)ozaFail_('ATOMIC_CAP');
-  return {id:loaded.id,requests:requests,readBlocks:readBlocks,controlId:controlId,witnessMatch:witnessMatch,digest:digest,cells:cells,bytes:bytes,
+  return {id:loaded.id,requests:requests,readBlocks:readBlocks,criticalProof:criticalProof,controlId:controlId,witnessMatch:witnessMatch,digest:digest,cells:cells,bytes:bytes,
     nativeReadMs:loaded.readMs,planMs:Date.now()-start,sourceRows:p.n,changedBlocks:blocks.length,closedDays:proj.closed_days,currentDay:proj.current_day};
 }
 // Bounded native grid-filter comparison; every exact requested range required.
@@ -11837,13 +11840,15 @@ function ozaPrewrite_(plan,loaded){
   return ozaVerifyBlocks_(loaded.id,expected,n=>loaded.tables.get(n).meta.sheetId,'FORMULA','PREWRITE_CHANGED');
 }
 function ozaReadback_(plan,loaded){
-  return ozaVerifyBlocks_(plan.id,plan.readBlocks,n=>n===OZA_V1.control?plan.controlId:loaded.tables.get(n).meta.sheetId,'UNFORMATTED_VALUE','READBACK');
+  let resolve=n=>n===OZA_V1.control?plan.controlId:loaded.tables.get(n).meta.sheetId;
+  ozaVerifyBlocks_(plan.id,plan.readBlocks,resolve,'UNFORMATTED_VALUE','READBACK');
+  return ozaVerifyBlocks_(plan.id,plan.criticalProof,resolve,'UNFORMATTED_VALUE','STORE_READBACK');
 }
 function ozLightOrdersAtomicDry_(body){
   let action='ozon_light_orders_atomic_plan';
   try{if(!body||body.action!==action||body.mode!=='PLAN_ONLY')ozaFail_('MODE');
     let p=ozLightParse_(body,'orders'),loaded=ozaLoad_(p),z=ozaOrdersPreflight_(p,loaded);
-    return {ok:true,action:action,mode:'PLAN_ONLY',target:'LIGHT',cabinet:p.c,would_write:z.requests.length>0,requests:z.requests.length,changed_blocks:z.changedBlocks,changed_cells:z.cells,estimated_payload_bytes:z.bytes,native_preflight_ms:z.nativeReadMs,plan_ms:z.planMs,witness_match:z.witnessMatch,native_write:false};
+    return {ok:true,action:action,mode:'PLAN_ONLY',target:'LIGHT',cabinet:p.c,would_write:z.requests.length>0,requests:z.requests.length,changed_blocks:z.changedBlocks,changed_cells:z.cells,estimated_payload_bytes:z.bytes,critical_store_readback_ranges:z.criticalProof.length,native_preflight_ms:z.nativeReadMs,plan_ms:z.planMs,witness_match:z.witnessMatch,native_write:false};
   }catch(e){let code=String(e&&e.message||'');return {ok:false,action:action,error:/^OZA_[A-Z_]+$/.test(code)?code:'OZA_PLAN_REJECTED'};}
 }
 // Dormant writer: intentionally NOT registered in doPost. Explicit separate
