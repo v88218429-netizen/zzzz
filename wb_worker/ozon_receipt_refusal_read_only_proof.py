@@ -43,7 +43,7 @@ def reason_category(value):
     return "other_reason"
 
 def safe_post(client,key,path,body):
-    need(path in {"/v1/returns/list","/v2/posting/fbo/get","/v3/posting/fbs/get"},"METHOD_SCOPE")
+    need(path in {"/v1/returns/list","/v2/posting/fbo/get","/v3/posting/fbs/get","/v3/posting/fbo/list","/v4/posting/fbs/list"},"METHOD_SCOPE")
     req=urllib.request.Request(API+path,method="POST",data=json.dumps(body).encode(),
         headers={"Client-Id":client,"Api-Key":key,"Content-Type":"application/json","Accept":"application/json"})
     try:
@@ -126,6 +126,82 @@ def posting_join(fetch,selected,max_records=12):
     return {"posting_join_sample_attempted":attempted,"posting_join_exact_matched":matched,
             "order_date_source_fields":dict(fields),"posting_join_errors":dict(errors)}
 
+def collect_cohorts(fetch,now,receipt_rows,return_coverage):
+    # Mature original-order-date basis is the existing Ozon summary's
+    # in_process_at / created_at, not the later delivery or return date.
+    today=now.astimezone(MSK).date()
+    first=today-dt.timedelta(days=30);last=today-dt.timedelta(days=14)
+    start=dt.datetime.combine(first,dt.time(),MSK).astimezone(dt.timezone.utc)
+    end=(dt.datetime.combine(last+dt.timedelta(days=1),dt.time(),MSK)-dt.timedelta(microseconds=1)).astimezone(dt.timezone.utc)
+    postings={};pages=Counter();duplicates=0
+    fields=Counter();status_units=Counter();status_postings=Counter()
+    for flow,path in (("FBO","/v3/posting/fbo/list"),("FBS","/v4/posting/fbs/list")):
+        cursor="";seen_cursors=set()
+        filter_={"since":start.isoformat(),"to":end.isoformat()}
+        if flow=="FBS":filter_["status"]=""
+        for _ in range(600):
+            response=fetch(path,{"dir":"DESC","filter":filter_,"limit":100,"cursor":cursor,
+                                "with":{"analytics_data":False,"financial_data":False}})
+            need(isinstance(response,dict),"COHORT_PAGE")
+            data=response.get("result",response)
+            need(isinstance(data,dict) and isinstance(data.get("postings"),list),"COHORT_PAGE")
+            page=data["postings"];more=data.get("has_next",response.get("has_next"))
+            need(type(more) is bool and len(page)<=100,"COHORT_PAGE")
+            pages[flow]+=1
+            for row in page:
+                need(isinstance(row,dict),"COHORT_ROW")
+                posting=row.get("posting_number")
+                need(isinstance(posting,str) and re.fullmatch(r"[A-Za-z0-9-]{1,100}",posting),"COHORT_POSTING")
+                order=identifier(row.get("order_id"),"COHORT_ORDER")
+                field="in_process_at" if row.get("in_process_at") else "created_at"
+                stamp=aware(row.get(field))
+                need(stamp is not None and start<=stamp<=end,"COHORT_DATE")
+                status=row.get("status")
+                need(isinstance(status,str) and bool(status.strip()),"COHORT_STATUS")
+                status=status.casefold().strip()
+                bucket="delivered" if status=="delivered" else ("canceled" if status in {"cancelled","canceled"} else "unresolved")
+                products=row.get("products")
+                need(isinstance(products,list) and bool(products),"COHORT_PRODUCTS")
+                sku_qty=Counter()
+                for p in products:
+                    need(isinstance(p,dict),"COHORT_PRODUCT")
+                    sku=identifier(p.get("sku"),"COHORT_SKU");qty=p.get("quantity")
+                    need(type(qty) is int and qty>0,"COHORT_QUANTITY")
+                    sku_qty[sku]+=qty
+                signature=(order,stamp.isoformat(),status,tuple(sorted(sku_qty.items())))
+                if posting in postings:
+                    need(postings[posting]["signature"]==signature,"COHORT_DUP_CONFLICT")
+                    duplicates+=1;continue
+                postings[posting]={"signature":signature,"order":order,"status":bucket,"qty":dict(sku_qty)}
+                fields[field]+=1;status_postings[bucket]+=1
+                status_units[bucket]+=sum(sku_qty.values())
+            if not more:break
+            need(bool(page),"COHORT_EMPTY_NEXT")
+            nxt=str(data.get("cursor") or data.get("next_cursor") or response.get("cursor") or response.get("next_cursor") or "")
+            need(nxt and nxt!=cursor and nxt not in seen_cursors,"COHORT_CURSOR")
+            seen_cursors.add(nxt);cursor=nxt
+        else:raise RuntimeError("OZON_RECEIPT_COHORT_PAGE_LIMIT")
+    refused=Counter();join_rows=0;join_mismatch=0;outside=0;by_key=Counter()
+    for r in receipt_rows:
+        posting=postings.get(r["posting"])
+        if posting is None:outside+=1;continue
+        if r["order_id"] is not None and str(r["order_id"])!=posting["order"]:
+            join_mismatch+=1;continue
+        qty=posting["qty"].get(r["sku"])
+        if qty is None or by_key[(r["posting"],r["sku"])]+r["qty"]>qty:
+            join_mismatch+=1;continue
+        by_key[(r["posting"],r["sku"])]+=r["qty"];join_rows+=1
+        refused[posting["status"]]+=r["qty"]
+    need(sum(status_postings.values())==len(postings),"COHORT_RECONCILE")
+    return {"mature_order_date_from":first.isoformat(),"mature_order_date_to":last.isoformat(),"minimum_age_days":14,
+            "cohort_source_pages":dict(pages),"cohort_postings":len(postings),"duplicate_postings_merged":duplicates,
+            "cohort_units_by_current_status":dict(status_units),"cohort_postings_by_current_status":dict(status_postings),
+            "cohort_order_date_fields":dict(fields),"receipt_join_exact_rows":join_rows,"receipt_join_mismatch":join_mismatch,
+            "receipt_rows_outside_cohort_posting_set":outside,"receipt_units_by_posting_status":dict(refused),
+            "return_source_coverage":return_coverage,
+            "buyout_ratio_not_computed":True,
+            "interpretation":"current posting status, not proven net purchase; no unresolved/partial-return proxy"}
+
 def main():
     store=os.environ.get("OZON_STORE","")
     need(store in STORES,"STORE_SCOPE")
@@ -138,7 +214,9 @@ def main():
         return safe_post(client,key,path,body)
     result,selected=collect_returns(fetch,client,start,end)
     proof=posting_join(fetch,selected)
-    print("OZON_RECEIPT_READ_ONLY_PROOF="+json.dumps({"store":store,**result,**proof,"native_writes":0,
+    return_coverage={"explicit_receipt_rows":sum(v for k,v in result["reason_categories"].items() if k.startswith("explicit_receipt_")),"valid_rows":result["explicit_receipt_valid_rows"],"source_return_date_not_exact_refusal_time":True}
+    cohort=collect_cohorts(fetch,end,selected,return_coverage)
+    print("OZON_RECEIPT_READ_ONLY_PROOF="+json.dumps({"store":store,**result,**proof,**cohort,"native_writes":0,
         "source_complete_pagination":True,"observed_at":dt.datetime.now(dt.timezone.utc).isoformat()}),flush=True)
 
 if __name__=="__main__":
