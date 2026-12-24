@@ -7,6 +7,11 @@ on:
       - 'sellmonitor_github_worker/ozon_light_route.test.cjs'
       - 'ozon_performance_radar/test_light_ads.cjs'
       - 'ozon_performance_radar/worker.py'
+      - 'sellmonitor_github_worker/patch_ozon_sku_stats.py'
+      - 'sellmonitor_github_worker/patch_typed_values.py'
+      - 'sellmonitor_github_worker/patch_master.py'
+      - 'sellmonitor_github_worker/patch_content_manager.py'
+      - 'sellmonitor_github_worker/patch_ozon_article_append.py'
       - '.github/workflows/ozon-light-route-ci.yml'
 permissions:
   contents: read
@@ -23,3 +28,35 @@ jobs:
           node-version: '22'
       - run: node --test sellmonitor_github_worker/ozon_light_route.test.cjs ozon_performance_radar/test_light_ads.cjs
       - run: python3 -m py_compile ozon_performance_radar/worker.py
+      - name: Build deployment worker adapter and verify Light route
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp="$(mktemp -d)"
+          cp sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs "$temp/"
+          # patch_master writes the worker before looking for the separately hosted master.
+          # CI has no private Apps Script project: assert that exact expected boundary.
+          if python3 sellmonitor_github_worker/patch_master.py "$temp" >"$temp/master-patch.log" 2>&1; then
+            echo "Unexpected success without a master source"; exit 1
+          fi
+          cat "$temp/master-patch.log"
+          grep -Fxq "expected exactly one master source, found=0" "$temp/master-patch.log"
+          python3 sellmonitor_github_worker/patch_typed_values.py "$temp"
+          python3 sellmonitor_github_worker/patch_ozon_sku_stats.py "$temp"
+          python3 sellmonitor_github_worker/patch_content_manager.py "$temp"
+          python3 sellmonitor_github_worker/patch_ozon_article_append.py "$temp"
+          cp "$temp/SELLMONITOR_GITHUB_WORKER.gs" "$temp/worker.js"
+          node --check "$temp/worker.js"
+          python3 - "$temp/worker.js" <<'PY'
+          from pathlib import Path
+          import sys
+          text = Path(sys.argv[1]).read_text()
+          auth = "sellmonitorGithubWebAuth_(body.token || body.key, action);"
+          light = "return sellmonitorGithubWebJson_(ozPerfLightPublish_(body, action === 'publish_ozon_performance_sku_daily', action));"
+          assert text.count(light) == 1
+          assert text.index(auth) < text.index(light)
+          assert "return sellmonitorGithubWebJson_(sellmonitorGithubPublishOzonPerformanceSkuDaily_(body));" not in text
+          assert "return sellmonitorGithubWebJson_(sellmonitorGithubPublishOzonPerformanceDaily_(body));" not in text
+          assert "function sellmonitorGithubOzonSkuCoverageNote_(ss, erpStore)" in text
+          print("DEPLOY_LIGHT_ROUTE_VERIFIED")
+          PY
