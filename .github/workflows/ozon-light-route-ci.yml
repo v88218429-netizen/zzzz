@@ -8,6 +8,8 @@ on:
       - 'sellmonitor_github_worker/ozon_receipt_cohort_aggregate.test.cjs'
       - 'wb_worker/ozon_receipt_cohort_aggregate.py'
       - 'wb_worker/test_ozon_receipt_cohort_aggregate.py'
+      - 'wb_worker/ozon_receipt_cohort_aggregate_probe.py'
+      - '.github/workflows/ozon-receipt-cohort-aggregate-probe.yml'
       - 'ozon_performance_radar/test_light_ads.cjs'
       - 'ozon_performance_radar/worker.py'
       - 'ozon_performance_radar/deploy_guard.py'
@@ -37,7 +39,7 @@ jobs:
       - run: python3 -m py_compile ozon_performance_radar/worker.py
       - run: python3 ozon_performance_radar/test_lock_retry.py
       - run: python3 ozon_performance_radar/test_deploy_guard.py
-      - run: python3 -m py_compile wb_worker/ozon_receipt_cohort_aggregate.py
+      - run: python3 -m py_compile wb_worker/ozon_receipt_cohort_aggregate.py wb_worker/ozon_receipt_cohort_aggregate_probe.py
       - run: python3 wb_worker/test_ozon_receipt_cohort_aggregate.py
       - name: Build deployment worker adapter and verify Light route
         shell: bash
