@@ -11222,7 +11222,7 @@ function ozRcPublish_(b){
         var actual=x.values.slice(1).filter(r=>r[0]===p.digest);
         ozRcNeed_(ozRcEqual_(actual,x.t.rows,x.t.stamp,true),'IDEMPOTENT_READBACK');
       });
-      return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,idempotent:true,readback:true,new_rows:0,source_digest:p.digest};
+      return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:p.mode==='PROBE',idempotent:true,readback:p.mode!=='PROBE',existing_readback_verified:true,new_rows:0,native_writes:0,source_digest:p.digest};
     }
     ozRcNeed_(Date.parse(p.ts)>=latest,'STALE_SNAPSHOT');
     var requests=[],checks=[],newRows=0;
@@ -11250,14 +11250,14 @@ function ozRcPublish_(b){
     });
     ozRcNeed_(cells<=9900000,'GRID_LIMIT');
     ozRcNeed_(JSON.stringify(requests).length<=5*1024*1024,'NATIVE_REQUEST_LIMIT');
-    if(p.mode==='PROBE')return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:true,readback:false,new_rows:newRows,source_digest:p.digest};
+    if(p.mode==='PROBE')return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:true,idempotent:false,readback:false,new_rows:newRows,native_writes:0,source_digest:p.digest};
     // One atomic Advanced Sheets request; append only, no archive or visible
     // RNP cells changed, no prior snapshot deleted or overwritten.
     if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},p.cfg.id);
     var got=Sheets.Spreadsheets.Values.batchGet(p.cfg.id,{ranges:checks.map(x=>x.range),valueRenderOption:'UNFORMATTED_VALUE'}).valueRanges||[];
     ozRcNeed_(got.length===checks.length,'READBACK_COUNT');
     checks.forEach((x,i)=>ozRcNeed_(ozRcEqual_(got[i].values||[],x.expected,-1,false),'NATIVE_READBACK'));
-    return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,idempotent:false,readback:true,new_rows:newRows,source_digest:p.digest};
+    return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:false,idempotent:false,readback:true,new_rows:newRows,native_writes:newRows,source_digest:p.digest};
   });
 }
 // END OZON_RECEIPT_COHORT_AGGREGATE_V1
