@@ -40,8 +40,10 @@ test('native mock one atomic batch, exact state/history and ambiguous transport 
  const event=[stamp,old[0],old[7],created,'complete','complete','waiting','sold','','СМЕНА СТАТУСА',expectedHuman,'GITHUB_WB_FBS'];
  function fixture(transport='',corrupt=false){
   let order=old.slice(),times=[stamp-0.1,stamp-0.1],historyRows=3,lastEvent=[stamp-1,'888888888'],writes=0,stage=[];
-  const book='synthetic-book',ctx={leaseToken:'synthetic-lease',startedAt:Date.now()};
-  const props={getProperty:k=>JSON.stringify({token:ctx.leaseToken,expiresAt:Date.now()+420000})};
+  const book='synthetic-book',ctx={leaseToken:'synthetic-lease',startedAt:Date.now(),grant:'g'.repeat(24),runId:'1234'};
+  const key='FBS_LEGACY_ATOMIC_CANARY_V1',map=new Map([[key,JSON.stringify({state:'RUNNING',grant:ctx.grant,runId:ctx.runId})]]);
+  const props={getProperty:k=>k===key?map.get(k):JSON.stringify({token:ctx.leaseToken,expiresAt:Date.now()+420000}),setProperty:(k,v)=>map.set(k,v)};
+  const Utilities={DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},computeDigest:(_a,t)=>[...require('node:crypto').createHash('sha256').update(t).digest()],newBlob:t=>({getBytes:()=>Buffer.from(t)})};
   function rows(a){
     if(a.includes('A2:A4'))return [['111111111'],['222222222'],[old[0]]];
     if(a.includes('A3:L3'))return [lastEvent];
@@ -58,11 +60,26 @@ test('native mock one atomic batch, exact state/history and ambiguous transport 
     if(transport==='COMMITTED')throw Error('timeout after commit');
   }}};
   const capacity=()=>({allocated:10000+(historyRows-3)*19,orderRows:4,orderCols:59,historyRows,historyCols:19});
-  const apply=new Function('Sheets','PropertiesService','FBS_STATUS_POLL_BOOKS','FBS_CAPACITY_CELL_LIMIT_V1','fbsCapacityFromMeta_',code+';return fbsLegacyAtomicCanaryApplyV1_;')(Sheets,{getScriptProperties:()=>props},{SANYCH:book},11000000,capacity);
+  const apply=new Function('Sheets','PropertiesService','FBS_STATUS_POLL_BOOKS','FBS_CAPACITY_CELL_LIMIT_V1','fbsCapacityFromMeta_','Utilities',code+';return fbsLegacyAtomicCanaryApplyV1_;')(Sheets,{getScriptProperties:()=>props},{SANYCH:book},11000000,capacity,Utilities);
   const run=()=>apply(ctx,book,[{id:old[0],created:create,seller:'complete',wb:'sold',source:{article:old[7]}}],{[old[0]]:4},4,[],[event],x=>x===create?created:x===now?stamp:x,now,x=>stage.push(x));
   return {run,writes:()=>writes,stage};
  }
  for(const transport of ['','COMMITTED']){const f=fixture(transport),r=f.run();assert.equal(r.atomic_canary,true);assert.equal(r.history_readback,true);assert.equal(f.writes(),1);}
  const a=fixture('NO_COMMIT');assert.throws(a.run,/AMBIGUOUS_HALT/);assert.equal(a.writes(),1);
  const b=fixture('',true);assert.throws(b.run,/READBACK_HALT/);assert.equal(b.writes(),1);
+});
+
+test('admin PROBE only uses existing authorized native metadata/leases and returns no permit',()=>{
+ const at=src.indexOf('const FBS_LEGACY_ATOMIC_CANARY_PROP_V1='),end=src.indexOf('function fbsLegacyAtomicCanaryClaimV1_',at),code=src.slice(at,end),key='FBS_LEGACY_ATOMIC_CANARY_V1';
+ const map=new Map(),props={getProperty:k=>map.get(k)||'',setProperty:(k,v)=>map.set(k,v)};
+ let reads=0,locks=0;const book='synthetic-book';
+ const api=new Function('PropertiesService','FBS_STATUS_POLL_BOOKS','FBS_CAPACITY_CELL_LIMIT_V1','fbsWdConfig_','fbsWdStatus_','fbsWdActive_','fbsWdKey_','fbsCapacityRead_','LockService','Utilities',code+';return {admin:fbsLegacyAtomicAdminV1_,permit:fbsLegacyAtomicCanaryPermitV1_};')({getScriptProperties:()=>props},{SANYCH:book},11000000,c=>({client:c}),()=>({trigger_count:1,enabled:true}),()=>false,()=> 'synthetic-watchdog-lease',()=>{reads++;return {allocated:10000000};},{getUserLock:()=>({tryLock:()=>{locks++;return true},releaseLock(){}})},{getUuid:()=> 'a'.repeat(32)});
+ const p=api.admin({client:'SANYCH',mode:'PROBE'});assert.equal(p.soft_cap,11000000);assert.equal(p.property_writes,0);assert.equal(p.native_writes,0);assert.equal(p.source_requests,0);assert.equal(p.permit_delivery,'EXISTING_AUTHENTICATED_STATUS_READ');assert.equal(map.size,0);assert.equal(locks,0);assert.equal(reads,1);assert.ok(!JSON.stringify(p).includes('grant'));
+ const e={client:'SANYCH',atomicCanaryEligibility:{schema:'FBS_LEGACY_ATOMIC_CANARY_V1',event:'schedule',runId:'1234'}};
+ assert.equal(api.permit(e),null);
+ assert.throws(()=>api.admin({client:'AIR',mode:'PROBE'}),/ADMIN_SCOPE/);
+ const armed=api.admin({client:'SANYCH',mode:'ARM',confirm:'ARM_NEXT_SCHEDULED_SANYCH_ATOMIC_CANARY_V1',approvalEpoch:'a'.repeat(40),expiresMinutes:15});
+ assert.equal(armed.property_writes,1);assert.ok(!JSON.stringify(armed).includes('grant'));assert.equal(api.permit(e).grant,'a'.repeat(32));assert.equal(api.permit({...e,client:'AIR'}),null);
+ const q=api.admin({client:'SANYCH',mode:'RECONCILE_PROBE'});assert.equal(q.classification,'UNCLAIMED_PERMIT');assert.equal(q.property_writes,0);
+ const d=api.admin({client:'SANYCH',mode:'DEARM',confirm:'DEARM_SANYCH_ATOMIC_CANARY_V1',approvalEpoch:'a'.repeat(40)});assert.equal(d.state,'CANCELLED');assert.equal(api.permit(e),null);
 });
