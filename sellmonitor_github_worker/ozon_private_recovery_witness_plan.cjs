@@ -7,7 +7,7 @@ const DOMAIN='OZON-PRIVATE-RECOVERY-WITNESS-V1';
 const PHASES=['ORDERS_NATIVE_BEGIN','ORDERS_VERIFIED','FINANCE_NATIVE_BEGIN','FINANCE_VERIFIED'];
 function require_(ok,code){if(!ok)throw new Error(code);}
 function day(d){require_(typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d,'DATE');return d;}
-function dateWindow(x){require_(x&&['1','2'].includes(x.cabinet),'CABINET');let a=day(x.from),b=day(x.to),n=(Date.parse(b)-Date.parse(a))/86400000+1;require_(Number.isInteger(n)&&n>=1&&n<=4,'WINDOW');require_(typeof x.stamp==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(x.stamp)&&Number.isFinite(Date.parse(x.stamp)),'STAMP');require_(typeof x.runKey==='string'&&new RegExp('^GH:[1-9][0-9]{0,19}:[1-9][0-9]{0,3}:'+x.cabinet+'}
+function dateWindow(x){require_(x&&['1','2'].includes(x.cabinet),'CABINET');let a=day(x.from),b=day(x.to),n=(Date.parse(b)-Date.parse(a))/86400000+1;require_(Number.isInteger(n)&&n>=1&&n<=4,'WINDOW');require_(typeof x.stamp==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(x.stamp)&&Number.isFinite(Date.parse(x.stamp)),'STAMP');require_(typeof x.runKey==='string'&&/^GH:[1-9][0-9]{0,19}:[1-9][0-9]{0,3}:[12]$/.test(x.runKey)&&x.runKey.endsWith(':'+x.cabinet),'RUN_KEY');return {cabinet:x.cabinet,from:a,to:b,stamp:x.stamp,runKey:x.runKey,days:n};}
 function integer(v){require_(typeof v==='number'&&Number.isSafeInteger(v)&&v>=0,'INTEGER');return v;}
 function minor(v){require_(typeof v==='number'&&Number.isFinite(v)&&v>=0,'MONEY');let x=Math.round(v*100);require_(Number.isSafeInteger(x)&&Math.abs(x-v*100)<1e-5,'MONEY');return x;}
 function id(v){let s=String(v??'');require_(/^[1-9][0-9]{0,20}$/.test(s),'SKU');return s;}
