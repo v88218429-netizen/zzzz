@@ -3,6 +3,8 @@ No business rows, campaign/SKU IDs, credentials, response bodies, or artifacts a
 """
 from __future__ import annotations
 import asyncio, json, os, re, sys
+from collections import Counter
+from datetime import datetime
 import httpx
 
 PROMO="https://advert-api.wildberries.ru"
@@ -37,8 +39,11 @@ def parse_page(obj,version):
         else:
             need(isinstance(raw,list) and len(raw)==len(set(raw)),"BAD_PLACEMENT")
             placements=normalize_placements(raw)
+        raw_placements=tuple(sorted(k for k,v in raw.items() if v is True)) if version==2 else tuple(sorted(raw))
         campaign={"status":status,"payment":settings.get("payment_type" if version==2 else "paymentType"),
-                  "bid_type":c.get("bid_type" if version==2 else "bidType"),"placements":placements}
+                  "bid_type":c.get("bid_type" if version==2 else "bidType"),"placements":placements,
+                  "placements_raw":raw_placements,"updated":(c.get("timestamps") or {}).get("updated"),
+                  "currency":c.get("currency"),"bid_type_present":("bid_type" if version==2 else "bidType") in c}
         campaigns[ad]=campaign
         nms=c.get("nm_settings" if version==2 else "nms") or []
         need(isinstance(nms,list),"BAD_SKUS")
@@ -88,6 +93,47 @@ def compare(old,new):
     stats.update({"bid_comparable":comparable,"bid_mismatch":mismatch,"bid_unmapped":unmapped})
     return stats
 
+def safe_type(value):
+    return value if value in ("manual","unified","standard","custom","combined") else "missing" if value is None else "other"
+def semantic_type(c):
+    p=set(c["placements_raw"])
+    if p=={"combined"}:return "unified"
+    if p and p<={"search","recommendation","recommendations"}:return "manual"
+    return "unmapped"
+def stamp_relation(old,new):
+    try:
+        a=datetime.fromisoformat(old.replace("Z","+00:00"));b=datetime.fromisoformat(new.replace("Z","+00:00"))
+        if a.tzinfo is None or b.tzinfo is None:return "unknown"
+        return "newer" if b>a else "older" if b<a else "equal"
+    except (AttributeError,TypeError,ValueError):return "unknown"
+def shape_summary(old,new):
+    a,ap=old;b,bp=new;common=set(a)&set(b);pc=set(ap)&set(bp)
+    combos=Counter("+".join(sorted(x["placements_raw"])) or "none" for x in b.values())
+    mapped=Counter(safe_type(a[k]["bid_type"])+"->"+semantic_type(b[k]) for k in common)
+    transitions=Counter(str(a[k]["status"])+"->"+str(b[k]["status"])+":"+stamp_relation(a[k]["updated"],b[k]["updated"]) for k in common if a[k]["status"]!=b[k]["status"])
+    combined=Counter();separate=Counter()
+    for k in pc:
+        x,y=ap[k],bp[k]
+        if "combined" in y:
+            if set(y)!={"combined"}:combined["mixed_v3_bids"]+=1;continue
+            val=y["combined"];s=x.get("search");r=x.get("recommendations")
+            if s==val and r==val:shape="both_equal"
+            elif s==val and r is None:shape="search_equal_rec_missing"
+            elif r==val and s is None:shape="rec_equal_search_missing"
+            elif s==val and r==0:shape="search_equal_rec_zero"
+            elif r==val and s==0:shape="rec_equal_search_zero"
+            elif s is None and r is None:shape="both_missing"
+            else:shape="different"
+            combined[shape]+=1
+        else:
+            separate["same_keys_values" if x==y else "different"]+=1
+    return {"v2_bid_type_enum":dict(Counter(safe_type(x["bid_type"]) for x in a.values())),
+            "v3_bid_type_present":sum(x["bid_type_present"] for x in b.values()),
+            "v3_placement_combos":dict(combos),"semantic_type_mapping":dict(mapped),
+            "combined_old_shape":dict(combined),"separate_bid_shape":dict(separate),
+            "status_transitions":dict(transitions),
+            "currency_match":sum(a[k]["currency"]==b[k]["currency"] and b[k]["currency"] is not None for k in common),
+            "currency_missing":sum(b[k]["currency"] is None for k in common)}
 async def read(client,token,host,path,params):
     for attempt in range(2):
         try:r=await client.get(host+path,headers={"Authorization":token},params=params)
@@ -149,6 +195,7 @@ async def one(client,alias,token):
     active_new={k for k in recovered[1] if recovered[0][k[0]]["status"] in {4,9,11}}
     stats={"alias":alias,"catalog_count":len(price),"pages":pages,"list":listed,"final":final,
            "target_requested":requested,"target_recovered_campaigns":rescued,"target_recovered_pairs":rescued_pairs,
+           "sanitized_shape":shape_summary(old,recovered),
            "active_old_pairs":len(active_old),"active_new_pairs":len(active_new),
            "active_pair_missing":len(active_old-active_new),"active_pair_extra":len(active_new-active_old),
            "active_old_catalog_match":sum(nm in price for _,nm in active_old),

@@ -46,4 +46,16 @@ class CoverageTest(unittest.TestCase):
     def test_missing_fields_never_synthesized_as_equal(self):
         old=p.parse_page(v2(),2);raw=v3();raw["adverts"][0].pop("bidType");new=p.parse_page(raw,3)
         self.assertEqual(p.compare(old,new)["bid_type_mismatch"],1)
+    def test_sanitized_combined_shape_and_status_timestamp_relation(self):
+        old=v2(status=7);new=v3(status=9)
+        old["adverts"][0]["bid_type"]="unified"
+        old["adverts"][0]["nm_settings"][0]["bids_kopecks"]={"search":100}
+        old["adverts"][0]["timestamps"]={"updated":"2026-12-24T11:00:00+03:00"}
+        new["adverts"][0].pop("bidType")
+        new["adverts"][0]["timestamps"]={"updated":"2026-12-24T11:01:00+03:00"}
+        summary=p.shape_summary(p.parse_page(old,2),p.parse_page(new,3))
+        self.assertEqual(summary["v3_bid_type_present"],0)
+        self.assertEqual(summary["semantic_type_mapping"],{"unified->unified":1})
+        self.assertEqual(summary["combined_old_shape"],{"search_equal_rec_missing":1})
+        self.assertEqual(summary["status_transitions"],{"7->9:newer":1})
 if __name__=="__main__":unittest.main()
