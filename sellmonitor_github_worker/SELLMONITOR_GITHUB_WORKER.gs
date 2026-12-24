@@ -9305,14 +9305,17 @@ function sellmonitorGithubFbsIngestBatchV1_(body) {
     lock.releaseLock();
   }
 
+  var atomicCanaryContext=null;
   try {
     mark('CORE_START');
-    var result = sellmonitorGithubFbsIngestBatchV1Core_(body, mark);
+    atomicCanaryContext=fbsLegacyAtomicCanaryClaimV1_(body,props,leaseToken);
+    var result = sellmonitorGithubFbsIngestBatchV1Core_(body, mark, atomicCanaryContext);
+    if(atomicCanaryContext)fbsLegacyAtomicCanaryStateV1_(atomicCanaryContext,'CANONICAL_VERIFIED',result);
     if(client==='SANYCH'){
       mark('ALTERNATE_COPY_INGEST_START');
       var alternateBody={};
       Object.keys(body||{}).forEach(function(key){alternateBody[key]=body[key];});
-      alternateBody.client='SANYCH_ALTERNATE';
+      alternateBody.client='SANYCH_ALTERNATE';delete alternateBody.atomicCanary;
       var alternateResult=sellmonitorGithubFbsIngestBatchV1Core_(alternateBody,function(stage){mark('ALTERNATE_'+stage);});
       result.alternateCopy={
         client:'SANYCH_ALTERNATE',received:alternateResult.received,
@@ -9321,9 +9324,13 @@ function sellmonitorGithubFbsIngestBatchV1_(body) {
       };
       mark('ALTERNATE_COPY_INGEST_DONE');
     }
+    if(atomicCanaryContext)fbsLegacyAtomicCanaryStateV1_(atomicCanaryContext,'DONE',result);
     mark('CORE_DONE');
     return result;
   } catch (e) {
+    if(atomicCanaryContext){try{fbsLegacyAtomicCanaryStateV1_(atomicCanaryContext,'HALT',null);}catch(ignored){}}
+    // Any canary failure is deterministic to the caller: no legacy fallback or
+    // generic network retry of an un-reconciled atomic mutation.
     mark('CORE_ERROR');
     throw e;
   } finally {
@@ -9395,7 +9402,224 @@ function sellmonitorGithubFbsLoadIdIndex_(spreadsheetId,sheetTitle,client,gridRo
   return {map:index,lastRow:indexLast,cache:cache,prefix:prefix,client:client};
 }
 
-function sellmonitorGithubFbsIngestBatchV1Core_(body, mark) {
+// BEGIN FBS_LEGACY_ATOMIC_CANARY_DORMANT_V1
+// Explicit private one-shot grant and ordinary authenticated scheduled source
+// are BOTH required. No setter/installer is exposed; absent flag uses legacy.
+function fbsLegacyAtomicPlannerV1_(){
+// Pure planner only. No GAS dispatcher, workflow, credentials, connector,
+// default target, property or mutation. Native shadow dry proof is separate.
+const SELLER={new:'Новый',confirm:'На сборке',complete:'Передан в доставку',cancel:'Отменён продавцом'};
+const WB={waiting:'WB ожидает заказ',sorted:'Отсортирован WB',sold:'Продан',canceled:'Отменён WB',canceled_by_client:'Отказ покупателя',declined_by_client:'Отмена покупателем в первый час',ready_for_pickup:'Готов к получению',defect:'Брак',canceled_by_missed_call:'Отмена из-за недозвона'};
+const TERMINAL=new Set(['sold','canceled','canceled_by_client','declined_by_client','defect','canceled_by_missed_call']);
+const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),num=x=>typeof x==='number'&&Number.isFinite(x),int=x=>Number.isSafeInteger(x)&&x>=0;
+const need=(ok,c)=>{if(!ok)throw Error('FBS_LEGACY_ATOMIC_'+c);};
+const same=(a,b)=>num(a)&&num(b)?Math.abs(a-b)<1e-8:String(a??'')===String(b??'');
+const human=(s,w)=>SELLER[s]+' / '+WB[w];
+const value=x=>({userEnteredValue:num(x)?{numberValue:x}:typeof x==='boolean'?{boolValue:x}:{stringValue:String(x??'')}});
+const cells=(sheet,row,col,rows)=>({updateCells:{start:{sheetId:sheet,rowIndex:row-1,columnIndex:col-1},rows:rows.map(r=>({values:r.map(value)})),fields:'userEnteredValue'}});
+const idOk=x=>/^\d{6,20}$/.test(String(x));
+function eventKey(row){return JSON.stringify([Math.round(Number(row[0])*86400000),String(row[1]),row[4],row[5],row[6],row[7],row[9],row[11]]);}
+function description(h,src){return src==='WB_STATUS_API_OBSERVED'?h+' · наблюдение API, не точная дата события':h;}
+function build(input){
+  need(input&&input.mode==='DRY_ONLY'&&['SANYCH','AIR','HOZYAYUSHKA'].includes(input.client),'SCOPE');
+  const g=input.grid;
+  need(g&&[g.allocated,g.orderSheet,g.historySheet,g.orderRows,g.orderCols,g.orderLast,g.historyRows,g.historyCols,g.historyLast,g.cellLimit,g.reserve].every(int)
+    &&g.orderSheet!==g.historySheet&&g.orderCols>=45&&g.historyCols>=12&&g.orderLast>=1&&g.historyLast>=1
+    &&g.orderLast<=g.orderRows&&g.historyLast<=g.historyRows&&g.orderTailExact===true&&g.historyTailExact===true
+    &&g.idIndexUnique===true,'GRID');
+  need(Array.isArray(input.observations)&&input.observations.length<=50&&Array.isArray(input.native),'BATCH');
+  const native=new Map(),rows=new Set(),seen=new Set(),events=[],updates=[],inserts=[],unchanged=[],replay=[],requests=[],expected=[];
+  for(const n of input.native){need(n&&idOk(n.id)&&int(n.row)&&n.row>=2&&n.row<=g.orderLast&&!native.has(String(n.id))&&!rows.has(n.row)&&num(n.created)&&num(n.w)&&num(n.v),'NATIVE_STATE');native.set(String(n.id),n);rows.add(n.row);}
+  const prior=new Map();
+  for(const e of input.priorEvents||[]){const k=eventKey(e);need(!prior.has(k),'HISTORY_DUP');prior.set(k,e);}
+  for(const o of input.observations){
+    const id=String(o.id||''),s=String(o.seller||''),w=String(o.wb||'');
+    need(idOk(id)&&!seen.has(id)&&own(SELLER,s)&&own(WB,w)&&num(o.created)&&num(o.observed)&&o.observed>=o.created,'OBSERVATION');seen.add(id);
+    const n=native.get(id),h=human(s,w),src=String(o.source||'');
+    need(['GITHUB_WB_FBS','WB_STATUS_API_OBSERVED'].includes(src),'SOURCE');
+    if(n){
+      need(same(n.created,o.created)&&(!o.article||same(n.article,o.article)),'NATIVE_ID_DATE');
+      if(TERMINAL.has(n.wb)&&!TERMINAL.has(w))throw Error('FBS_LEGACY_ATOMIC_TERMINAL_REGRESSION');
+      const changed=n.seller!==s||n.wb!==w;
+      if(o.observed<n.w-1e-8)throw Error('FBS_LEGACY_ATOMIC_STALE');
+      if(same(o.observed,n.w)){
+        need(!changed,'SAME_TIMESTAMP_CONFLICT');
+        if(o.expectedPrior){
+          const e=[o.observed,id,String(n.article||''),o.created,o.expectedPrior.seller,s,o.expectedPrior.wb,w,'','СМЕНА СТАТУСА',description(h,src),src];
+          need(prior.has(eventKey(e))&&e.every((v,i)=>same(v,prior.get(eventKey(e))[i])),'REPLAY_EVENT_MISSING');
+        }
+        replay.push(id);continue;
+      }
+      if(!changed){unchanged.push(id);continue;}
+      if(o.expectedPrior)need(o.expectedPrior.seller===n.seller&&o.expectedPrior.wb===n.wb,'PRIOR_STATE');
+      const event=[o.observed,id,String(n.article||''),o.created,n.seller,s,n.wb,w,'','СМЕНА СТАТУСА',description(h,src),src];
+      need(!prior.has(eventKey(event)),'PREEXISTING_EVENT_WITH_OLD_STATE');
+      updates.push({row:n.row,id,seller:s,wb:w,human:h,stamp:o.observed});events.push(event);
+      expected.push({row:n.row,id,seller:s,wb:w,human:h,v:o.observed,w:o.observed,before:{id,seller:n.seller,wb:n.wb,human:n.human,v:n.v,w:n.w}});
+      continue;
+    }
+    need(src==='GITHUB_WB_FBS'&&o.absentProven===true&&Array.isArray(o.insertRow)&&o.insertRow.length===45,'INSERT_PROOF');
+    const r=o.insertRow.slice();
+    need(String(r[0])===id&&same(r[1],o.created)&&r[4]===s&&r[5]===w&&r[6]===h&&same(r[21],o.observed)&&same(r[22],o.observed)&&r[32]==='GITHUB_WB_FBS','INSERT_SCHEMA');
+    const row=g.orderLast+inserts.length+1,age=Math.max(0,Math.floor((o.observed-o.created)*1440));
+    const event=[o.observed,id,String(r[7]||''),o.created,'',s,'',w,age+' мин','СНИМОК СТАТУСА','Статус WB подтверждён при импорте из GitHub',src];
+    need(!prior.has(eventKey(event)),'INSERT_EVENT_PREEXISTS');
+    inserts.push(r);events.push(event);expected.push({row,id,seller:s,wb:w,human:h,v:o.observed,w:o.observed,insertRow:r,before:{absent:true}});
+  }
+  const orderGrowth=Math.max(0,g.orderLast+inserts.length-g.orderRows),historyGrowth=Math.max(0,g.historyLast+events.length-g.historyRows);
+  const added=orderGrowth*g.orderCols+historyGrowth*g.historyCols;
+  need(added===0||g.allocated+added+g.reserve<=g.cellLimit,'CAPACITY');
+  if(orderGrowth)requests.push({appendDimension:{sheetId:g.orderSheet,dimension:'ROWS',length:orderGrowth}});
+  if(historyGrowth)requests.push({appendDimension:{sheetId:g.historySheet,dimension:'ROWS',length:historyGrowth}});
+  // Contiguous state segments; no non-target manual columns.
+  updates.sort((a,b)=>a.row-b.row);let segments=[];
+  for(const p of updates){const a=segments[segments.length-1];if(a&&a[a.length-1].row+1===p.row)a.push(p);else segments.push([p]);}
+  for(const a of segments){requests.push(cells(g.orderSheet,a[0].row,5,a.map(x=>[x.seller,x.wb,x.human])));requests.push(cells(g.orderSheet,a[0].row,22,a.map(x=>[x.stamp,x.stamp])));}
+  if(inserts.length)requests.push(cells(g.orderSheet,g.orderLast+1,1,inserts));
+  if(events.length)requests.push(cells(g.historySheet,g.historyLast+1,1,events));
+  const keys=events.map(eventKey);need(new Set(keys).size===keys.length,'EVENT_DUP');
+  need(requests.length<=2*input.observations.length+4,'REQUEST_BOUND');
+  return {mode:'DRY_ONLY',client:input.client,requests,expected,events,historyStart:g.historyLast+1,historyEnd:g.historyLast+events.length,
+    stats:{observed:seen.size,changed:updates.length,inserted:inserts.length,unchanged:unchanged.length,replay:replay.length,events:events.length,
+      segments:segments.length,subrequests:requests.length,nativeBatchCalls:requests.length?1:0,addedCells:added,projected:g.allocated+added}};
+}
+function verify(plan,actual){
+  need(plan&&plan.mode==='DRY_ONLY'&&actual&&Array.isArray(actual.state)&&Array.isArray(actual.history),'READBACK_SCOPE');
+  const rows=new Map(actual.state.map(x=>[x.row,x]));need(rows.size===actual.state.length,'READBACK_DUP_ROW');
+  for(const e of plan.expected){const r=rows.get(e.row);need(r&&String(r.id)===e.id&&r.seller===e.seller&&r.wb===e.wb&&r.human===e.human&&same(r.v,e.v)&&same(r.w,e.w),'READBACK_STATE');
+    if(e.insertRow)need(Array.isArray(r.insertRow)&&e.insertRow.every((x,i)=>same(x,r.insertRow[i])),'READBACK_INSERT');}
+  const index=new Map();for(const e of actual.history){const k=eventKey(e),a=index.get(k)||[];a.push(e);index.set(k,a);}
+  for(const e of plan.events){const a=index.get(eventKey(e))||[];need(a.length===1&&e.every((v,i)=>same(v,a[0][i])),'READBACK_HISTORY');}
+  return {ok:true,state:plan.expected.length,history:plan.events.length};
+}
+// Ambiguous transport result: only exact native readback may identify whether
+// the atomic batch committed. A caller must hold the same verified writer lease
+// and re-read exact target ranges/tails before any separately approved retry.
+function classifyAmbiguous(plan,actual){
+  if(!plan.requests.length)return 'NO_WRITE_REQUIRED';
+  if(!actual||actual.sameLease!==true||actual.nativeSnapshotStable!==true)return 'AMBIGUOUS_HALT';
+  try{verify(plan,actual);return 'COMMITTED_VERIFIED';}catch(e){}
+  if(!Array.isArray(actual.state)||!Array.isArray(actual.history))return 'AMBIGUOUS_HALT';
+  const rows=new Map(actual.state.map(r=>[r.row,r]));if(rows.size!==actual.state.length)return 'AMBIGUOUS_HALT';
+  const keys=new Set(actual.history.map(eventKey));
+  if(plan.events.some(e=>keys.has(eventKey(e))))return 'AMBIGUOUS_HALT';
+  for(const e of plan.expected){
+    const r=rows.get(e.row),b=e.before;
+    if(b.absent){if(!r||r.blankVerified!==true||r.id)return 'AMBIGUOUS_HALT';continue;}
+    if(!r||String(r.id)!==b.id||r.seller!==b.seller||r.wb!==b.wb||!same(r.human,b.human)||!same(r.v,b.v)||!same(r.w,b.w))return 'AMBIGUOUS_HALT';
+  }
+  return 'NOT_COMMITTED_VERIFIED';
+}
+// No blind timeout retry: caller must reconcile actual state AND history first.
+// Start conservatively, increase only following measured successful isolated
+// readback; provider response time is not inferred from dry plan.
+function nextBatchSize(previous,measurements){
+  need(Number.isInteger(previous)&&previous>=5&&previous<=50&&Array.isArray(measurements),'BATCH_TELEMETRY');
+  if(measurements.some(x=>!x||x.ok!==true||!Number.isFinite(x.elapsedMs)||x.elapsedMs>=180000))return Math.max(5,Math.floor(previous/2));
+  if(measurements.length<3)return previous;
+  const recent=measurements.slice(-3);if(recent.every(x=>x.elapsedMs<=60000))return Math.min(50,previous+5);
+  return previous;
+}
+return {build,verify,classifyAmbiguous,nextBatchSize,eventKey};
+
+}
+const FBS_LEGACY_ATOMIC_CANARY_PROP_V1='FBS_LEGACY_ATOMIC_CANARY_V1';
+function fbsLegacyAtomicCanaryClaimV1_(body,props,leaseToken){
+  if(!body)return null;
+  var c,raw=props.getProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1)||'';try{c=JSON.parse(raw||'null');}catch(e){if(body.client==='SANYCH')throw Error('FBS_ATOMIC_CANARY_PRIVATE_CONFIG');}
+  if(body.atomicCanary===undefined){if(body.client==='SANYCH'&&c&&['RUNNING','CANONICAL_VERIFIED','HALT'].includes(c.state))throw Error('FBS_ATOMIC_CANARY_RECONCILIATION_REQUIRED');return null;}
+  var b=body.atomicCanary;
+  if(body.client!=='SANYCH'||!b||b.schema!=='FBS_LEGACY_ATOMIC_CANARY_V1'||b.event!=='schedule'||b.batchIndex!==0||!/^[0-9]+$/.test(String(b.runId||''))||
+    !/^[A-Za-z0-9_-]{24,100}$/.test(String(b.grant||''))||!Array.isArray(body.orders)||body.orders.length<1||body.orders.length>10||
+    !c||c.schema!==b.schema||c.client!=='SANYCH'||c.book!==FBS_STATUS_POLL_BOOKS.SANYCH||c.grant!==b.grant)throw Error('FBS_ATOMIC_CANARY_SCOPE');
+  if(c.state==='DONE'){
+    if(String(c.runId)===String(b.runId))throw Error('FBS_ATOMIC_CANARY_REPLAY_BLOCKED');
+    return null; // Later ordinary scheduled runs remain legacy.
+  }
+  if(c.state!=='ARMED'||!Number.isFinite(Number(c.expiresAt))||Number(c.expiresAt)<=Date.now()||Number(c.expiresAt)>Date.now()+86400000)throw Error('FBS_ATOMIC_CANARY_NOT_ARMED');
+  var lease;try{lease=JSON.parse(props.getProperty('GITHUB_FBS_INGEST_LEASE_SANYCH')||'null');}catch(e){}
+  if(!lease||lease.token!==leaseToken||Number(lease.expiresAt)<=Date.now())throw Error('FBS_ATOMIC_CANARY_LEASE');
+  c.state='RUNNING';c.runId=String(b.runId);c.claimedAt=Date.now();
+  props.setProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1,JSON.stringify(c));
+  return {grant:b.grant,runId:String(b.runId),leaseToken:leaseToken,startedAt:Date.now()};
+}
+function fbsLegacyAtomicCanaryStateV1_(ctx,state,metrics){
+  if(!ctx)return;
+  var p=PropertiesService.getScriptProperties(),c=JSON.parse(p.getProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1)||'null');
+  if(!c||c.grant!==ctx.grant||String(c.runId)!==ctx.runId||!['RUNNING','CANONICAL_VERIFIED'].includes(c.state))throw Error('FBS_ATOMIC_CANARY_STATE');
+  c.state=state;c.checkedAt=Date.now();
+  if(metrics)c.metrics={changed:Number(metrics.changed||0),inserted:Number(metrics.inserted||0),events:Number(metrics.events||0),elapsedMs:Date.now()-ctx.startedAt};
+  p.setProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1,JSON.stringify(c));
+}
+function fbsLegacyAtomicCanaryApplyV1_(ctx,id,parsed,byId,last,insert,legacyEvents,serial,n,mark){
+  if(!ctx||id!==FBS_STATUS_POLL_BOOKS.SANYCH)throw Error('FBS_ATOMIC_CANARY_SCOPE');
+  var props=PropertiesService.getScriptProperties(),planner=fbsLegacyAtomicPlannerV1_();
+  function leaseProof(){
+    var lease=JSON.parse(props.getProperty('GITHUB_FBS_INGEST_LEASE_SANYCH')||'null');
+    if(!lease||lease.token!==ctx.leaseToken||Number(lease.expiresAt)<Date.now()+60000||Date.now()-ctx.startedAt>=180000)throw Error('FBS_ATOMIC_CANARY_LEASE_OR_BUDGET');
+  }
+  function meta(){
+    var m=Sheets.Spreadsheets.get(id,{fields:'spreadsheetId,properties(timeZone),sheets(properties(sheetId,title,gridProperties))'}),cap=fbsCapacityFromMeta_('SANYCH',id,m);
+    var a=m.sheets.map(x=>x.properties),o=a.find(x=>x.title==='📦 FBS Заказы'),h=a.find(x=>x.title==='🕘 История статусов');
+    return {cap,o,h};
+  }
+  function ranges(a){return Sheets.Spreadsheets.Values.batchGet(id,{ranges:a,valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'}).valueRanges||[];}
+  function same(a,b){return typeof a==='number'&&typeof b==='number'?Math.abs(a-b)<1e-8:String(a??'')===String(b??'');}
+  leaseProof();var g=meta();
+  // First actual canary only supports fully occupied exact final grid rows.
+  // Never guess a blank tail or overwrite protected/native formulas.
+  if(last!==g.cap.orderRows)throw Error('FBS_ATOMIC_CANARY_ORDER_TAIL');
+  var idx=ranges(["'📦 FBS Заказы'!A2:A"+g.cap.orderRows,"'🕘 История статусов'!A"+g.cap.historyRows+":L"+g.cap.historyRows]);
+  if(idx.length!==2)throw Error('FBS_ATOMIC_CANARY_INDEX');
+  var ids=new Map(),rows=idx[0].values||[],historyTail=(idx[1].values||[])[0]||[];
+  rows.forEach((v,i)=>{var key=String((v||[])[0]||'');if(!/^\d{6,20}$/.test(key))return;if(ids.has(key))throw Error('FBS_ATOMIC_CANARY_DUP_ID');ids.set(key,i+2);});
+  if(!/^\d{6,20}$/.test(String((rows[g.cap.orderRows-2]||[])[0]||''))||!/^\d{6,20}$/.test(String(historyTail[1]||'')))throw Error('FBS_ATOMIC_CANARY_TAIL');
+  var existing=parsed.filter(r=>ids.has(r.id));
+  var a=existing.flatMap(r=>{var row=ids.get(r.id);if(Number(byId[r.id])!==row)throw Error('FBS_ATOMIC_CANARY_ROW_HINT');return ["'📦 FBS Заказы'!A"+row+":H"+row,"'📦 FBS Заказы'!V"+row+":W"+row];});
+  var got=a.length?ranges(a):[];if(got.length!==a.length)throw Error('FBS_ATOMIC_CANARY_STATE_READ');
+  var native=existing.map((r,i)=>{var x=(got[2*i].values||[])[0]||[],t=(got[2*i+1].values||[])[0]||[];
+    if(String(x[0])!==r.id)throw Error('FBS_ATOMIC_CANARY_ID_READ');
+    return {id:r.id,row:ids.get(r.id),created:x[1],seller:x[4],wb:x[5],human:x[6],article:x[7],v:t[0],w:t[1]};});
+  var newRows=new Map(insert.map(r=>[String(r[0]),r.map(serial)]));
+  var observed=serial(n),obs=parsed.map(r=>({id:r.id,created:serial(r.created),seller:r.seller,wb:r.wb,article:String(r.source.article||''),observed:observed,
+    source:'GITHUB_WB_FBS',absentProven:!ids.has(r.id),insertRow:newRows.get(r.id)}));
+  var plan=planner.build({mode:'DRY_ONLY',client:'SANYCH',grid:{allocated:g.cap.allocated,orderSheet:g.o.sheetId,historySheet:g.h.sheetId,orderRows:g.cap.orderRows,orderCols:g.cap.orderCols,
+    orderLast:g.cap.orderRows,historyRows:g.cap.historyRows,historyCols:g.cap.historyCols,historyLast:g.cap.historyRows,cellLimit:FBS_CAPACITY_CELL_LIMIT_V1,reserve:0,
+    orderTailExact:true,historyTailExact:true,idIndexUnique:true},native:native,observations:obs,priorEvents:[]});
+  // Exact legacy semantic parity, not a second source or a reconstructed event.
+  var expected=legacyEvents.map(r=>r.map(serial)),eventMap=new Map(expected.map(r=>[planner.eventKey(r),r]));
+  if(plan.stats.events!==expected.length||plan.stats.events<1||plan.stats.inserted!==insert.length||eventMap.size!==expected.length||
+    !plan.events.every(r=>{var x=eventMap.get(planner.eventKey(r));return x&&r.every((v,i)=>same(v,x[i]));}))throw Error('FBS_ATOMIC_CANARY_LEGACY_PARITY');
+  function liveBefore(){
+    leaseProof();var q=meta();if(q.cap.allocated!==g.cap.allocated||q.cap.orderRows!==g.cap.orderRows||q.cap.historyRows!==g.cap.historyRows)throw Error('FBS_ATOMIC_CANARY_GRID_CHANGED');
+    var r=ranges(a.concat(["'🕘 История статусов'!A"+g.cap.historyRows+":L"+g.cap.historyRows,"'📦 FBS Заказы'!A"+g.cap.orderRows+":A"+g.cap.orderRows]));
+    if(r.length!==a.length+2||JSON.stringify(r.slice(0,a.length).map(x=>x.values||[]))!==JSON.stringify(got.map(x=>x.values||[]))||
+      JSON.stringify((r[a.length].values||[])[0]||[])!==JSON.stringify(historyTail)||String(((r[a.length+1].values||[])[0]||[])[0])!==String((rows[g.cap.orderRows-2]||[])[0]))throw Error('FBS_ATOMIC_CANARY_STATE_CHANGED');
+  }
+  function readAfter(){
+    leaseProof();var q=meta(),state=[],history=[];
+    if(q.cap.orderRows===g.cap.orderRows+plan.stats.inserted&&q.cap.historyRows===g.cap.historyRows+plan.stats.events){
+      var rr=plan.expected.flatMap(e=>["'📦 FBS Заказы'!A"+e.row+":"+(e.insertRow?"AS":"H")+e.row,"'📦 FBS Заказы'!V"+e.row+":W"+e.row]);
+      var v=ranges(rr.concat(["'🕘 История статусов'!A"+plan.historyStart+":L"+plan.historyEnd]));if(v.length!==rr.length+1)throw Error('FBS_ATOMIC_CANARY_READBACK_SCOPE');
+      state=plan.expected.map((e,i)=>{var row=(v[i*2].values||[])[0]||[],t=(v[i*2+1].values||[])[0]||[];return {row:e.row,id:String(row[0]),seller:row[4],wb:row[5],human:row[6],v:t[0],w:t[1],insertRow:e.insertRow?row:null};});
+      history=v[v.length-1].values||[];
+      planner.verify(plan,{state,history});
+      return true;
+    }
+    // Never replay or take legacy fallback after any uncertain transport.
+    throw Error('FBS_ATOMIC_CANARY_NATIVE_UNCERTAIN');
+  }
+  liveBefore();mark('ATOMIC_CANARY_WRITE_START');
+  var writeError=false;try{Sheets.Spreadsheets.batchUpdate({requests:plan.requests},id);}catch(e){writeError=true;}
+  try{readAfter();}catch(e){throw Error(writeError?'FBS_ATOMIC_CANARY_AMBIGUOUS_HALT':'FBS_ATOMIC_CANARY_READBACK_HALT');}
+  mark('ATOMIC_CANARY_READBACK_PASS');
+  return {ok:true,client:'SANYCH',received:parsed.length,inserted:plan.stats.inserted,existing:parsed.length-plan.stats.inserted,changed:plan.stats.changed,
+    unchanged:plan.stats.unchanged,events:plan.stats.events,latestWorkbookOrderRows:last-1+plan.stats.inserted,checkedAt:n.toISOString(),
+    atomic_canary:true,atomic_native_batches:1,atomic_subrequests:plan.stats.subrequests,state_readback:true,history_readback:true};
+}
+// END FBS_LEGACY_ATOMIC_CANARY_DORMANT_V1
+
+function sellmonitorGithubFbsIngestBatchV1Core_(body, mark, atomicCanaryContext) {
   mark = typeof mark === 'function' ? mark : function() {};
   var stores={
     SANYCH:'1v0qt-thJDOw3tLFdZVGhdXJdBM8rDPRz9mHlcHmuuyM',
@@ -9777,6 +10001,7 @@ function sellmonitorGithubFbsIngestBatchV1Core_(body, mark) {
     // the first mutation. A full history ledger must never cause a silent loss
     // of status events after an otherwise successful state write.
     fbsCapacityRequire_(client,spreadsheetId,insert.length,events.length,true);
+    if(atomicCanaryContext)return fbsLegacyAtomicCanaryApplyV1_(atomicCanaryContext,spreadsheetId,parsed,byId,last,insert,events,fbsLocalSerial_,n,mark);
     if(patch.length&&last>1){
       patch.sort(function(a,b){return a-b;});
       var segments=[],segmentStart=patch[0],segmentEnd=patch[0];
