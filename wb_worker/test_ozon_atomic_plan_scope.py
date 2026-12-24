@@ -90,4 +90,48 @@ class Guard(unittest.TestCase):
         self.assertIn('for cabinet, label, client_var, key_var in (stores if schema_probe_requested and not atomic_plan_only else []):',WF)
         self.assertLess(WF.index("Never enter normal orders or accrual publication."),WF.index('published = {}'))
         self.assertIn('cron: "13 * * * *"',WF);self.assertIn('cron: "43 * * * *"',WF)
+
+class OptionalSchemaDiagnostics(unittest.TestCase):
+    def setUp(self):
+        self.guard = compile_node(next(n for n in main.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="schema_probe_requested" for t in n.targets)))
+        self.loops = [compile_node(n) for n in main.body if isinstance(n,ast.For) and "schema_probe_requested" in ast.unparse(n.iter)]
+        self.assertEqual(len(self.loops),2)
+
+    def test_exact_environment_fence(self):
+        for atomic, requested, attempt, expected in [(False,"","0",False),(False,"false","0",False),(False,"true","0",True),(False,"true","1",False),(True,"true","0",False)]:
+            ns={"os":os,"atomic_plan_only":atomic}
+            with patch.dict(os.environ,{"SCHEMA_PROBE_REQUEST":requested,"RESUME_ATTEMPT":attempt},clear=True):
+                exec(self.guard,ns)
+            self.assertEqual(ns["schema_probe_requested"],expected)
+        self.assertIn("SCHEMA_PROBE_REQUEST: ${{ github.event_name == 'workflow_dispatch' && inputs.schema_probe == true && inputs.resume_attempt == '0' && (inputs.resume_store == 'ДОМ' || inputs.resume_store == 'Хозяюшка') }}",WF)
+        self.assertIn("type: boolean\n        required: false\n        default: false",WF)
+
+    def test_actual_diagnostic_loops_skip_every_source_call_by_default(self):
+        # Deliberately omit credentials and source function; any loop entry fails.
+        ns={"stores":[("1","DOM","SYNTH_CID","SYNTH_KEY")],"target_cabinet":"1","atomic_plan_only":False,"schema_probe_requested":False}
+        for loop in self.loops:
+            exec(loop,ns)
+
+    def test_explicit_selected_cabinet_diagnostics_call_only_two_endpoints(self):
+        import datetime
+        calls=[]
+        def api_post(endpoint,body,headers):
+            calls.append(endpoint)
+            if endpoint.endswith("/by-day"):
+                return {"result":{"accruals":[],"last_id":""}}
+            return {"result":{"data":[]}}
+        ns={"stores":[("1","DOM","SYNTH_CID","SYNTH_KEY"),("2","OTHER","NO_SUCH_ID","NO_SUCH_KEY")],"target_cabinet":"1",
+            "atomic_plan_only":False,"schema_probe_requested":True,"finance_probe_day":"2026-10-31","api_context":{},"analytics_day":"2026-12-22",
+            "analytics_metrics":["revenue","ordered_units"],"os":os,"json":json,"api_post":api_post}
+        with patch.dict(os.environ,{"SYNTH_CID":"fake","SYNTH_KEY":"fake"},clear=True):
+            for loop in self.loops: exec(loop,ns)
+        self.assertEqual(calls,["/v1/finance/accrual/by-day","/v1/analytics/data"])
+
+    def test_actual_finance_and_order_collection_still_present(self):
+        # Diagnostic branch only, never the canonical daily accrual collector.
+        self.assertIn('for cabinet, label, client_var, key_var in finance_store_jobs:',WF)
+        self.assertIn('while day <= last_day:',WF)
+        self.assertIn('api_post("/v3/posting/fbo/list", {',WF)
+        self.assertIn('checkpoint("complete", target_store_name, "VERIFIED"',WF)
+
 if __name__=="__main__":unittest.main()
