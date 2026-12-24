@@ -180,13 +180,13 @@ jobs:
                   if name.endswith("sellmonitor_github_worker/patch_ozon_article_append.py") and "OZON_ARTICLE_APPEND_FAST_PATH_V1" in patch:
                       phase = "source"
                       touched.append(name)
-                  if name.endswith("sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs") and any(k in patch for k in ("SMC_OZON_SUMMARY", "sellmonitorGithubPublishOzon", "publish_ozon_summary_orders", "publish_ozon_api_finance", "sellmonitorGithubOzonChangedRows_")):
+                  if name.endswith("sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs") and any(k in patch for k in ("SMC_OZON_SUMMARY", "sellmonitorGithubPublishOzon", "publish_ozon_summary_orders", "publish_ozon_api_finance", "sellmonitorGithubOzonChangedRows_", "ozLightParse_", "ozLightProject_", "ozLightPublish_")):
                       phase = "source"
                       touched.append(name)
               worker_source_changed = any(
                   (
                       str(item.get("filename") or "").endswith("sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs")
-                      and any(k in str(item.get("patch") or "") for k in ("SMC_OZON_SUMMARY", "sellmonitorGithubPublishOzon", "publish_ozon_summary_orders", "publish_ozon_api_finance", "sellmonitorGithubOzonChangedRows_"))
+                      and any(k in str(item.get("patch") or "") for k in ("SMC_OZON_SUMMARY", "sellmonitorGithubPublishOzon", "publish_ozon_summary_orders", "publish_ozon_api_finance", "sellmonitorGithubOzonChangedRows_", "ozLightParse_", "ozLightProject_", "ozLightPublish_"))
                   )
                   or (
                       str(item.get("filename") or "").endswith("sellmonitor_github_worker/patch_ozon_article_append.py")
@@ -230,6 +230,7 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           import datetime, hashlib, json, os, time, urllib.error, urllib.request
+          from decimal import Decimal, InvalidOperation
           from zoneinfo import ZoneInfo
 
           MOSCOW = ZoneInfo("Europe/Moscow")
@@ -367,8 +368,40 @@ jobs:
                   store_pages = 0
                   store_postings = 0
                   duplicate_postings = 0
-                  seen_fbo_postings = {}
-                  seen_fbs_postings = {}
+                  # Same posting number across FBO/FBS is one posting, not two.
+                  seen_postings = {}
+                  def order_amount_minor(product, qty):
+                      # Proven schema: products[].price.amount (seller price), .currency RUB.
+                      # Current independent live sample has only qty=1; do not assume unit/line
+                      # semantics for multi-quantity rows. Quantities remain publishable.
+                      price = product.get("price")
+                      if qty != 1 or not isinstance(price, dict) or price.get("currency") != "RUB":
+                          return None
+                      raw = price.get("amount")
+                      if not isinstance(raw, str) or not raw or len(raw)>30:
+                          return None
+                      try:
+                          value = Decimal(raw)*100
+                          if not value.is_finite() or value < 0 or value != value.to_integral_value() or value > 9007199254740991:
+                              return None
+                          return int(value)
+                      except (InvalidOperation, ValueError, OverflowError):
+                          return None
+
+                  def register_product(product, cabinet, day, posting_number, order_id, offer, sku, title, qty):
+                      row_key = (cabinet, day, posting_number, order_id, offer, sku)
+                      row = records_by_key.setdefault(row_key, {"title":title,"qty":0,"priced_qty":0,"amount_minor":0})
+                      if row["title"] != title:
+                          raise RuntimeError("OZON_PRODUCT_TITLE_CHANGED_IN_POSTING")
+                      row["qty"] += qty
+                      amount = order_amount_minor(product, qty)
+                      if amount is not None:
+                          row["priced_qty"] += qty
+                          row["amount_minor"] += amount
+                          if row["amount_minor"] > 9007199254740991:
+                              # Amount uncertain, quantities remain valid.
+                              row["priced_qty"] = 0
+                              row["amount_minor"] = 0
 
                   def register_posting(flow, posting, timestamp, posting_number, order_id):
                       global duplicate_postings
@@ -376,12 +409,13 @@ jobs:
                       signature = json.dumps(
                           [timestamp, order_id, sorted([
                               [str(p.get("offer_id") or ""), str(p.get("sku") or ""),
-                               str(p.get("name") or ""), str(p.get("quantity") or "")]
+                               str(p.get("name") or ""), str(p.get("quantity") or ""),
+                               json.dumps(p.get("price"), sort_keys=True, ensure_ascii=False, separators=(",", ":"))]
                               for p in products if isinstance(p, dict)
                           ]) if isinstance(products, list) else None],
                           ensure_ascii=False, separators=(",", ":"),
                       )
-                      seen = seen_fbo_postings if flow == "FBO" else seen_fbs_postings
+                      seen = seen_postings
                       prior = seen.get(posting_number)
                       if prior is not None:
                           if prior != signature:
@@ -436,8 +470,7 @@ jobs:
                               qty = float(product.get("quantity") or 0)
                               if not offer or not sku or not title or not qty.is_integer() or qty <= 0:
                                   raise RuntimeError("OZON_FBO_PRODUCT_ID_OR_QUANTITY_MISSING:" + label)
-                              row_key = (cabinet, day, posting_number, order_id, offer, sku, title)
-                              records_by_key[row_key] = records_by_key.get(row_key, 0) + int(qty)
+                              register_product(product, cabinet, day, posting_number, order_id, offer, sku, title, int(qty))
                       if page_dates:
                           page_oldest, page_newest = min(page_dates), max(page_dates)
                           retained = sum(COVERAGE_FROM <= day <= coverage_to for day in page_dates)
@@ -495,8 +528,7 @@ jobs:
                               qty = float(product.get("quantity") or 0)
                               if not offer or not sku or not title or not qty.is_integer() or qty <= 0:
                                   raise RuntimeError("OZON_FBS_PRODUCT_ID_OR_QUANTITY_MISSING:" + label)
-                              row_key = (cabinet, day, posting_number, order_id, offer, sku, title)
-                              records_by_key[row_key] = records_by_key.get(row_key, 0) + int(qty)
+                              register_product(product, cabinet, day, posting_number, order_id, offer, sku, title, int(qty))
                       if page_dates:
                           page_oldest, page_newest = min(page_dates), max(page_dates)
                           retained = sum(COVERAGE_FROM <= day <= coverage_to for day in page_dates)
@@ -525,8 +557,11 @@ jobs:
                   raise RuntimeError("OZON_API_TARGET_CABINET_AND_NONEMPTY_HISTORY_REQUIRED:" + target_cabinet)
               records = [
                   {"cabinet": key[0], "day": key[1], "posting": key[2], "order": key[3],
-                   "offer": key[4], "sku": key[5], "title": key[6], "qty": qty}
-                  for key, qty in sorted(records_by_key.items())
+                   "offer": key[4], "sku": key[5], "title": row["title"], "qty": row["qty"],
+                   "currency": "RUB" if row["priced_qty"] == row["qty"] else "",
+                   "order_amount_minor": row["amount_minor"] if row["priced_qty"] == row["qty"] else None,
+                   "priced_qty": row["priced_qty"]}
+                  for key, row in sorted(records_by_key.items())
               ]
           else:
               records_by_key = {}
@@ -679,7 +714,7 @@ jobs:
               if isinstance(value, float) and value.is_integer():
                   return str(int(value))
               return str(value)
-          order_fields = ("cabinet", "day", "posting", "order", "offer", "sku", "title", "qty")
+          order_fields = ("cabinet", "day", "posting", "order", "offer", "sku", "title", "qty", "currency", "order_amount_minor", "priced_qty")
           order_source_keys = {}
           for cabinet, store_name in active_store_jobs:
               source_records = records_by_cabinet[cabinet]
@@ -687,13 +722,14 @@ jobs:
                   continue
               canonical_rows = sorted(
                   [[stable_source_value(record.get(field)) for field in order_fields] for record in source_records],
-                  key=lambda row: tuple(row[:6]),
+                  # Apps Script compares strings as UTF-16 code units; keep the SHA identical.
+                  key=lambda row: tuple(v.encode("utf-16-be", "surrogatepass") for v in row[:6]),
               )
               source_digest = hashlib.sha256(
                   json.dumps(canonical_rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
               ).hexdigest()
               order_source_keys[cabinet] = (
-                  "ozon-orders-v2|cabinet=" + cabinet + "|period=" + COVERAGE_FROM + ".." + coverage_to
+                  "ozon-orders-v3|cabinet=" + cabinet + "|period=" + COVERAGE_FROM + ".." + coverage_to
                   + "|sha256=" + source_digest
               )
           published = {}
@@ -701,7 +737,7 @@ jobs:
           for cabinet, store_name in active_store_jobs:
               store_records = records_by_cabinet[cabinet]
               if not store_records:
-                  request_key = "ozon-orders-v2-request|cabinet=" + cabinet + "|period=" + COVERAGE_FROM + ".." + coverage_to
+                  request_key = "ozon-orders-v3-request|cabinet=" + cabinet + "|period=" + COVERAGE_FROM + ".." + coverage_to
                   checkpoint("orders", store_name, "RETRY_REQUIRED", request_key, "source_readback=false", "повторить получение кабинета")
                   failures.append(store_name + ":EMPTY_COMPLETE_EXPORT")
                   print("STORE=" + store_name + " OK=false ERROR=EMPTY_COMPLETE_EXPORT", flush=True)
@@ -713,6 +749,7 @@ jobs:
                   "token": os.environ["WEBHOOK_SECRET"],
                   "action": "publish_ozon_api_orders",
                   "source": "ozon_seller_api",
+                  "order_schema_version": 3,
                   "complete": True,
                   "completed_accounts": [cabinet],
                   "target_cabinet": cabinet,
@@ -840,7 +877,7 @@ jobs:
               failed_store = ",".join(name for name in ("ДОМ", "Хозяюшка") if name in failed_names)
               failed_keys = [order_source_keys[cabinet] for cabinet, name in active_store_jobs if name in failed_names and cabinet in order_source_keys]
               if not failed_keys:
-                  failed_keys = ["ozon-orders-v2-request|cabinet=" + failed_store + "|period=" + COVERAGE_FROM + ".." + coverage_to]
+                  failed_keys = ["ozon-orders-v3-request|cabinet=" + failed_store + "|period=" + COVERAGE_FROM + ".." + coverage_to]
               checkpoint("orders", failed_store, "RETRY_REQUIRED", ";".join(failed_keys), "readback=false", "повторить только неподтверждённые кабинеты")
               raise SystemExit("OZON_API_STORE_PUBLISH_FAILED:" + json.dumps(failures, ensure_ascii=False)[:2400])
           if expected_order_stores - set(published):
