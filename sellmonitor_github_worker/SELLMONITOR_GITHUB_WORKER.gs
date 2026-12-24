@@ -4965,6 +4965,178 @@ function sellmonitorGithubPublishCampaignSettings_(body) {
           client_catalog:clientCatalog};
 }
 
+
+// WB_CAMPAIGN_V3_CANDIDATE_PROBE_V1_BEGIN — read-only private retention proof; no apply action.
+function wbCampaignCandidateProbeNeed_(ok,code){if(!ok)throw new Error('WB_CAMPAIGN_V3_'+code);}
+function wbCampaignCandidateProbeStamp_(v){
+  return v instanceof Date?v.getTime():typeof v==='string'&&v?Date.parse(v):NaN;
+}
+function wbCampaignCandidateProbeFields_(){
+  return ['alias','advert_id','nm_id','name','status','bid_type','payment_type','currency','placements','search_bid','recommendation_bid','combined_bid','updated_at','source','quality'];
+}
+function wbCampaignCandidateProbeKey_(ad,nm){return String(ad)+'|'+(nm==null?'campaign':String(nm));}
+function wbCampaignCandidateProbeBid_(v){return v==null||v===''?null:v;}
+function wbCampaignCandidateProbeCheck_(body,now,known,others,legacyRows,nativeRows){
+  var need=wbCampaignCandidateProbeNeed_, alias=String(body.alias||''),fields=wbCampaignCandidateProbeFields_(),
+      V2='WB /api/advert/v2/adverts',V3='WB /api/advert/v3/adverts',ACTIVE=[4,9,11],statuses=[4,7,9,11];
+  need(['ap','aa','yv'].indexOf(alias)>=0&&body.mode==='PROBE'&&body.source==='WB_CAMPAIGN_V3_CANDIDATE_V1','MODE');
+  var observed=Date.parse(String(body.observed_at||''));
+  need(isFinite(observed)&&observed<=now&&now-observed<=20*60000,'FRESHNESS');
+  function id(v){need(typeof v==='number'&&Number.isSafeInteger(v)&&v>0,'ID');return String(v);}
+  function array(v,max){need(Array.isArray(v)&&v.length<=max,'ARRAY');return v;}
+  var catalog=Object.create(null),listing=Object.create(null),v3=Object.create(null),rows=Object.create(null),campaigns=Object.create(null);
+  array(body.catalog,5000).forEach(function(v){var k=id(v);need(!catalog[k],'CATALOG_DUP');catalog[k]=true;});
+  var own=Object.keys(known),cat=Object.keys(catalog),matched=cat.filter(function(k){return !!known[k];});
+  need(own.length>0&&cat.length>0&&matched.length>=0.65*own.length&&matched.length>=0.65*cat.length,'ACCOUNT_SCOPE');
+  others.forEach(function(other){need(!cat.some(function(k){return !!other[k];}),'FOREIGN_CATALOG');});
+  array(body.listing,30000).forEach(function(r){
+    need(Array.isArray(r)&&r.length===2&&statuses.indexOf(r[1])>=0,'LISTING_ROW');
+    var k=id(r[0]);need(!listing[k],'LISTING_DUP');listing[k]={status:r[1]};
+  });
+  array(body.v3_campaigns,30000).forEach(function(r){
+    need(Array.isArray(r)&&r.length===3&&statuses.indexOf(r[1])>=0,'V3_EVIDENCE');
+    var k=id(r[0]),t=wbCampaignCandidateProbeStamp_(r[2]);
+    need(!v3[k]&&isFinite(t)&&t<=observed,'V3_TIMESTAMP');v3[k]={status:r[1],updated:t};
+  });
+  function canonical(r){
+    need(r&&typeof r==='object'&&!Array.isArray(r)&&Object.keys(r).length===fields.length&&fields.every(function(f){return Object.prototype.hasOwnProperty.call(r,f);})&&r.alias===alias,'ROW_SCHEMA');
+    var ad=id(r.advert_id),nm=r.nm_id==null?null:id(r.nm_id),key=wbCampaignCandidateProbeKey_(ad,nm),
+        ts=wbCampaignCandidateProbeStamp_(r.updated_at);
+    need(statuses.indexOf(r.status)>=0&&isFinite(ts)&&ts<=observed,'ROW_STATUS_TIME');
+    need(r.name==null||typeof r.name==='string'&&r.name.length<=500,'NAME');
+    need(['manual','unified'].indexOf(r.bid_type)>=0&&typeof r.payment_type==='string'&&r.payment_type.length>0&&typeof r.currency==='string'&&r.currency.length>0,'SEMANTIC');
+    var p=array(r.placements,2),seen=Object.create(null);
+    p.forEach(function(x){need(['search','recommendation','recommendations','combined'].indexOf(x)>=0&&!seen[x],'PLACEMENT');seen[x]=true;});
+    ['search_bid','recommendation_bid','combined_bid'].forEach(function(f){need(r[f]===null||typeof r[f]==='number'&&Number.isSafeInteger(r[f])&&r[f]>=0,'BID');});
+    if(nm===null)need(r.search_bid===null&&r.recommendation_bid===null&&r.combined_bid===null,'CAMPAIGN_BID');
+    if(r.source===V3){
+      need(r.quality==='FACT_CURRENT_CAMPAIGN_SKU_SETTINGS_V3'&&v3[ad]&&v3[ad].status===r.status&&v3[ad].updated===ts,'V3_PROVENANCE');
+      if(r.bid_type==='unified'){
+        need(p.length===1&&p[0]==='combined'&&r.search_bid===null&&r.recommendation_bid===null,'COMBINED');
+        if(nm!==null&&ACTIVE.indexOf(r.status)>=0)need(r.combined_bid!==null,'ACTIVE_BID');
+      }else{
+        need(p.length>0&&!seen.combined&&r.combined_bid===null,'MANUAL');
+        need(seen.search||r.search_bid===null,'DISABLED_BID');
+        need(seen.recommendation||seen.recommendations||r.recommendation_bid===null,'DISABLED_BID');
+        if(nm!==null&&ACTIVE.indexOf(r.status)>=0){
+          need(!seen.search||r.search_bid!==null,'ACTIVE_BID');
+          need(!(seen.recommendation||seen.recommendations)||r.recommendation_bid!==null,'ACTIVE_BID');
+        }
+      }
+      if(ACTIVE.indexOf(r.status)>=0){
+        need(listing[ad]&&listing[ad].status===r.status,'ACTIVE_STATUS');
+        if(nm!==null)need(catalog[nm],'ACTIVE_FOREIGN_SKU');
+      }
+    }else{
+      need(r.source===V2&&['MISSING_FROM_V3_HISTORICAL','STALE_V3_RETAIN_V2'].indexOf(r.quality)>=0,'RETAIN_PROVENANCE');
+      need(r.status===7&&r.combined_bid===null&&(!listing[ad]||listing[ad].status===7),'RETAIN_NOT_CLOSED');
+      if(r.quality==='STALE_V3_RETAIN_V2')
+        need(listing[ad]&&listing[ad].status===7&&v3[ad]&&v3[ad].status!==7&&v3[ad].updated<ts,'STALE_EVIDENCE');
+      else if(nm===null)need(!v3[ad],'MISSING_CAMPAIGN_EVIDENCE');
+    }
+    return {key:key,ad:ad,nm:nm,ts:ts,row:r};
+  }
+  array(body.rows,40000).forEach(function(r){
+    var z=canonical(r);need(!rows[z.key],'ROW_DUP');rows[z.key]=z;
+    if(z.nm===null)campaigns[z.ad]=z;
+  });
+  need(Object.keys(campaigns).length>0,'EMPTY');
+  var active=0,activePairs=Object.create(null);
+  Object.keys(rows).forEach(function(k){
+    var z=rows[k],head=campaigns[z.ad];need(!!head,'CAMPAIGN_HEAD');
+    if(z.nm!==null&&z.row.source===V3&&ACTIVE.indexOf(z.row.status)>=0){
+      need(head.row.source===V3&&head.row.status===z.row.status,'ACTIVE_HEAD');
+      activePairs[z.ad]=(activePairs[z.ad]||0)+1;
+    }
+  });
+  Object.keys(listing).forEach(function(ad){
+    if(ACTIVE.indexOf(listing[ad].status)<0)return;
+    active++;
+    var h=campaigns[ad];
+    need(h&&h.row.source===V3&&h.row.status===listing[ad].status&&activePairs[ad]>0,'ACTIVE_COVERAGE');
+  });
+  // Every observed v3 campaign has a current head or a dated retained completed head.
+  Object.keys(v3).forEach(function(ad){need(!!campaigns[ad],'V3_CAMPAIGN_MISSING');});
+  var legacy=Object.create(null),legacyCampaign=Object.create(null),legacyHistoricalOutside=0,legacyActiveOutside=0;
+  legacyRows.forEach(function(r){
+    if(String(r[0])!==alias)return;
+    var ad=id(r[1]),nm=id(r[2]),key=wbCampaignCandidateProbeKey_(ad,nm);
+    need(!legacy[key]&&r[14]===V2&&r[15]==='FACT_CURRENT_CAMPAIGN_SKU_SETTINGS','LEGACY_PROVENANCE');
+    legacy[key]=r;(legacyCampaign[ad]||(legacyCampaign[ad]=[])).push(r);
+    if(!rows[key]){
+      if(ACTIVE.indexOf(Number(r[4]))>=0)legacyActiveOutside++;
+      else legacyHistoricalOutside++;
+    }
+  });
+  function legacyEqual(z,r,withBid){
+    var x=z.row,p=x.placements;
+    return Number(r[4])===x.status&&String(r[3]||'')===String(x.name||'')&&String(r[5]||'')===x.bid_type&&String(r[6]||'')===x.payment_type&&String(r[7]||'')===x.currency&&
+      (r[10]===true)===(p.indexOf('search')>=0)&&(r[11]===true)===(p.indexOf('recommendations')>=0||p.indexOf('recommendation')>=0)&&
+      wbCampaignCandidateProbeStamp_(r[12])===z.ts&&(!withBid||
+        wbCampaignCandidateProbeBid_(r[8])===x.search_bid&&wbCampaignCandidateProbeBid_(r[9])===x.recommendation_bid);
+  }
+  var retained=0,retainedLegacyPass=0,retainedLegacyMissing=0,retainedLegacyMismatch=0;
+  Object.keys(rows).forEach(function(k){
+    var z=rows[k];if(z.row.source!==V2)return;retained++;
+    var baselines=z.nm===null?(legacyCampaign[z.ad]||[]):(legacy[k]?[legacy[k]]:[]);
+    if(!baselines.length)retainedLegacyMissing++;
+    else if(baselines.some(function(r){return legacyEqual(z,r,z.nm!==null);}))retainedLegacyPass++;
+    else retainedLegacyMismatch++;
+  });
+  // Candidate-sheet readback comparator, if independently present. Never create or update it here.
+  var nativePresent=nativeRows!==null,nativeMatches=0,nativeMismatch=0,nativeMissing=0,nativeOutside=0;
+  if(nativePresent){
+    var seen=Object.create(null);
+    nativeRows.forEach(function(r){
+      if(r.alias!==alias)return;
+      var k=wbCampaignCandidateProbeKey_(r.advert_id,r.nm_id);need(!seen[k],'NATIVE_DUP');seen[k]=true;
+      if(!rows[k]){nativeOutside++;return;}
+      var expected=rows[k].row;
+      if(fields.every(function(f){return JSON.stringify(r[f])===JSON.stringify(expected[f]);}))nativeMatches++;
+      else nativeMismatch++;
+    });
+    nativeMissing=Object.keys(rows).filter(function(k){return !seen[k];}).length;
+  }
+  return {ok:true,action:'wb_campaign_settings_v3_candidate_probe',alias:alias,probe:true,native_write:false,
+    catalog_count:cat.length,matched_catalog:matched.length,listing_campaigns:Object.keys(listing).length,active_campaigns:active,
+    candidate_rows:Object.keys(rows).length,retained_rows:retained,retained_legacy_pass:retainedLegacyPass,
+    retained_legacy_missing:retainedLegacyMissing,retained_legacy_mismatch:retainedLegacyMismatch,
+    legacy_historical_outside:legacyHistoricalOutside,legacy_active_outside:legacyActiveOutside,
+    native_present:nativePresent,native_matches:nativeMatches,native_mismatch:nativeMismatch,native_missing:nativeMissing,native_outside:nativeOutside,
+    retention_preflight_ready:retainedLegacyPass===retained&&legacyActiveOutside===0,
+    migration_ready:false};
+}
+function sellmonitorGithubWbCampaignCandidateProbe_(body){
+  var need=wbCampaignCandidateProbeNeed_,alias=String(body.alias||'');
+  need(['ap','aa','yv'].indexOf(alias)>=0,'ALIAS');
+  var stores=SMC_WB_INNER_SUMMARY_V1.stores,routes={ap:stores.sanych_wb.id,aa:stores.air_wb.id,yv:stores.hozyayushka_wb.id};
+  var known=wbCurrentOpsKnown_(SpreadsheetApp.openById(routes[alias]).getSheetByName('01_Дни')),
+      others=Object.keys(routes).filter(function(k){return k!==alias;}).map(function(k){
+        return wbCurrentOpsKnown_(SpreadsheetApp.openById(routes[k]).getSheetByName('01_Дни'));
+      });
+  var book=SpreadsheetApp.openById(SMC_WB_TRAFFIC.SPREADSHEET_ID),old=book.getSheetByName('19_AD_CAMPAIGN_SETTINGS'),
+      expectedOld=['store_id','advert_id','nmId','campaign_name','status','bid_type','payment_type','currency','search_bid_kopecks',
+                   'recommendation_bid_kopecks','search_placement','recommendation_placement','updated_at','observed_at','source','quality','loaded_at'];
+  var legacy=[];
+  if(old){
+    need(old.getLastRow()>=1&&JSON.stringify(old.getRange(1,1,1,expectedOld.length).getValues()[0])===JSON.stringify(expectedOld),'LEGACY_HEADER');
+    if(old.getLastRow()>1)legacy=old.getRange(2,1,old.getLastRow()-1,expectedOld.length).getValues();
+  }
+  var sh=book.getSheetByName('19_AD_CAMPAIGN_SETTINGS_V3_CANDIDATE'),native=null,fields=wbCampaignCandidateProbeFields_();
+  if(sh){
+    need(sh.getLastRow()>=1&&JSON.stringify(sh.getRange(1,1,1,fields.length).getValues()[0])===JSON.stringify(fields),'NATIVE_HEADER');
+    native=[];
+    if(sh.getLastRow()>1)sh.getRange(2,1,sh.getLastRow()-1,fields.length).getValues().forEach(function(row){
+      if(String(row[0])!==alias)return;
+      var r={};fields.forEach(function(f,i){r[f]=row[i]===''?null:row[i];});
+      try{r.placements=JSON.parse(String(r.placements));}catch(e){throw new Error('WB_CAMPAIGN_V3_NATIVE_PLACEMENTS');}
+      native.push(r);
+    });
+  }
+  return wbCampaignCandidateProbeCheck_(body,Date.now(),known,others,legacy,native);
+}
+// WB_CAMPAIGN_V3_CANDIDATE_PROBE_V1_END
+
 function sellmonitorGithubPublishAdClusters_(body) {
   body = body || {};
   var shop = String(body.cabinet || '').trim();
@@ -8643,6 +8815,10 @@ function doPost(e) {
 
     if (action === 'publish_search_positions') {
       return sellmonitorGithubWebJson_(sellmonitorGithubPublishRuntimeSearch_(body.cabinet || '', body.snapshot || {}));
+    }
+
+    if (action === 'wb_campaign_settings_v3_candidate_probe') {
+      return sellmonitorGithubWebJson_(sellmonitorGithubWbCampaignCandidateProbe_(body));
     }
 
     if (action === 'publish_campaign_settings') {
