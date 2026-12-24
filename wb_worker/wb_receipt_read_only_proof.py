@@ -22,9 +22,9 @@ def run(alias):
     token=os.environ.get(current.SHOPS[alias][1],"")
     if not token: raise RuntimeError("WB_RECEIPT_TOKEN_MISSING")
     mode=os.environ.get("WB_RECEIPT_PROOF_MODE","native")
-    if mode not in {"native","digest"}:raise RuntimeError("WB_RECEIPT_MODE")
+    if mode not in {"native","digest","digest_small"}:raise RuntimeError("WB_RECEIPT_MODE")
     print("WB_RECEIPT_READ_ONLY_STAGE="+json.dumps({"account":alias,"stage":"CATALOG_START","mode":mode}),flush=True)
-    if mode=="digest":
+    if mode in {"digest","digest_small"}:
         async def catalog_only():
             async with current.httpx.AsyncClient(timeout=current.httpx.Timeout(45,connect=15)) as client:
                 return await current.catalog_scope(client,token)
@@ -43,11 +43,12 @@ def run(alias):
             raise RuntimeError("WB_RECEIPT_ACCOUNT_PROBE")
         catalog={str(n) for n in source["catalog"]};matched=account["matched"]
     digest=hashlib.sha256(json.dumps(sorted(catalog),separators=(",",":")).encode()).hexdigest()
-    gate="PENDING_PRIVATE_CATALOG_DIGEST_MATCH" if mode=="digest" else "NATIVE_ACCOUNT_PROBE_PASS"
+    gate="PENDING_PRIVATE_CATALOG_DIGEST_MATCH" if mode in {"digest","digest_small"} else "NATIVE_ACCOUNT_PROBE_PASS"
     print("WB_RECEIPT_CATALOG_DIGEST="+json.dumps({"account":alias,"catalog_count":len(catalog),"catalog_sha256":digest,
         "observed_at":dt.datetime.now(dt.timezone.utc).isoformat(),"identity_gate":gate}),flush=True)
     identity={"known":catalog,"catalog":catalog,"scope_kind":"CATALOG_ONLY_PROOF","manifest_sha256":digest,"matched":matched}
-    print("WB_RECEIPT_READ_ONLY_STAGE="+json.dumps({"account":alias,"stage":"ORDER_FEED_START"}),flush=True)
+    limit={"ap":5000,"aa":2000,"yv":5000}[alias] if mode=="digest_small" else receipt.LIMIT
+    print("WB_RECEIPT_READ_ONLY_STAGE="+json.dumps({"account":alias,"stage":"ORDER_FEED_START","limit":limit}),flush=True)
     start,end=receipt.window(dt.datetime.now(dt.timezone.utc))
     n=0
     def page(body):
@@ -62,7 +63,7 @@ def run(alias):
             raise RuntimeError("WB_RECEIPT_HTTP_"+str(ex.code)) from None
         except (urllib.error.URLError,OSError,TimeoutError,ValueError):
             raise RuntimeError("WB_RECEIPT_NETWORK_OR_JSON") from None
-    data=receipt.collect_pages(page,alias,start,end,identity,page_observed=lambda value:print("WB_RECEIPT_PAGE_SCHEMA="+json.dumps({"account":alias,**value}),flush=True))
+    data=receipt.collect_pages(page,alias,start,end,identity,limit=limit,page_observed=lambda value:print("WB_RECEIPT_PAGE_SCHEMA="+json.dumps({"account":alias,**value}),flush=True))
     print("WB_RECEIPT_READ_ONLY_PROOF="+json.dumps({"account":alias,"native_account_match":matched,"identity_gate":gate,"catalog_sha256":digest,
         "verified_catalog":len(catalog),"complete":data["complete"],"pages":data["pages"],
         "source_rows":data["source_rows"],"linked_unique":data["linked_unique"],

@@ -1,0 +1,52 @@
+name: WB campaign v3 coverage read-only probe
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/campaign_v3_probe.py"
+      - "wb_worker/test_campaign_v3_probe.py"
+      - ".github/workflows/wb-campaign-v3-probe.yml"
+  push:
+    branches: [mainggg]
+    paths:
+      - ".github/workflows/wb-campaign-v3-probe.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wb-campaign-v3-probe-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'production' }}
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - run: python -m unittest discover -s wb_worker -p test_campaign_v3_probe.py
+  probe:
+    if: >-
+      github.repository == 'v88218429-netizen/zzzz' && github.ref == 'refs/heads/mainggg' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (contains(github.event.head_commit.message, '[wb-campaign-v3-readonly-probe]') || contains(github.event.head_commit.message, '[wb-campaign-v3-shape-probe]'))))
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - name: Own account read-only exact v2/v3 coverage, counts only
+        env:
+          WB_API_TOKEN_AP: ${{ secrets.WB_API_TOKEN_AP }}
+          WB_API_TOKEN_AA: ${{ secrets.WB_API_TOKEN_AA }}
+          WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
+        run: python wb_worker/campaign_v3_probe.py

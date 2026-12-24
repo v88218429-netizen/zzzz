@@ -1,0 +1,17 @@
+name: AP legacy axis recovery synthetic CI
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/wb-sellmonitor-finance-publish.yml'
+      - '.github/workflows/ap-legacy-axis-recovery-ci.yml'
+      - 'diagnostics/test_ap_legacy_axis_recovery.py'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run exact recovery AST with synthetic logs; no credentials or HTTP
+        run: python3 diagnostics/test_ap_legacy_axis_recovery.py
