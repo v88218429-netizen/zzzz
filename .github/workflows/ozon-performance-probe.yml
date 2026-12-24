@@ -15,8 +15,38 @@ permissions:
   actions: read
   contents: read
 jobs:
-  probe:
+  eligible:
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      run: ${{ steps.guard.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        if: ${{ github.event_name == 'workflow_run' }}
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Gate shared worker deploy by actual Ozon Performance change
+        id: guard
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != "workflow_run" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "OZON_PERFORMANCE_ELIGIBLE=scheduled_or_manual"
+          else
+            eligible="$(python3 ozon_performance_radar/deploy_guard.py --head HEAD)"
+            [[ "$eligible" == "true" || "$eligible" == "false" ]]
+            echo "run=$eligible" >> "$GITHUB_OUTPUT"
+            echo "OZON_PERFORMANCE_ELIGIBLE=$eligible"
+          fi
+  probe:
+    needs: eligible
+    if: ${{ needs.eligible.outputs.run == 'true' }}
     strategy:
       fail-fast: false
       matrix:
