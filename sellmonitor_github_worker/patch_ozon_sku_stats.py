@@ -15,6 +15,20 @@ marker = "OZON_SKU_ITEM_STATS_V1"
 fn_anchor = "function sellmonitorGithubPublishOzonPerformanceDaily_(body) {"
 route_anchor = "    if (action === 'publish_ozon_performance_daily') {"
 route_marker = "    if (action === 'publish_ozon_performance_sku_daily') {"
+# The compact Light receiver owns BOTH Performance actions. Preserve legacy
+# helper definitions for other existing routes, but never install the legacy
+# direct route when the authenticated scoped dispatcher already exists.
+light_route = """    if (action === 'publish_ozon_performance_daily' || action === 'publish_ozon_performance_sku_daily') {
+      return sellmonitorGithubWebJson_(ozPerfLightPublish_(body, action === 'publish_ozon_performance_sku_daily', action));
+    }"""
+light_marker = "// BEGIN OZON_LIGHT_PERFORMANCE_V1"
+light = light_marker in source
+if light:
+    auth_anchor = "    sellmonitorGithubWebAuth_(body.token || body.key, action);"
+    if (source.count(light_route) != 1 or source.count(auth_anchor) != 1
+            or source.index(light_route) <= source.index(auth_anchor)
+            or route_marker in source or route_anchor in source):
+        raise SystemExit("OZON_LIGHT_SKU_ROUTE_SCOPE_MISMATCH")
 
 function_text = r'''
 /* OZON_SKU_ITEM_STATS_V1 */
@@ -311,7 +325,7 @@ if marker not in source:
     if source.count(fn_anchor) != 1:
         raise SystemExit("OZON_SKU_FUNCTION_ANCHOR_MISMATCH")
     source = source.replace(fn_anchor, function_text + "\n\n" + fn_anchor, 1)
-if route_marker not in source:
+if not light and route_marker not in source:
     if source.count(route_anchor) != 1:
         raise SystemExit("OZON_SKU_ROUTE_ANCHOR_MISMATCH")
     route = """    if (action === 'publish_ozon_performance_sku_daily') {
@@ -320,7 +334,7 @@ if route_marker not in source:
 
 """
     source = source.replace(route_anchor, route + route_anchor, 1)
-if marker not in source or route_marker not in source:
+if marker not in source or (not light and route_marker not in source):
     raise SystemExit("OZON_SKU_PATCH_NOT_APPLIED")
 coverage_helper_text = r"""function sellmonitorGithubOzonSkuCoverageNote_(ss, erpStore) {
   var sh=ss.getSheetByName('23_Реклама_SKU_Сбор');
@@ -378,4 +392,4 @@ for old_text, new_text, expected_count, label in source_patches:
         raise SystemExit("OZON_SKU_SOURCE_PATCH_MISSING:" + label)
 
 path.write_text(source, encoding="utf-8")
-print("OZON_SKU_PATCH_OK: function and route ready")
+print("OZON_SKU_PATCH_OK: Light dispatcher retained; legacy route not installed" if light else "OZON_SKU_PATCH_OK: function and route ready")
