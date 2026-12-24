@@ -40,7 +40,7 @@ def simulate(log_by_store, missing_logs=()):
         return blob.getvalue()
     scope = dict(re=re, json=json, io=io, zipfile=zipfile, urllib=urllib, api_get=fake_get,
                  os=SimpleNamespace(environ={"RECOVERY_RUN_ID": "synthetic"}), repo="synthetic/example",
-                 recovery_wait=0, recovery_wait_reason="", last_failure="",
+                 recovery_wait=0, recovery_wait_reason="", last_failure="", recovery_stores=["all"], failed_stores=set(), phase_by_store={}, phase="summary",
                  print=lambda *a, **_: messages.append(" ".join(map(str, a))))
     exited = None
     try:
