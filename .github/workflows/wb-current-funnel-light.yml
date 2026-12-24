@@ -1,0 +1,89 @@
+name: WB current-day Light isolated probe
+
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/wb_current_funnel_light.py"
+      - "wb_worker/test_wb_current_funnel_light.py"
+      - ".github/workflows/wb-current-funnel-light.yml"
+      - "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
+      - "sellmonitor_github_worker/wb_current_ops.test.cjs"
+  push:
+    branches: [wb-current-funnel-light-safe]
+    paths:
+      - ".github/workflows/wb-current-funnel-light.yml"
+  workflow_run:
+    workflows: ["Sellmonitor GitHub worker deploy"]
+    types: [completed]
+    branches: [mainggg]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "probe is read-only; apply explicitly writes current Light only"
+        type: choice
+        options: [probe, apply]
+        required: true
+        default: probe
+  schedule:
+    - cron: "5,35 * * * *"
+
+permissions:
+  contents: read
+
+# Manual and recurring production share one lock, separate from historical WB.
+concurrency:
+  group: wb-current-funnel-light-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run') && 'production' || github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  offline:
+    # Gate default OFF. After a successful native probe and apply/readback,
+    # arm with repository variable or an explicit reviewed false->true code switch.
+    if: github.event_name != 'schedule' || vars.WB_CURRENT_LIGHT_PUBLISH == '1' || false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - run: python -m unittest discover -s wb_worker -p test_wb_current_funnel_light.py
+      - run: node --test sellmonitor_github_worker/wb_current_ops.test.cjs
+  probe:
+    if: >-
+      github.repository == 'v88218429-netizen/zzzz' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'mainggg') ||
+      (github.event_name == 'schedule' && github.ref == 'refs/heads/mainggg' &&
+      (vars.WB_CURRENT_LIGHT_PUBLISH == '1' || false)) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/wb-current-funnel-light-safe'))
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - name: Official current WB source; private Light scoped probe or verified apply
+        env:
+          WB_API_TOKEN_AP: ${{ secrets.WB_API_TOKEN_AP }}
+          WB_API_TOKEN_AA: ${{ secrets.WB_API_TOKEN_AA }}
+          WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
+          WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          SOURCE_ONLY: ${{ github.event_name == 'push' }}
+          APPLY: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'apply') }}
+        run: |
+          set -euo pipefail
+          args=()
+          [[ "$SOURCE_ONLY" != true ]] || args=(--source-only)
+          [[ "$APPLY" != true ]] || args=(--apply)
+          python wb_worker/wb_current_funnel_light.py "${args[@]}"
