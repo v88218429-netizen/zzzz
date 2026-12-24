@@ -1,0 +1,22 @@
+name: Ozon native freshness probe synthetic CI
+on:
+  pull_request:
+    paths:
+      - 'sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
+      - 'sellmonitor_github_worker/test_ozon_native_freshness_probe.cjs'
+      - '.github/workflows/ozon-native-freshness-probe-ci.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax and exact read-only route with synthetic native mock
+        run: |
+          node -e "new (require('node:vm').Script)(require('node:fs').readFileSync('sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs','utf8'))"
+          node --test sellmonitor_github_worker/test_ozon_native_freshness_probe.cjs
