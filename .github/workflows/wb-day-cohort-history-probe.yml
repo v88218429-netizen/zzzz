@@ -1,0 +1,49 @@
+name: WB original-order-date seven-day history sample
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/wb_day_cohort_history_probe.py"
+      - "wb_worker/test_wb_day_cohort_history_probe.py"
+      - ".github/workflows/wb-day-cohort-history-probe.yml"
+  push:
+    branches: [mainggg]
+    paths:
+      - ".github/workflows/wb-day-cohort-history-probe.yml"
+permissions:
+  contents: read
+concurrency:
+  group: wb-day-cohort-history-probe-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'production' }}
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - run: python -m unittest discover -s wb_worker -p test_wb_day_cohort_history_probe.py
+  probe:
+    if: >-
+      github.repository == 'v88218429-netizen/zzzz' && github.ref == 'refs/heads/mainggg' &&
+      github.event_name == 'push' && contains(github.event.head_commit.message, '[wb-day-cohort-history-readonly-probe]')
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - name: Own AIR and HZ only, single 20-SKU daily schema sample each
+        env:
+          WB_API_TOKEN_AA: ${{ secrets.WB_API_TOKEN_AA }}
+          WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
+        run: python wb_worker/wb_day_cohort_history_probe.py
