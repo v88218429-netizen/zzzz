@@ -5137,6 +5137,105 @@ function sellmonitorGithubWbCampaignCandidateProbe_(body){
 }
 // WB_CAMPAIGN_V3_CANDIDATE_PROBE_V1_END
 
+// WB_CAMPAIGN_V3_ARCHIVE_PLAN_PROBE_V1_BEGIN — private owner destination configured separately, no apply.
+function wbCampaignArchiveNeed_(ok,code){if(!ok)throw new Error('WB_CAMPAIGN_ARCHIVE_'+code);}
+function wbCampaignArchiveHeaders_(pair){
+  var h=['account','advert_id'];
+  if(pair)h.push('nm_id');
+  h=h.concat(['name','status','bid_type','payment_type','currency','placements_json']);
+  if(pair)h=h.concat(['search_bid_kopecks','recommendation_bid_kopecks','combined_bid_kopecks']);
+  return h.concat(['updated_at','source','quality','listing_status','v3_status','v3_updated_at','observed_at']);
+}
+function wbCampaignArchiveDestination_(){
+  var need=wbCampaignArchiveNeed_,id=PropertiesService.getScriptProperties().getProperty('WB_CAMPAIGN_V3_OWNER_ARCHIVE_BOOK_ID');
+  // No caller-supplied workbook ID; property is not installed or changed by any route here.
+  // Owner-only ACL is verified externally before the owner authorizes binding this property.
+  need(typeof id==='string'&&/^[A-Za-z0-9_-]{30,200}$/.test(id),'DESTINATION_NOT_CONFIGURED');
+  var book=SpreadsheetApp.openById(id);need(book.getId()===id,'DESTINATION_SCOPE');
+  var rows=[['schema_version','account','head_tab','sku_tab','mode'],
+    ['WB_CAMPAIGN_V3_ARCHIVE_V1','ap','AP_Кампании','AP_SKU','PROBE_ONLY'],
+    ['WB_CAMPAIGN_V3_ARCHIVE_V1','aa','AIR_Кампании','AIR_SKU','PROBE_ONLY'],
+    ['WB_CAMPAIGN_V3_ARCHIVE_V1','yv','HZ_Кампании','HZ_SKU','PROBE_ONLY']];
+  var mf=book.getSheetByName('Манифест');need(mf&&mf.getLastRow()===4&&JSON.stringify(mf.getRange(1,1,4,5).getValues())===JSON.stringify(rows),'MANIFEST');
+  var routes=Object.create(null),counts=[];
+  rows.slice(1).forEach(function(r){
+    var a=r[1],heads=book.getSheetByName(r[2]),pairs=book.getSheetByName(r[3]);
+    [heads,pairs].forEach(function(sh,i){
+      var h=wbCampaignArchiveHeaders_(i===1);
+      need(sh&&sh.getLastRow()>=1&&sh.getLastRow()<=30000&&sh.getMaxColumns()>=h.length&&
+        JSON.stringify(sh.getRange(1,1,1,h.length).getValues()[0])===JSON.stringify(h),'HEADER');
+    });
+    routes[a]={heads:heads,pairs:pairs};counts.push({alias:a,head_rows:heads.getLastRow()-1,sku_rows:pairs.getLastRow()-1});
+  });
+  return {routes:routes,counts:counts};
+}
+function wbCampaignArchivePlanRows_(body,pair,existing){
+  var need=wbCampaignArchiveNeed_,alias=body.alias,h=wbCampaignArchiveHeaders_(pair),idx=h.reduce(function(out,k,i){out[k]=i;return out;},{}),
+      stamp=String(body.observed_at),stampMs=Date.parse(stamp),listing=Object.create(null),v3=Object.create(null),expected=Object.create(null),history=Object.create(null),latest=Object.create(null);
+  body.listing.forEach(function(r){listing[String(r[0])]=r[1];});
+  body.v3_campaigns.forEach(function(r){v3[String(r[0])]=r.slice(1);});
+  function key(row){return [row[idx.account],row[idx.advert_id],pair?row[idx.nm_id]:'head'].join('|');}
+  function millis(v){return wbCampaignCandidateProbeStamp_(v);}
+  function blank(v){return v==null?'':v;}
+  var retained=0;
+  body.rows.forEach(function(r){
+    if((r.nm_id!==null)!==pair)return;
+    var a=String(r.advert_id),ev=v3[a]||[],row=[alias,r.advert_id];
+    if(pair)row.push(r.nm_id);
+    row=row.concat([blank(r.name),r.status,r.bid_type,r.payment_type,r.currency,JSON.stringify(r.placements)]);
+    if(pair)row=row.concat([blank(r.search_bid),blank(r.recommendation_bid),blank(r.combined_bid)]);
+    row=row.concat([r.updated_at,r.source,r.quality,blank(listing[a]),blank(ev[0]),blank(ev[1]),stamp]);
+    need(row.length===h.length&&!expected[key(row)],'DUP_PLAN');expected[key(row)]=row;
+    if(r.source==='WB /api/advert/v2/adverts')retained++;
+  });
+  var priorRows=0,priorOutside=0,snapshotMatches=0;
+  existing.forEach(function(r){
+    need(r.length===h.length&&r[idx.account]===alias,'HISTORY_SCOPE');
+    need(typeof r[idx.advert_id]==='number'&&Number.isSafeInteger(r[idx.advert_id])&&r[idx.advert_id]>0&&
+      (!pair||typeof r[idx.nm_id]==='number'&&Number.isSafeInteger(r[idx.nm_id])&&r[idx.nm_id]>0),'HISTORY_KEY');
+    var k=key(r),snap=millis(r[idx.observed_at]),updated=millis(r[idx.updated_at]);
+    need(isFinite(snap)&&isFinite(updated)&&updated<=snap&&snap<=stampMs,'HISTORY_TIME');
+    var full=k+'|'+snap;need(!history[full],'DUP_HISTORY');history[full]=true;priorRows++;
+    if(!expected[k])priorOutside++;
+    if(!latest[k]||latest[k].updated<updated||(latest[k].updated===updated&&latest[k].snap<snap))latest[k]={updated:updated,snap:snap,row:r};
+    if(snap===stampMs&&expected[k]){
+      need(r.every(function(v,i){return v===expected[k][i];}),'SAME_SNAPSHOT_MISMATCH');snapshotMatches++;
+    }
+  });
+  var newer=0,conflict=0;
+  Object.keys(expected).forEach(function(k){
+    var p=latest[k],r=expected[k],ts=millis(r[idx.updated_at]);
+    if(!p)return;
+    if(p.updated>ts){newer++;return;}
+    if(p.updated===ts){
+      var fields=['status','bid_type','payment_type','currency','placements_json'];
+      if(pair)fields=fields.concat(['search_bid_kopecks','recommendation_bid_kopecks','combined_bid_kopecks']);
+      if(fields.some(function(f){return p.row[idx[f]]!==r[idx[f]];}))conflict++;
+    }
+  });
+  return {planned:Object.keys(expected).length,retained:retained,prior_rows:priorRows,prior_outside:priorOutside,
+    exact_snapshot_matches:snapshotMatches,newer_existing:newer,same_timestamp_conflict:conflict};
+}
+function sellmonitorGithubWbCampaignArchiveDestinationProbe_(body){
+  wbCampaignArchiveNeed_(body&&body.action==='wb_campaign_v3_archive_destination_probe'&&body.mode==='PROBE'&&
+    Object.keys(body).every(function(k){return ['token','key','action','mode'].indexOf(k)>=0;}),'MODE');
+  var d=wbCampaignArchiveDestination_();
+  return {ok:true,action:body.action,probe:true,native_write:false,source_api:false,scope:d.counts};
+}
+function sellmonitorGithubWbCampaignArchivePlanProbe_(body){
+  wbCampaignArchiveNeed_(body&&body.action==='wb_campaign_v3_archive_plan_probe'&&body.mode==='PROBE','MODE');
+  // Reuse the full existing owner account/canonical status/listing validation and legacy readback.
+  var check=sellmonitorGithubWbCampaignCandidateProbe_(body),d=wbCampaignArchiveDestination_(),route=d.routes[body.alias];
+  wbCampaignArchiveNeed_(check.ok===true&&check.probe===true&&check.native_write===false&&route,'CANDIDATE_SCOPE');
+  function existing(sh,pair){var h=wbCampaignArchiveHeaders_(pair),n=sh.getLastRow();return n>1?sh.getRange(2,1,n-1,h.length).getValues():[];}
+  var heads=wbCampaignArchivePlanRows_(body,false,existing(route.heads,false)),pairs=wbCampaignArchivePlanRows_(body,true,existing(route.pairs,true));
+  return {ok:true,action:body.action,alias:body.alias,probe:true,native_write:false,source_capture_persisted:false,
+    heads:heads,pairs:pairs,legacy_retained_missing:check.retained_legacy_missing,legacy_retained_pass:check.retained_legacy_pass,
+    legacy_retained_mismatch:check.retained_legacy_mismatch,retention_preflight_ready:false,migration_ready:false};
+}
+// WB_CAMPAIGN_V3_ARCHIVE_PLAN_PROBE_V1_END
+
+
 function sellmonitorGithubPublishAdClusters_(body) {
   body = body || {};
   var shop = String(body.cabinet || '').trim();
@@ -8820,6 +8919,9 @@ function doPost(e) {
     if (action === 'publish_search_positions') {
       return sellmonitorGithubWebJson_(sellmonitorGithubPublishRuntimeSearch_(body.cabinet || '', body.snapshot || {}));
     }
+
+    if (action === 'wb_campaign_v3_archive_destination_probe') return sellmonitorGithubWebJson_(sellmonitorGithubWbCampaignArchiveDestinationProbe_(body));
+    if (action === 'wb_campaign_v3_archive_plan_probe') return sellmonitorGithubWebJson_(sellmonitorGithubWbCampaignArchivePlanProbe_(body));
 
     if (action === 'wb_campaign_settings_v3_candidate_probe') {
       return sellmonitorGithubWebJson_(sellmonitorGithubWbCampaignCandidateProbe_(body));
