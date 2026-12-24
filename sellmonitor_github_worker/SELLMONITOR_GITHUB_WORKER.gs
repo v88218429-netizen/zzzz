@@ -10230,14 +10230,49 @@ function wbCurrentOpsReadback_(actual,expected,dayAt) {
     wbCurrentOpsNeed_(i===dayAt?wbCurrentOpsDay_(actual[i])===wbCurrentOpsDay_(v):wbCurrentOpsEqual_(actual[i],v),'WB_CURRENT_READBACK_CELL');
   });
 }
+function wbCurrentOpsClaim_(alias) {
+  // Mirror the existing WB Inner and Ozon per-cabinet lease discipline.
+  // This action exclusively owns 00_Оперативный_срез and 119_WB_Текущий_API.
+  // Unrelated finance/FBS shared ScriptLock remains untouched.
+  var props=PropertiesService.getScriptProperties(), key='WB_CURRENT_OPS_LEASE_'+alias,
+      token=Utilities.getUuid(), claim=LockService.getUserLock();
+  wbCurrentOpsNeed_(claim.tryLock(5000),'WB_CURRENT_BUSY');
+  try {
+    var now=Date.now(), prior=null;
+    try{prior=JSON.parse(props.getProperty(key)||'null');}catch(ignored){}
+    wbCurrentOpsNeed_(!prior||Number(prior.expiresAt)<=now,'WB_CURRENT_BUSY');
+    props.setProperty(key,JSON.stringify({token:token,expiresAt:now+10*60*1000}));
+    return {key:key,token:token};
+  } finally {claim.releaseLock();}
+}
+function wbCurrentOpsRelease_(lease) {
+  if(!lease)return;
+  var release=LockService.getUserLock();
+  if(!release.tryLock(5000))return; // Expiring lease still prevents duplicate writes.
+  try {
+    var props=PropertiesService.getScriptProperties(), prior=null;
+    try{prior=JSON.parse(props.getProperty(lease.key)||'null');}catch(ignored){}
+    if(prior&&prior.token===lease.token)props.deleteProperty(lease.key);
+  } finally {release.releaseLock();}
+}
+function wbCurrentOpsViewGrowth_(current,need,cols,totalCells,rawGrowth) {
+  var hardCap=10000000, reserve=100000;
+  wbCurrentOpsNeed_(current>=1&&need>=1&&cols>=1&&totalCells>=0&&rawGrowth>=0,'WB_CURRENT_GRID_INPUT');
+  if(need<=current&&rawGrowth===0)return current;
+  var remaining=hardCap-reserve-totalCells-rawGrowth;
+  wbCurrentOpsNeed_(remaining>=0,'WB_CURRENT_GRID_LIMIT');
+  var max=current+Math.floor(remaining/cols);
+  wbCurrentOpsNeed_(max>=need,'WB_CURRENT_VIEW_CAPACITY_LIMIT');
+  return need<=current?current:Math.min(max,Math.max(need,current+500));
+}
 function sellmonitorGithubPublishWbCurrentOps_(body) {
   var current=new Date(), today=Utilities.formatDate(current,'Europe/Moscow','yyyy-MM-dd');
   var state=wbCurrentOpsPayload_(body,current.getTime(),today);
   // Same exact Light destinations as sellmonitorGithubWriteWbTrafficLiteTables_.
   var routes={ap:'1kdeQ-N80Ul0WvekuPxM1QS8FRz0I3g5eOpsgcK0g9Ls',aa:'1-j79hqo5cKfz72SVqWzgFTV4eJeaNH2W5RsPr1P4rNg',yv:'1H_UpoQa0ZsY3hnnS6R4cM2xXiqezFRYa0ZDLhVYfZbQ'};
-  var lock=null;
+  var lease=null;
   try {
-    if(!state.probe){lock=LockService.getScriptLock();wbCurrentOpsNeed_(lock.tryLock(1000),'WB_CURRENT_BUSY');}
+    if(!state.probe)lease=wbCurrentOpsClaim_(state.alias);
     var book=SpreadsheetApp.openById(routes[state.alias]);
     wbCurrentOpsNeed_(book.getId()===routes[state.alias],'WB_CURRENT_DESTINATION');
     var known=wbCurrentOpsKnown_(book.getSheetByName('01_Дни'));
@@ -10247,7 +10282,7 @@ function sellmonitorGithubPublishWbCurrentOps_(body) {
     wbCurrentOpsScope_(state,known,others);
     var view=book.getSheetByName('00_Оперативный_срез');
     wbCurrentOpsNeed_(view&&view.getLastRow()>=4,'WB_CURRENT_VIEW_MISSING');
-    var plan=wbCurrentOpsViewPlan_(view.getRange(1,1,view.getLastRow(),19).getValues(),state,known,view.getMaxRows());
+    var plan=wbCurrentOpsViewPlan_(view.getRange(1,1,view.getLastRow(),19).getValues(),state,known,Math.max(view.getMaxRows(),view.getLastRow()+state.count+1));
     var source=book.getSheetByName('119_WB_Текущий_API');
     var rawHeaders=['Дата','Кабинет','nmId','Артикул WB','Название WB','Заказы ВБ, шт','Заказы ВБ, ₽','Переходы','Корзины',
       'Последнее наблюдение МСК','Проверка МСК','Каталог цен ожидает SKU','Воронка вернула SKU','Свежие показатели','Есть в РНП','Покрытие','Источник'];
@@ -10272,6 +10307,12 @@ function sellmonitorGithubPublishWbCurrentOps_(body) {
       return {r:prev?prev.r:++rawLast,row:[state.day,state.alias,Number(k),names[0],names[1]].concat(metrics,
         [observedAt,state.stamp,!!state.catalog[k],!!state.observed[k],fresh,!!known[k],state.coverage,'WB_ANALYTICS_PRODUCTS_PERIOD_V1'])};
     });
+    var viewNeed=plan.work.reduce(function(n,w){return Math.max(n,w.r);},view.getLastRow()), viewRows=view.getMaxRows(),
+        rawGrowth=source?Math.max(0,rawLast-source.getMaxRows())*source.getMaxColumns():Math.max(1000,rawLast)*26;
+    if(viewNeed>viewRows||rawGrowth>0){
+      var totalCells=book.getSheets().reduce(function(total,sh){return total+sh.getMaxRows()*sh.getMaxColumns();},0);
+      viewRows=wbCurrentOpsViewGrowth_(viewRows,viewNeed,view.getMaxColumns(),totalCells,rawGrowth);
+    }
     function writeGroups(sheet,writes,col,project,dayAt) {
       var sorted=writes.slice().sort(function(a,b){return a.r-b.r;}), groups=[];
       sorted.forEach(function(w){
@@ -10287,6 +10328,9 @@ function sellmonitorGithubPublishWbCurrentOps_(body) {
       });
     }
     if(!state.probe){
+      var beforeWrite=new Date();
+      wbCurrentOpsNeed_(Utilities.formatDate(beforeWrite,'Europe/Moscow','yyyy-MM-dd')===state.day&&beforeWrite.getTime()-Date.parse(state.stamp)<=20*60*1000,'WB_CURRENT_STALE');
+      if(viewRows>view.getMaxRows())view.insertRowsAfter(view.getMaxRows(),viewRows-view.getMaxRows());
       if(!source){
         source=book.insertSheet('119_WB_Текущий_API');
         if(source.getMaxColumns()<rawHeaders.length)source.insertColumnsAfter(source.getMaxColumns(),rawHeaders.length-source.getMaxColumns());
@@ -10300,6 +10344,6 @@ function sellmonitorGithubPublishWbCurrentOps_(body) {
     }
     return {ok:true,action:'publish_wb_current_ops',alias:state.alias,day:state.day,observed_at:state.stamp,probe:state.probe,
       source_rows:state.count,requested:state.requested,matched:plan.matched,raw_rows:rawWrites.length,full:state.full,readback:!state.probe};
-  } finally {if(lock)try{lock.releaseLock();}catch(ignored){}}
+  } finally {try{wbCurrentOpsRelease_(lease);}catch(ignored){}}
 }
 // WB_CURRENT_OPS_V1_END
