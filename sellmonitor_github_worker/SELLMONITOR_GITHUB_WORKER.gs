@@ -11550,11 +11550,43 @@ function ozRcEqual_(actual,expected,stamp,ignoreStamp){
   var norm=(r,i)=>r[i]===undefined||r[i]===null?'':r[i];
   return actual.length===expected.length&&actual.every((r,i)=>expected[i].every((v,k)=>(ignoreStamp&&k===stamp)?typeof r[k]==='string'&&isFinite(Date.parse(r[k])):norm(r,k)===v));
 }
+// An explicit private owner-configured, one-time initial native scope. The
+// public dispatcher remains PROBE-only; this guard is defense-in-depth for
+// a later separately reviewed release. No workbook IDs or permits in source.
+const OZON_RC_INITIAL_GRANT_SCHEMA='OZON_RECEIPT_INITIAL_NATIVE_APPLY_V1';
+function ozRcInitialGrant_(p,b,meta,now){
+  var key='OZON_RC_INITIAL_APPLY_GRANT_'+p.c,props=PropertiesService.getScriptProperties(),g=null;
+  try{g=JSON.parse(props.getProperty(key)||'null');}catch(e){throw Error('OZON_RC_PRIVATE_MANIFEST_JSON');}
+  ozRcNeed_(g&&g.schema===OZON_RC_INITIAL_GRANT_SCHEMA&&g.cabinet===p.c&&g.book===p.cfg.id&&g.title===meta.properties.title
+    &&g.operation==='INITIAL_SOURCE_SNAPSHOT_ONLY'&&['AUTHORIZED','CONSUMED'].includes(g.state)
+    &&typeof g.permit_id==='string'&&/^[A-Za-z0-9_-]{20,100}$/.test(g.permit_id)
+    &&ozRcInt_(g.max_rows)&&g.max_rows>0&&g.max_rows<=1200,'PRIVATE_MANIFEST_SCOPE');
+  var issued=Date.parse(g.issued_at),expires=Date.parse(g.expires_at);
+  ozRcNeed_(isFinite(issued)&&isFinite(expires)&&issued<=now&&now<expires&&expires-issued<=30*60000,'PRIVATE_MANIFEST_EXPIRED');
+  if(p.mode==='COMPACT_LIVE')ozRcNeed_(b.initial_apply_permit_id===g.permit_id,'PRIVATE_MANIFEST_PERMIT');
+  if(g.state==='CONSUMED')ozRcNeed_(g.consumed_digest===p.digest,'PRIVATE_MANIFEST_CONSUMED');
+  return {key,props,g};
+}
+function ozRcInitialConsume_(grant,digest){
+  if(grant.g.state==='CONSUMED')return;
+  // Atomic native append followed by exact readback precedes consumption.
+  // If property write fails after native append, a retry can only validate
+  // the existing exact digest; a different initial snapshot is blocked.
+  var next={...grant.g,state:'CONSUMED',consumed_digest:digest,consumed_at:new Date().toISOString()};
+  grant.props.setProperty(grant.key,JSON.stringify(next));
+  ozRcNeed_(JSON.parse(grant.props.getProperty(grant.key)||'{}').consumed_digest===digest,'PRIVATE_MANIFEST_CONSUME_READBACK');
+}
+function ozRcNativePreflight_(p,meta,staged,newRows,cells){
+  var grid=(meta.sheets||[]).map(x=>[x.properties.sheetId,x.properties.title,x.properties.gridProperties.rowCount,x.properties.gridProperties.columnCount]).sort((a,b)=>a[0]-b[0]);
+  return sellmonitorGithubSha256Hex_(JSON.stringify([OZON_RC_INITIAL_GRANT_SCHEMA,p.c,p.cfg.id,meta.properties.title,p.digest,p.ts,grid,
+    staged.map(x=>[x.t.name,x.t.head,x.t.rows.length,x.values.length,x.sheet?x.sheet.sheetId:null]),newRows,cells]));
+}
 function ozRcPublish_(b){
   var p=ozRcParse_(b,Date.now());
   return sellmonitorGithubWithOzonSummaryLock_(p.c,'publish_ozon_receipt_cohort_aggregate',function(){
-    var meta=Sheets.Spreadsheets.get(p.cfg.id,{fields:'spreadsheetId,sheets(properties(sheetId,title,gridProperties))'});
-    ozRcNeed_(meta.spreadsheetId===p.cfg.id,'TARGET');
+    var meta=Sheets.Spreadsheets.get(p.cfg.id,{fields:'spreadsheetId,properties(title),sheets(properties(sheetId,title,gridProperties))'});
+    ozRcNeed_(meta.spreadsheetId===p.cfg.id&&meta.properties&&typeof meta.properties.title==='string'&&meta.properties.title.length>0,'TARGET');
+    var grant=p.mode==='COMPACT_LIVE'||b.request_initial_apply_preflight===true?ozRcInitialGrant_(p,b,meta,Date.now()):null;
     var props=new Map((meta.sheets||[]).map(x=>[x.properties.title,x.properties])),ids=new Set([...props.values()].map(x=>x.sheetId)),cells=[...props.values()].reduce((s,x)=>s+x.gridProperties.rowCount*x.gridProperties.columnCount,0);
     var staged=[],existingSnapshot=false,latest=0;
     p.specs.forEach(t=>{
@@ -11578,7 +11610,8 @@ function ozRcPublish_(b){
         var actual=x.values.slice(1).filter(r=>r[0]===p.digest);
         ozRcNeed_(ozRcEqual_(actual,x.t.rows,x.t.stamp,true),'IDEMPOTENT_READBACK');
       });
-      return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:p.mode==='PROBE',idempotent:true,readback:p.mode!=='PROBE',existing_readback_verified:true,new_rows:0,native_writes:0,source_digest:p.digest};
+      if(p.mode==='COMPACT_LIVE')ozRcInitialConsume_(grant,p.digest);
+      return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:p.mode==='PROBE',idempotent:true,readback:p.mode!=='PROBE',existing_readback_verified:true,new_rows:0,native_writes:0,source_digest:p.digest,initial_apply_possible:false};
     }
     ozRcNeed_(Date.parse(p.ts)>=latest,'STALE_SNAPSHOT');
     var requests=[],checks=[],newRows=0;
@@ -11606,13 +11639,22 @@ function ozRcPublish_(b){
     });
     ozRcNeed_(cells<=9900000,'GRID_LIMIT');
     ozRcNeed_(JSON.stringify(requests).length<=5*1024*1024,'NATIVE_REQUEST_LIMIT');
-    if(p.mode==='PROBE')return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:true,idempotent:false,readback:false,new_rows:newRows,native_writes:0,source_digest:p.digest};
+    var initial=staged.every(x=>!x.sheet),preflight=ozRcNativePreflight_(p,meta,staged,newRows,cells);
+    if(p.mode==='PROBE'){
+      if(grant)ozRcNeed_(grant.g.state==='AUTHORIZED'&&initial&&newRows<=grant.g.max_rows,'PRIVATE_MANIFEST_INITIAL_SCOPE');
+      return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:true,idempotent:false,readback:false,new_rows:newRows,native_writes:0,source_digest:p.digest,
+        initial_apply_possible:initial,preflight_sha256:preflight,authorized_private_preflight:!!grant,
+        ...(grant?{initial_apply_permit_id:grant.g.permit_id}:{}),planned_native_grid_cells:cells};
+    }
+    ozRcNeed_(grant&&grant.g.state==='AUTHORIZED'&&initial&&newRows<=grant.g.max_rows,'PRIVATE_MANIFEST_INITIAL_SCOPE');
+    ozRcNeed_(b.preflight_sha256===preflight&&b.preflight_new_rows===newRows,'PRIVATE_PREFLIGHT_CHANGED');
     // One atomic Advanced Sheets request; append only, no archive or visible
     // RNP cells changed, no prior snapshot deleted or overwritten.
     if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},p.cfg.id);
     var got=Sheets.Spreadsheets.Values.batchGet(p.cfg.id,{ranges:checks.map(x=>x.range),valueRenderOption:'UNFORMATTED_VALUE'}).valueRanges||[];
     ozRcNeed_(got.length===checks.length,'READBACK_COUNT');
     checks.forEach((x,i)=>ozRcNeed_(ozRcEqual_(got[i].values||[],x.expected,-1,false),'NATIVE_READBACK'));
+    ozRcInitialConsume_(grant,p.digest);
     return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:false,idempotent:false,readback:true,new_rows:newRows,native_writes:newRows,source_digest:p.digest};
   });
 }
