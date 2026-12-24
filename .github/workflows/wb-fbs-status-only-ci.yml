@@ -1,0 +1,42 @@
+name: WB FBS status-only CI
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
+      - "sellmonitor_github_worker/fbs_status_only_poll.test.cjs"
+      - "wb_worker/fbs_status_only_poll.py"
+      - ".github/workflows/wb-fbs-status-only-pilot.yml"
+      - ".github/workflows/wb-fbs-status-only-ci.yml"
+permissions:
+  contents: read
+jobs:
+  status-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test sellmonitor_github_worker/fbs_status_only_poll.test.cjs
+      - run: python3 -m py_compile wb_worker/fbs_status_only_poll.py
+      - name: Check compiled worker and scoped route after deployment transforms
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp="$(mktemp -d)"
+          cp sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs "$temp/"
+          if python3 sellmonitor_github_worker/patch_master.py "$temp" >"$temp/master-patch.log" 2>&1; then
+            echo "Unexpected success without a master source"; exit 1
+          fi
+          grep -Fxq "expected exactly one master source, found=0" "$temp/master-patch.log"
+          python3 sellmonitor_github_worker/patch_typed_values.py "$temp"
+          python3 sellmonitor_github_worker/patch_ozon_sku_stats.py "$temp"
+          python3 sellmonitor_github_worker/patch_content_manager.py "$temp"
+          python3 sellmonitor_github_worker/patch_ozon_article_append.py "$temp"
+          cp "$temp/SELLMONITOR_GITHUB_WORKER.gs" "$temp/worker.js"
+          node --check "$temp/worker.js"
+          FBS_POLL_WORKER="$temp/worker.js" node --test sellmonitor_github_worker/fbs_status_only_poll.test.cjs
