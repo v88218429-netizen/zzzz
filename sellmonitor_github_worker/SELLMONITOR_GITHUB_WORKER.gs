@@ -8866,6 +8866,7 @@ function doPost(e) {
     if (action === 'wb_current_watchdog_install') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'INSTALL'));
     if (action === 'wb_current_watchdog_status') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'STATUS'));
     if (action === 'wb_current_watchdog_batch_plan_probe') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'BATCH_PLAN_PROBE'));
+    if (action === 'wb_current_roster_read_probe') return sellmonitorGithubWebJson_(wbCurrentRosterCompare_(body));
     if (action === 'wb_mature_cohort_private_probe') return sellmonitorGithubWebJson_(sellmonitorGithubWbMatureCohortPrivateProbe_(body));
 
     if (action === 'publish_wb_current_ops') {
@@ -10409,7 +10410,10 @@ function wbCurrentOpsPayload_(body, now, today) {
 }
 function wbCurrentOpsKnown_(sheet,rawText) {
   wbCurrentOpsNeed_(sheet&&sheet.getName()==='01_Дни','WB_CURRENT_RNP_TAB');
-  var values=sheet.getRange(3,6,Math.max(1,sheet.getLastRow()-2),4).getValues(), out=Object.create(null);
+  return wbCurrentOpsKnownValues_(sheet.getRange(3,6,Math.max(1,sheet.getLastRow()-2),4).getValues(),rawText);
+}
+function wbCurrentOpsKnownValues_(values,rawText) {
+  var out=Object.create(null);
   values.forEach(function(r){
     if(r[3]!=='pcs_ordersCount'||r[0]===''||r[0]==null)return;
     var id=wbCurrentOpsId_(r[0]);wbCurrentOpsNeed_(!out[id],'WB_CURRENT_DUP_RNP_SKU');
@@ -10708,6 +10712,31 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
   } finally {try{wbCurrentOpsRelease_(lease);}catch(ignored){}}
 }
 // WB_CURRENT_OPS_V1_END
+
+
+// WB_CURRENT_ROSTER_READ_PROBE_V1_BEGIN — read-only comparison; no source API, write or timer.
+function wbCurrentOpsKnownAdvanced_(id,rawText) {
+  var res=Sheets.Spreadsheets.Values.get(id,"'01_Дни'!F3:I",{valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER',majorDimension:'ROWS'});
+  wbCurrentOpsNeed_(res&&typeof res.range==='string'&&/^(?:'01_Дни'|01_Дни)!F3:I\d*$/.test(res.range)&&
+    Array.isArray(res.values)&&res.values.length>0&&res.values.length<=30000,'WB_CURRENT_ROSTER_ADVANCED_RANGE');
+  wbCurrentOpsNeed_(res.values.every(function(r){return Array.isArray(r)&&r.length<=4;}),'WB_CURRENT_ROSTER_ADVANCED_WIDTH');
+  return {known:wbCurrentOpsKnownValues_(res.values,rawText),rows:res.values.length,cells:res.values.reduce(function(n,r){return n+r.length;},0)};
+}
+function wbCurrentRosterCompare_(body) {
+  wbCurrentOpsNeed_(body&&body.action==='wb_current_roster_read_probe'&&body.mode==='PROBE'&&
+    Object.keys(body).every(function(k){return ['action','mode','token','key'].indexOf(k)>=0;}),'WB_CURRENT_ROSTER_PROBE_MODE');
+  var stores=SMC_WB_INNER_SUMMARY_V1.stores,routes={ap:stores.sanych_wb.id,aa:stores.air_wb.id,yv:stores.hozyayushka_wb.id};
+  var results=[];
+  Object.keys(routes).forEach(function(alias){
+    var id=routes[alias],started=Date.now(),native=wbCurrentOpsKnown_(SpreadsheetApp.openById(id).getSheetByName('01_Дни'),true),nativeMs=Date.now()-started;
+    started=Date.now();var advanced=wbCurrentOpsKnownAdvanced_(id,true),advancedMs=Date.now()-started;
+    var keys=Object.keys(native).sort(),keys2=Object.keys(advanced.known).sort();
+    wbCurrentOpsNeed_(JSON.stringify(keys)===JSON.stringify(keys2)&&keys.every(function(k){return native[k]===advanced.known[k];}),'WB_CURRENT_ROSTER_COMPARE_MISMATCH');
+    results.push({alias:alias,rows:advanced.rows,value_cells:advanced.cells,sku_count:keys.length,native_ms:nativeMs,advanced_ms:advancedMs,exact:true});
+  });
+  return {ok:true,action:'wb_current_roster_read_probe',probe:true,native_write:false,source_api:false,results:results};
+}
+// WB_CURRENT_ROSTER_READ_PROBE_V1_END
 
 // WB_CURRENT_WATCHDOG_V1_BEGIN — independent stale-only cloud fallback.
 const WB_CURRENT_WATCHDOG_V1=Object.freeze({
