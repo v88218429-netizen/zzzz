@@ -6,7 +6,7 @@ import ast,hashlib,os,re,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 WF=ROOT/".github/workflows/ozon-summary-orders-sync.yml"
-DIGEST="6e4c99fb823a77e72fffc146e7470a2ecd5ec181be9edb11a089f9964eae6dcc"
+DIGEST="7a2d21067bb711bc9e1b39f7e5d5497741bbf780e9d03f14407cbca4a9be9551"
 def load_plan():
     text=WF.read_text()
     step=text.index("      - name: Fetch Ozon Seller API pages, publish and verify this cabinet")
@@ -36,6 +36,7 @@ def main():
         raise RuntimeError("ATOMIC_PRIVATE_CONFIG")
     os.environ.update(WEBAPP_DEPLOYMENT_ID=ids[0],ATOMIC_PLAN_ONLY="true",TARGET_CABINET="1",TARGET_STORE="ДОМ",
                       RESUME_STORE="ДОМ",RESUME_PHASE="source",RESUME_ATTEMPT="0",RESUME_SOURCE_KEY="")
+    os.environ["SCHEMA_PROBE_REQUEST"]="false"
     os.environ.pop("OZON_HOZYAYUSHKA_CLIENT_ID",None);os.environ.pop("OZON_HOZYAYUSHKA_API_KEY",None)
     try:exec(code,{"__name__":"__main__"})
     except SystemExit as exc:
