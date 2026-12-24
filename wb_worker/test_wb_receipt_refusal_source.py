@@ -76,6 +76,41 @@ class ReceiptContract(unittest.TestCase):
                                 (short,"MISSING_ECHO"),(self.page([c],"changed"),"CHANGED_ECHO")]:
             with self.assertRaisesRegex(RuntimeError,error):
                 self.collect([self.page([a,b]),short,duplicate],limit=2)
+    def test_validated_prefix_strict_boundary_and_partial_today(self):
+        rows=[self.row("a","2026-12-24T11:00:00+03:00"),
+              self.row("b","2026-12-23T12:00:00+03:00"),
+              self.row("c","2026-12-22T11:00:00+03:00"),
+              self.row("d","2026-12-22T10:00:00+03:00")]
+        result=src.collect_validated_prefix(self.page(rows),"ap",self.start,self.end,self.identity(),4)
+        self.assertEqual(result["boundary_day_excluded"],"2026-12-22")
+        self.assertEqual(result["receipt_count"],2);self.assertEqual(result["covered_from"],"2026-12-23")
+        self.assertEqual([x["date"] for x in result["coverage"]],["2026-12-23","2026-12-24"])
+        self.assertTrue(result["coverage"][0]["closed"]);self.assertFalse(result["coverage"][1]["closed"])
+        self.assertFalse(result["complete_window"]);self.assertFalse(result["original_date_cohort_complete"])
+        self.assertEqual(result["quality"],"VALIDATED_PREFIX_COMPLETE_EVENT_DAYS")
+        with self.assertRaisesRegex(RuntimeError,"PREFIX_NOT_FULL"):
+            src.collect_validated_prefix(self.page(rows[:3]),"ap",self.start,self.end,self.identity(),4)
+        with self.assertRaisesRegex(RuntimeError,"PREFIX_SNAPSHOT"):
+            src.collect_validated_prefix(self.page(rows,""),"ap",self.start,self.end,self.identity(),4)
+        with self.assertRaisesRegex(RuntimeError,"SORT_ORDER"):
+            src.collect_validated_prefix(self.page(list(reversed(rows))),"ap",self.start,self.end,self.identity(),4)
+    def test_observed_replay_quality_only_and_terminal_mandatory(self):
+        a=self.row("a","2026-12-23T12:00:00+03:00")
+        b=self.row("b","2026-12-23T11:00:00+03:00")
+        c=self.row("c","2026-12-22T11:00:00+03:00")
+        short={"data":{"currency":"RUB","orders":[c]}}
+        terminal={"data":{"currency":"RUB","orders":[]}}
+        def observed(pages):
+            it=iter(pages);return src.collect_pages(lambda body:next(it),"ap",self.start,self.end,self.identity(),limit=2,allow_observed_terminal_replay=True)
+        out=observed([self.page([a,b]),short,short,terminal])
+        self.assertFalse(out["complete"]);self.assertTrue(out["observed_terminal"])
+        self.assertEqual(out["quality"],"OBSERVED_IDENTICAL_REPLAY_NO_ECHO")
+        self.assertEqual(out["receipt_count"],3)
+        self.assertTrue(all(x["coverage"].startswith("OBSERVED_IDENTICAL_REPLAY_NO_ECHO") for x in out["coverage"]))
+        with self.assertRaisesRegex(RuntimeError,"OBSERVED_REPLAY_NOT_TERMINAL"):
+            observed([self.page([a,b]),short,short,self.page([c])])
+        with self.assertRaisesRegex(RuntimeError,"SNAPSHOT_CHANGED"):
+            observed([self.page([a,b]),short,short,self.page([],"changed")])
     def test_naive_date_or_missing_receipt_id_rejected(self):
         for row,err in [(self.row("a","2026-12-23T11:00:00"),"UPDATED_TIME"),
                         (self.row(None,"2026-12-23T11:00:00+03:00"),"SRID"),
