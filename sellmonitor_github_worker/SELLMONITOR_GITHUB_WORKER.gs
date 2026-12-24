@@ -8739,6 +8739,11 @@ function doPost(e) {
       return sellmonitorGithubWebJson_({ok:formulaRepair.ok===true,action:action,result:formulaRepair});
     }
 
+    if (action === 'fbs_atomic_canary_admin') {
+      var admin=fbsLegacyAtomicAdminV1_(body);
+      return sellmonitorGithubWebJson_({ok:admin.ok===true,action:action,result:admin});
+    }
+
     if (action === 'fbs_ingest_batch') {
       var fbsResult = sellmonitorGithubFbsIngestBatchV1_(body);
       return sellmonitorGithubWebJson_({ok:fbsResult.ok===true,action:action,result:fbsResult});
@@ -9248,7 +9253,7 @@ function sellmonitorGithubFbsStatusReadV1_(body) {
     ' total_ms='+(Date.now()-startedAt));
   return {ok:true,client:client,requested:ids.length,found:Object.keys(states).length,
     statuses:states,rowMap:rowMap,sheetLastRow:sheetLastRow,
-    alternateRowMap:alternateRowMap,alternateSheetLastRow:alternateSheetLastRow};
+    alternateRowMap:alternateRowMap,alternateSheetLastRow:alternateSheetLastRow,atomicCanaryPermit:client==='SANYCH'&&body.atomicCanaryEligibility?fbsLegacyAtomicCanaryPermitV1_(body):null};
 }
 
 function sellmonitorGithubFbsStageSnapshot_() {
@@ -9524,6 +9529,88 @@ return {build,verify,classifyAmbiguous,nextBatchSize,eventKey};
 
 }
 const FBS_LEGACY_ATOMIC_CANARY_PROP_V1='FBS_LEGACY_ATOMIC_CANARY_V1';
+
+function fbsLegacyAtomicCanaryPermitV1_(body){
+  var e=body.atomicCanaryEligibility;
+  if(body.client!=='SANYCH'||!e||e.schema!=='FBS_LEGACY_ATOMIC_CANARY_V1'||e.event!=='schedule'||!/^[0-9]+$/.test(String(e.runId||'')))return null;
+  var c;try{c=JSON.parse(PropertiesService.getScriptProperties().getProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1)||'null');}catch(e){return null;}
+  if(!c||c.schema!==e.schema||c.client!=='SANYCH'||c.book!==FBS_STATUS_POLL_BOOKS.SANYCH||c.state!=='ARMED'||Number(c.expiresAt)<=Date.now()||!/^[A-Za-z0-9_-]{24,100}$/.test(String(c.grant||'')))return null;
+  // Private response inside the already authenticated existing status read.
+  // Never log, expose in admin response, or request a new secret.
+  return {schema:e.schema,event:'schedule',runId:String(e.runId),batchIndex:0,grant:c.grant};
+}
+function fbsLegacyAtomicDigestV1_(values){
+  var text=JSON.stringify(values),bytes=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,text,Utilities.Charset.UTF_8);
+  return bytes.map(x=>('0'+((x+256)%256).toString(16)).slice(-2)).join('');
+}
+function fbsLegacyAtomicNormalizeV1_(r,width,dateColumns){
+  return Array.from({length:width},(_,i)=>{var v=r[i];if(v===undefined||v===null)return '';
+    if(typeof v==='number'&&dateColumns.indexOf(i)>=0)return Math.round(v*86400000);
+    return v;});
+}
+function fbsLegacyAtomicCanaryJournalV1_(ctx,plan,g){
+  var props=PropertiesService.getScriptProperties(),c=JSON.parse(props.getProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1)||'null');
+  if(!c||c.state!=='RUNNING'||c.grant!==ctx.grant||String(c.runId)!==ctx.runId)throw Error('FBS_ATOMIC_CANARY_JOURNAL_SCOPE');
+  var journal={orderRows:g.cap.orderRows,historyRows:g.cap.historyRows,historyStart:plan.historyStart,historyEnd:plan.historyEnd,
+    inserted:plan.stats.inserted,events:plan.stats.events,rows:plan.expected.map(e=>({row:e.row,id:e.id,seller:e.seller,wb:e.wb,human:e.human,v:e.v,w:e.w,before:e.before,
+      insertHash:e.insertRow?fbsLegacyAtomicDigestV1_(fbsLegacyAtomicNormalizeV1_(e.insertRow,45,[1,17,21,22])):''})),
+    historyHashes:plan.events.map(e=>fbsLegacyAtomicDigestV1_(fbsLegacyAtomicNormalizeV1_(e,12,[0,3])))};
+  // Owner-private script property only; no order IDs or digest in responses/logs.
+  c.journal=journal;var raw=JSON.stringify(c);
+  if(Utilities.newBlob(raw).getBytes().length>7500)throw Error('FBS_ATOMIC_CANARY_JOURNAL_SIZE');
+  props.setProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1,raw);
+}
+function fbsLegacyAtomicReconcileV1_(c,cap,id){
+  var j=c&&c.journal;if(!j||!Array.isArray(j.rows)||!Array.isArray(j.historyHashes)||j.rows.length>10||j.historyHashes.length!==j.events||j.events<1)return 'NO_PLAN_RETAINED';
+  function same(a,b){return typeof a==='number'&&typeof b==='number'?Math.abs(a-b)<1e-8:String(a??'')===String(b??'');}
+  var post=cap.orderRows===j.orderRows+j.inserted&&cap.historyRows===j.historyRows+j.events;
+  var pre=cap.orderRows===j.orderRows&&cap.historyRows===j.historyRows;
+  if(!post&&!pre)return 'AMBIGUOUS_HALT';
+  var existing=j.rows.filter(r=>post||!r.before.absent),rs=existing.flatMap(r=>["'📦 FBS Заказы'!A"+r.row+":"+(post&&r.insertHash?"AS":"H")+r.row,"'📦 FBS Заказы'!V"+r.row+":W"+r.row]);
+  if(post)rs.push("'🕘 История статусов'!A"+j.historyStart+":L"+j.historyEnd);
+  var v=rs.length?Sheets.Spreadsheets.Values.batchGet(id,{ranges:rs,valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'}).valueRanges||[]:[];
+  if(v.length!==rs.length)return 'AMBIGUOUS_HALT';
+  var ok=existing.every((e,i)=>{var row=(v[i*2].values||[])[0]||[],t=(v[i*2+1].values||[])[0]||[],x=post?e:e.before;
+    return String(row[0])===e.id&&row[4]===x.seller&&row[5]===x.wb&&same(row[6],x.human)&&same(t[0],x.v)&&same(t[1],x.w)&&(!post||!e.insertHash||fbsLegacyAtomicDigestV1_(fbsLegacyAtomicNormalizeV1_(row,45,[1,17,21,22]))===e.insertHash);});
+  if(!ok)return 'AMBIGUOUS_HALT';
+  if(pre)return 'NOT_COMMITTED_VERIFIED';
+  var hashes=(v[v.length-1].values||[]).map(e=>fbsLegacyAtomicDigestV1_(fbsLegacyAtomicNormalizeV1_(e,12,[0,3])));
+  if(JSON.stringify(hashes)!==JSON.stringify(j.historyHashes))return 'AMBIGUOUS_HALT';
+  return c.alternateVerified===true?'CANONICAL_AND_ALTERNATE_VERIFIED':'CANONICAL_COMMITTED_ALTERNATE_UNVERIFIED';
+}
+function fbsLegacyAtomicAdminV1_(b){
+  if(!b||b.client!=='SANYCH'||!['PROBE','ARM','RECONCILE_PROBE','DEARM'].includes(b.mode))throw Error('FBS_ATOMIC_ADMIN_SCOPE');
+  var props=PropertiesService.getScriptProperties(),id=FBS_STATUS_POLL_BOOKS.SANYCH,c=null;
+  try{c=JSON.parse(props.getProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1)||'null');}catch(e){throw Error('FBS_ATOMIC_ADMIN_CONFIG');}
+  if(c&&(c.schema!=='FBS_LEGACY_ATOMIC_CANARY_V1'||c.client!=='SANYCH'||c.book!==id))throw Error('FBS_ATOMIC_ADMIN_SCOPE');
+  var cfg=fbsWdConfig_('SANYCH'),lock=LockService.getUserLock();
+  function active(){return !!(fbsWdActive_(props,'GITHUB_FBS_INGEST_LEASE_SANYCH')||fbsWdActive_(props,fbsWdKey_(cfg,'RUN_LEASE')));}
+  var cap=fbsCapacityRead_('SANYCH',id),status=fbsWdStatus_(cfg);
+  var result={ok:true,client:'SANYCH',mode:b.mode,canonical_scope_verified:true,soft_cap:FBS_CAPACITY_CELL_LIMIT_V1,headroom:Math.max(0,FBS_CAPACITY_CELL_LIMIT_V1-cap.allocated),
+    timer_count:status.trigger_count,timer_enabled:status.enabled,active_writer:active(),permit_delivery:'EXISTING_AUTHENTICATED_STATUS_READ',state:c?c.state:'ABSENT',source_requests:0,native_writes:0,property_writes:0};
+  if(b.mode==='PROBE')return result;
+  if(result.active_writer||status.trigger_count!==1||!status.enabled)throw Error('FBS_ATOMIC_ADMIN_BUSY');
+  if(!lock.tryLock(10000))throw Error('FBS_ATOMIC_ADMIN_BUSY');
+  try{
+    if(active())throw Error('FBS_ATOMIC_ADMIN_BUSY');
+    var latest=JSON.parse(props.getProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1)||'null');
+    if(JSON.stringify(latest)!==JSON.stringify(c))throw Error('FBS_ATOMIC_ADMIN_STATE_CHANGED');
+    if(b.mode==='ARM'){
+      // Only a later reviewed authenticated call may arm; no workflow in this
+      // branch invokes ARM. Private grant generated by existing owner worker.
+      if(b.confirm!=='ARM_NEXT_SCHEDULED_SANYCH_ATOMIC_CANARY_V1'||typeof b.approvalEpoch!=='string'||!/^[a-f0-9]{40,64}$/.test(b.approvalEpoch)||
+        !Number.isInteger(b.expiresMinutes)||b.expiresMinutes<5||b.expiresMinutes>45||(c&&!['DONE','CANCELLED'].includes(c.state)))throw Error('FBS_ATOMIC_ADMIN_ARM_SCOPE');
+      var grant=Utilities.getUuid().replace(/-/g,''),next={schema:'FBS_LEGACY_ATOMIC_CANARY_V1',client:'SANYCH',book:id,grant:grant,state:'ARMED',approvalEpoch:b.approvalEpoch,expiresAt:Date.now()+b.expiresMinutes*60000};
+      props.setProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1,JSON.stringify(next));result.state='ARMED';result.property_writes=1;return result;
+    }
+    var classification=c&&c.state==='ARMED'?'UNCLAIMED_PERMIT':fbsLegacyAtomicReconcileV1_(c,cap,id);result.classification=classification;
+    if(b.mode==='RECONCILE_PROBE')return result;
+    if(b.confirm!=='DEARM_SANYCH_ATOMIC_CANARY_V1'||!c||b.approvalEpoch!==c.approvalEpoch||!['UNCLAIMED_PERMIT','NOT_COMMITTED_VERIFIED','CANONICAL_AND_ALTERNATE_VERIFIED'].includes(classification))throw Error('FBS_ATOMIC_ADMIN_DEARM_UNRESOLVED');
+    c.state=classification==='CANONICAL_AND_ALTERNATE_VERIFIED'?'DONE':'CANCELLED';c.grant='';delete c.journal;
+    props.setProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1,JSON.stringify(c));result.state=c.state;result.property_writes=1;return result;
+  }finally{lock.releaseLock();}
+}
+
 function fbsLegacyAtomicCanaryClaimV1_(body,props,leaseToken){
   if(!body)return null;
   var c,raw=props.getProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1)||'';try{c=JSON.parse(raw||'null');}catch(e){if(body.client==='SANYCH')throw Error('FBS_ATOMIC_CANARY_PRIVATE_CONFIG');}
@@ -9547,7 +9634,7 @@ function fbsLegacyAtomicCanaryStateV1_(ctx,state,metrics){
   if(!ctx)return;
   var p=PropertiesService.getScriptProperties(),c=JSON.parse(p.getProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1)||'null');
   if(!c||c.grant!==ctx.grant||String(c.runId)!==ctx.runId||!['RUNNING','CANONICAL_VERIFIED'].includes(c.state))throw Error('FBS_ATOMIC_CANARY_STATE');
-  c.state=state;c.checkedAt=Date.now();
+  c.state=state;c.checkedAt=Date.now();if(state==='CANONICAL_VERIFIED')c.canonicalVerified=true;if(state==='DONE')c.alternateVerified=true;
   if(metrics)c.metrics={changed:Number(metrics.changed||0),inserted:Number(metrics.inserted||0),events:Number(metrics.events||0),elapsedMs:Date.now()-ctx.startedAt};
   p.setProperty(FBS_LEGACY_ATOMIC_CANARY_PROP_V1,JSON.stringify(c));
 }
@@ -9609,7 +9696,7 @@ function fbsLegacyAtomicCanaryApplyV1_(ctx,id,parsed,byId,last,insert,legacyEven
     // Never replay or take legacy fallback after any uncertain transport.
     throw Error('FBS_ATOMIC_CANARY_NATIVE_UNCERTAIN');
   }
-  liveBefore();mark('ATOMIC_CANARY_WRITE_START');
+  liveBefore();fbsLegacyAtomicCanaryJournalV1_(ctx,plan,g);leaseProof();mark('ATOMIC_CANARY_WRITE_START');
   var writeError=false;try{Sheets.Spreadsheets.batchUpdate({requests:plan.requests},id);}catch(e){writeError=true;}
   try{readAfter();}catch(e){throw Error(writeError?'FBS_ATOMIC_CANARY_AMBIGUOUS_HALT':'FBS_ATOMIC_CANARY_READBACK_HALT');}
   mark('ATOMIC_CANARY_READBACK_PASS');
