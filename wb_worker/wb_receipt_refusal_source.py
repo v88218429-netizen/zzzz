@@ -66,7 +66,7 @@ def verify_identity(alias,own,others,catalog):
     for ids in others.values():
         foreign={identifier(x,"SCOPE_ID") for x in ids}
         need(len(actual&foreign)<0.10*len(actual),"OTHER_ACCOUNT")
-    return {"known":known,"catalog":actual,"manifest_sha256":digest,"matched":len(actual&known)}
+    return {"known":known,"catalog":actual,"manifest_sha256":digest,"matched":len(actual&known),"scope_kind":"NATIVE_RNP_MANIFEST"}
 
 def fetch_catalog(get_json):
     offset=0; found=set()
@@ -136,18 +136,19 @@ def collect_pages(get_page,alias,start,end,identity,limit=LIMIT):
             receipt_days[event_day]+=1
     else: raise RuntimeError("WB_RECEIPT_PAGE_LIMIT")
     digest=hashlib.sha256(snapshot.encode()).hexdigest()
-    rows=[{"event_date":e,"order_date":o,"nmId":nm,"count":n} for (e,o,nm),n in sorted(cube.items())]
+    rows=[{"account":alias,"event_date":e,"order_date":o,"nmId":nm,"receipt_count":n} for (e,o,nm),n in sorted(cube.items())]
     days=[]; day=start.date()
     while day<=end.date():
         d=day.isoformat()
-        days.append({"date":d,"closed":day<end.date(),"source_rows":source_days[d],"receipt_count":receipt_days[d]})
+        days.append({"date":d,"closed":day<end.date(),"coverage":"FULL_CLOSED" if day<end.date() else "CURRENT_PARTIAL","source_rows":source_days[d],"receipt_count":receipt_days[d]})
         day+=dt.timedelta(days=1)
     need(sum(cube.values())==sum(receipt_days.values()) and sum(source_days.values())==source_rows
          and sum(excluded.values())+sum(cube.values())==source_rows,"AGGREGATE_RECONCILE")
-    return {"schema":"WB_RECEIPT_REFUSAL_CUBE_V1","alias":alias,"from":start.isoformat(),"to":end.isoformat(),
-            "snapshot_sha256":digest,"manifest_sha256":identity["manifest_sha256"],"complete":True,
+    return {"schema":"WB_RECEIPT_REFUSAL_CUBE_V1","account":alias,"alias":alias,"from":start.isoformat(),"to":end.isoformat(),
+            "snapshot_sha256":digest,"snapshot_timestamp":dt.datetime.now(dt.timezone.utc).isoformat(),"source":"WB_ORDER_FEED_V1",
+            "manifest_sha256":identity["manifest_sha256"],"scope_kind":identity.get("scope_kind","NATIVE_RNP_MANIFEST"),"complete":True,
             "pages":pages,"source_rows":source_rows,"linked_unique":len(seen),"unlinked_defects":unlinked_defects,
-            "excluded_counts":dict(excluded),"receipt_count":sum(cube.values()),"unknown_rnp_receipts":unknown_receipts,
+            "excluded_counts":dict(excluded),"receipt_count":sum(cube.values()),"unknown_scope_receipts":unknown_receipts,
             "known_catalog_match":identity["matched"],"cube":rows,"coverage":days,
             "definition":"status=cancel,cancelType=receipt; refusal at receipt (PVZ/or courier)",
             "original_date_semantics":"event-window receipt counts by original order date; preserve event-date cube across windows"}
