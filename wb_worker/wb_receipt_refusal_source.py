@@ -81,7 +81,7 @@ def fetch_catalog(get_json):
         offset+=1000
     raise RuntimeError("WB_RECEIPT_CATALOG_PAGE_LIMIT")
 
-def collect_pages(get_page,alias,start,end,identity,limit=LIMIT):
+def collect_pages(get_page,alias,start,end,identity,limit=LIMIT,page_observed=None):
     need(alias in ALIASES and 1<=limit<=LIMIT,"SCOPE_ALIAS")
     need(start.tzinfo is not None and end.tzinfo is not None and start<=end and end-start<=dt.timedelta(days=31),"WINDOW")
     start,end=start.astimezone(MSK),end.astimezone(MSK)
@@ -95,11 +95,23 @@ def collect_pages(get_page,alias,start,end,identity,limit=LIMIT):
         response=get_page({"selectedPeriod":{"start":start.isoformat(),"end":end.isoformat()},"pagination":pagination})
         data=response.get("data") if isinstance(response,dict) else None
         need(isinstance(data,dict) and data.get("currency")=="RUB","SOURCE_SCHEMA")
-        current_snapshot=opaque(data.get("snapshotTime"),"SNAPSHOT_SCHEMA")
-        need(snapshot is None or snapshot==current_snapshot,"SNAPSHOT_CHANGED")
-        snapshot=current_snapshot
         records=data.get("orders")
         need(isinstance(records,list) and len(records)<=limit,"SOURCE_SCHEMA")
+        if page_observed is not None:
+            echo=data.get("snapshotTime")
+            page_observed({"page_index":index+1,"rows":len(records),"snapshot_echo_present":echo is not None and echo!="",
+                "snapshot_echo_type":type(echo).__name__,"established_snapshot":snapshot is not None,
+                "same_echo":snapshot is not None and echo==snapshot})
+        # The final empty page may omit the echo after a valid snapshot was
+        # established. Every request after page one still carries that token.
+        # Missing first or nonempty echo, or any changed nonempty echo, fails.
+        echo=data.get("snapshotTime")
+        if not records and snapshot is not None and echo in (None,""):
+            pages=index+1
+            break
+        current_snapshot=opaque(echo,"SNAPSHOT_SCHEMA")
+        need(snapshot is None or snapshot==current_snapshot,"SNAPSHOT_CHANGED")
+        snapshot=current_snapshot
         if not records:
             pages=index+1
             break
