@@ -48,8 +48,14 @@ var WB_FBS_DIRECT_SUPPLY_STORES = {
 };
 var WB_FBS_DIRECT_SUPPLY_CFG = WB_FBS_DIRECT_SUPPLY_STORES.SANYCH;
 
+function wbFbsSupplyBookId_(){
+  var cfg=WB_FBS_DIRECT_SUPPLY_CFG;
+  if(cfg.client!=='SANYCH'||cfg._fbsPointerResolved===true)return cfg.spreadsheetId;
+  return fbsSanychResolvePrivatePointer_(WB_FBS_DIRECT_SUPPLY_STORES.SANYCH.spreadsheetId,
+    [WB_FBS_DIRECT_SUPPLY_STORES.AIR.spreadsheetId,WB_FBS_DIRECT_SUPPLY_STORES.HOZYAYUSHKA.spreadsheetId]).activeId;
+}
 function wbFbsSupplySpreadsheet_() {
-  return SpreadsheetApp.openById(WB_FBS_DIRECT_SUPPLY_CFG.spreadsheetId);
+  return SpreadsheetApp.openById(wbFbsSupplyBookId_());
 }
 
 function wbFbsSupplyToken_() {
@@ -303,7 +309,7 @@ function wbFbsSupplyNormalizeRows_(rows, rowCount, columnCount) {
 function wbFbsSupplySheetsApiRead_(rangeA1, rowCount, columnCount) {
   var response = wbFbsSupplySheetsApiRetry_('values.get', function() {
     return Sheets.Spreadsheets.Values.get(
-      String(WB_FBS_DIRECT_SUPPLY_CFG.spreadsheetId),
+      String(wbFbsSupplyBookId_()),
       String(rangeA1),
       {valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER'}
     );
@@ -333,7 +339,7 @@ function wbFbsSupplySheetsApiWrite_(rangeA1, values, includeValuesInResponse) {
   var response = wbFbsSupplySheetsApiRetry_('values.update', function() {
     return Sheets.Spreadsheets.Values.update(
       {values: normalized},
-      String(WB_FBS_DIRECT_SUPPLY_CFG.spreadsheetId),
+      String(wbFbsSupplyBookId_()),
       String(rangeA1),
       options
     );
@@ -345,7 +351,7 @@ function wbFbsSupplySheetsApiClear_(rangeA1) {
   return wbFbsSupplySheetsApiRetry_('values.clear', function() {
     return Sheets.Spreadsheets.Values.clear(
       {},
-      String(WB_FBS_DIRECT_SUPPLY_CFG.spreadsheetId),
+      String(wbFbsSupplyBookId_()),
       String(rangeA1)
     );
   });
@@ -353,7 +359,7 @@ function wbFbsSupplySheetsApiClear_(rangeA1) {
 
 function wbFbsSupplySheetsApiBatchUpdate_(requests) {
   if (!requests || !requests.length) return;
-  var spreadsheetId = String(WB_FBS_DIRECT_SUPPLY_CFG.spreadsheetId);
+  var spreadsheetId = String(wbFbsSupplyBookId_());
   return wbFbsSupplySheetsApiRetry_('batchUpdate', function() {
     return Sheets.Spreadsheets.batchUpdate({requests: requests}, spreadsheetId);
   });
@@ -714,6 +720,14 @@ function wbFbsSupplyWriteHealth_(ss, state, detail) {
 }
 
 function wbFbsSupplySyncCore_(progress) {
+  // Resolve once for the complete store mutation; credential property namespace
+  // is deliberately unchanged. Cutover is allowed only after both projects idle.
+  var original=WB_FBS_DIRECT_SUPPLY_CFG;
+  if(original.client==='SANYCH')WB_FBS_DIRECT_SUPPLY_CFG=Object.assign({},original,{spreadsheetId:wbFbsSupplyBookId_(),_fbsPointerResolved:true});
+  try{return wbFbsSupplySyncCoreResolved_(progress);}
+  finally{WB_FBS_DIRECT_SUPPLY_CFG=original;}
+}
+function wbFbsSupplySyncCoreResolved_(progress) {
   var cfg = WB_FBS_DIRECT_SUPPLY_CFG;
   wbFbsSupplySetStage_('CORE_OPEN_BOOK_START', 'client=' + cfg.client);
   var ss = wbFbsSupplySpreadsheet_();
