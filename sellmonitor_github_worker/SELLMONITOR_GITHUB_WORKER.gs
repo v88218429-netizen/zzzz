@@ -8696,6 +8696,7 @@ function doPost(e) {
     if(action==='fbs_status_poll_apply')return sellmonitorGithubWebJson_(fbsPollApply_(body));
     if(['fbs_status_watchdog_probe','fbs_status_watchdog_status','fbs_status_watchdog_install'].includes(action))return sellmonitorGithubWebJson_(fbsWdDispatch_(action,body));
     if(action==='publish_ozon_receipt_cohort_aggregate'){if(body.mode!=='PROBE')throw Error('OZON_RC_PROBE_ONLY_RELEASE');return sellmonitorGithubWebJson_(ozRcPublish_(body));}
+    if(action==='publish_ozon_sku_accrual'){if(body.mode!=='PROBE')throw Error('OZON_SKU_PROBE_ONLY_RELEASE');return sellmonitorGithubWebJson_(ozSkuAccrualProbe_(body));}
     // Authenticated Ozon ads route: only compact Light workbooks, no archive mutations.
     if (action === 'publish_ozon_performance_daily' || action === 'publish_ozon_performance_sku_daily') {
       return sellmonitorGithubWebJson_(ozPerfLightPublish_(body, action === 'publish_ozon_performance_sku_daily', action));
@@ -11681,3 +11682,145 @@ function ozLightOrdersFreshnessProbe_(body) {
 }
 // END OZON_LIGHT_ORDERS_FRESHNESS_PROBE_V1
 
+
+// BEGIN OZON_SKU_ACCRUAL_PRIVATE_PROBE_V1
+/**
+ * PROPOSAL ONLY: pure validation adapter for already authorized Apps Script
+ * outer route. No SpreadsheetApp calls, no deployment, no native writes.
+ * Expected ctx is constructed by owner-specific dispatcher from existing
+ * exact target book mapping, not from caller body or public identifiers:
+ * {cabinet:"1"|"2",nativeSkuRoster:[...],verifyDigest(canon,digest),
+ * verifySignature(digest,observed,mode,sig),nowMs}
+ */
+function ozSkuAccrualValidate_(body,ctx) {
+  function need(v,k){if(!v)throw new Error("OZON_SKU_PROBE_"+k);}
+  function count(v){need(Number.isSafeInteger(v)&&v>=0&&v<=10000000,"COUNT");return v;}
+  function id(v){need(typeof v==="string"&&/^[1-9][0-9]{0,19}$/.test(v),"ID");return v;}
+  function money(v,nullable){if(nullable&&v===null)return null;need(typeof v==="string"&&/^-?(?:0|[1-9][0-9]{0,11})\.[0-9]{2}$/.test(v),"MONEY");let n=Number(v.replace(".",""));need(Number.isSafeInteger(n),"MONEY_SAFE");return n;}
+  function day(v){need(typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v),"DATE");let t=Date.parse(v+"T00:00:00Z");need(Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===v,"DATE_REAL");return t;}
+  function add(map,key,n){let next=(map.get(key)||0)+n;need(Number.isSafeInteger(next),"SUM_SAFE");map.set(key,next);}
+  need(body&&ctx&&body.action==="publish_ozon_sku_accrual"&&body.mode==="PROBE","MODE");
+  need(body.complete===true&&body.source==="OZON_SKU_ACCRUAL_V1"&&body.target_cabinet===ctx.cabinet&&["1","2"].includes(ctx.cabinet)&&Array.isArray(body.completed_accounts)&&body.completed_accounts.length===1&&body.completed_accounts[0]===ctx.cabinet,"CABINET");
+  need(typeof body.observed_at==="string"&&/(?:Z|[+-]\d{2}:\d{2})$/.test(body.observed_at),"OBSERVED");
+  let obs=Date.parse(body.observed_at);need(Number.isFinite(obs)&&Number.isFinite(ctx.nowMs)&&Math.abs(ctx.nowMs-obs)<=15*60*1000,"FRESHNESS");
+  need(typeof body.source_digest==="string"&&/^[a-f0-9]{64}$/.test(body.source_digest)&&typeof body.signature==="string"&&/^[a-f0-9]{64}$/.test(body.signature),"SIGNATURE_SHAPE");
+  need(typeof ctx.verifyDigest==="function"&&typeof ctx.verifySignature==="function","VERIFIER");
+  need(ctx.verifyDigest(body.canonical,body.source_digest)===true&&ctx.verifySignature(body.source_digest,body.observed_at,"PROBE",body.signature)===true,"AUTH");
+  let a=body.canonical;need(Array.isArray(a)&&a.length===8&&a[0]===body.source&&a[1]===ctx.cabinet,"CANONICAL");
+  let start=day(a[2]),end=day(a[3]),today=new Date(obs+3*3600000).toISOString().slice(0,10),current=day(today),n=(end-start)/86400000+1;
+  need(Number.isInteger(n)&&n>=1&&n<=31&&end<=current,"RANGE");
+  let roster=a[4],days=a[5],rows=a[6],fees=a[7];
+  need(Array.isArray(roster)&&roster.length>0&&roster.length<=20000&&Array.isArray(days)&&days.length===n&&Array.isArray(rows)&&rows.length<=12000&&Array.isArray(fees)&&fees.length<=60000,"BOUNDS");
+  let own=new Set();for(let x of roster){id(x);need(!own.has(x),"DUP_ROSTER");own.add(x);}
+  need(Array.isArray(ctx.nativeSkuRoster)&&ctx.nativeSkuRoster.length>0,"NATIVE_ROSTER_MISSING");
+  let native=new Set();for(let x of ctx.nativeSkuRoster){x=id(String(x));need(!native.has(x)&&own.has(x),"NATIVE_ROSTER_MISMATCH");native.add(x);}
+  let dmap=new Map(),dpost=new Map(),ditem=new Map(),dpc=new Map(),skuMap=new Map(),feeSum=new Map(),feeSeen=new Set(),sourceOnly=0,sourceRows=0;
+  for(let i=0;i<days.length;i++){
+    let r=days[i];need(Array.isArray(r)&&r.length===20&&day(r[0])===start+i*86400000,"DAY_ROW");
+    let state=r[0]===today?"CURRENT_PARTIAL":"OBSERVED_CLOSED_NOT_FINAL";need(r[1]===state,"DAY_STATE");
+    for(let j=2;j<=6;j++)count(r[j]);count(r[18]);count(r[19]);need(r[2]===r[3]+r[4]+r[5]+r[6]&&r[18]<=r[3]&&r[19]<=r[4],"DAY_COUNTS");
+    let m=r.slice();for(let j=7;j<=17;j++)m[j]=money(r[j],false);
+    need(m[7]===m[8]+m[9]+m[10]+m[11]&&m[8]===m[12]+m[13]&&m[9]===m[14]+m[15]&&m[10]===m[16]&&m[11]===m[17],"DAY_RECONCILE");
+    dmap.set(r[0],m);sourceRows+=r[2];need(Number.isSafeInteger(sourceRows),"SOURCE_COUNT");
+  }
+  for(let r of rows){
+    need(Array.isArray(r)&&r.length===23&&dmap.has(r[0])&&own.has(id(r[1])),"SKU_ROW");
+    let key=r[0]+"|"+r[1];need(!skuMap.has(key),"DUP_SKU_DAY");if(!native.has(r[1]))sourceOnly++;
+    for(let j of [2,3,4,11,12,13,14,15,16,17,18,19,20,21])count(r[j]);
+    let pt=money(r[5],false),it=money(r[6],false),sa=money(r[7],true),co=money(r[8],true),de=money(r[9],true),re=money(r[10],false),st=money(r[22],false);
+    need((r[11]===0)===(sa===null)&&(r[12]===0)===(co===null)&&(r[13]===0)===(de===null),"COMPONENT_COVERAGE");
+    for(let j of [11,12,13,18,19,20,21])need(r[j]<=r[2],"POSTING_COUNT");
+    need(r[3]<=r[4]&&pt===(sa||0)+(co||0)+(de||0)+re&&st===pt+it,"SKU_RECONCILE");
+    skuMap.set(key,{item:it,leaves:r[4]});add(dpost,r[0],pt);add(ditem,r[0],it);add(dpc,r[0],r[2]);
+  }
+  for(let r of fees){
+    need(Array.isArray(r)&&r.length===4&&dmap.has(r[0]),"FEE_ROW");id(r[1]);id(r[2]);
+    let key=r[0]+"|"+r[1],fkey=key+"|"+r[2];need(skuMap.has(key)&&!feeSeen.has(fkey),"FEE_KEY");feeSeen.add(fkey);add(feeSum,key,money(r[3],false));
+  }
+  for(let [key,o] of skuMap){need((feeSum.get(key)||0)===o.item,"FEE_RECONCILE");if(o.leaves===0)need(!feeSum.has(key),"FEE_WITHOUT_LEAF");else need(feeSum.has(key),"FEE_MISSING");}
+  for(let [d,m] of dmap){need((dpost.get(d)||0)===m[12]&&(ditem.get(d)||0)===m[14]&&(dpc.get(d)||0)+m[18]===m[3],"NATIVE_DAY_RECONCILE");}
+  // PROBE deliberately returns only counts/digest over the existing protected
+  // response. No phase can write any existing or new sheet.
+  return {ok:true,action:body.action,cabinet:ctx.cabinet,source_digest:body.source_digest,probe:true,native_writes:0,source_rows:sourceRows,day_rows:days.length,sku_day_rows:rows.length,fee_rows:fees.length,source_only_sku_day_rows:sourceOnly,roster_verified:true,profit_claimed:false};
+}
+function ozSkuAccrualProbe_(body){
+  const action='publish_ozon_sku_accrual';
+  function need(v,k){if(!v)throw Error('OZON_SKU_PROBE_'+k);}
+  function hex(bytes){return bytes.map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');}
+  function sameHex(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0;}
+  // Existing authenticated doPost route has already verified the full webhook
+  // token against the compiled hash. Reject arbitrary locators or write modes.
+  let allowed=['action','mode','token','source','target_cabinet','complete','completed_accounts','observed_at','source_digest','signature','canonical'];
+  need(body&&body.action===action&&body.mode==='PROBE'&&Object.keys(body).every(k=>allowed.includes(k))&&typeof body.token==='string'&&body.token.length>0,'REQUEST_SCOPE');
+  let c=body.target_cabinet,cfg=typeof c==='string'&&SMC_OZON_LIGHT_V1[c];
+  need(['1','2'].includes(c)&&cfg&&body.complete===true&&JSON.stringify(body.completed_accounts)===JSON.stringify([c]),'TARGET_SCOPE');
+  let now=Date.now(),stamp=Date.parse(body.observed_at);
+  need(typeof body.observed_at==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/.test(body.observed_at)&&Number.isFinite(stamp)&&stamp<=now+60000&&now-stamp<=15*60*1000,'STAMP');
+  need(Array.isArray(body.canonical)&&body.canonical.length===8&&body.canonical[0]==='OZON_SKU_ACCRUAL_V1'&&body.canonical[1]===c&&body.source===body.canonical[0],'CANONICAL_SCOPE');
+  let canon=JSON.stringify(body.canonical);
+  need(typeof canon==='string'&&canon.length<=4*1024*1024,'BODY_LIMIT');
+  let digest=sellmonitorGithubSha256Hex_(canon),sig=hex(Utilities.computeHmacSha256Signature(digest+'|'+body.observed_at+'|PROBE',body.token));
+  need(sameHex(digest,body.source_digest)&&sameHex(sig,body.signature),'AUTH');
+  // No lease, ScriptProperties update, Sheet insertion, batchUpdate, or
+  // native write occurs. Metadata/ranges below are fixed by existing registry.
+  let meta=Sheets.Spreadsheets.get(cfg.id,{fields:'spreadsheetId,sheets(properties(sheetId,title,hidden,gridProperties))'});
+  need(meta&&meta.spreadsheetId===cfg.id&&Array.isArray(meta.sheets),'TARGET');
+  let props=new Map(meta.sheets.map(s=>[s.properties.title,s.properties]));
+  let main=props.get('01_Дни');
+  need(main&&main.gridProperties&&main.gridProperties.columnCount>=9&&main.gridProperties.rowCount>=81&&main.gridProperties.rowCount<=20000,'NATIVE_ROSTER_GRID');
+  let nativeRows=Sheets.Spreadsheets.Values.get(cfg.id,"'01_Дни'!F3:I"+main.gridProperties.rowCount,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+  let native=[];
+  for(let i=79;i<nativeRows.length;i+=79){
+    let r=nativeRows[i]||[],sku=String(r[0]===undefined?'':r[0]);
+    if(!sku&&!r[3])continue;
+    need(/^[1-9][0-9]{0,19}$/.test(sku)&&r[3]==='fin_Profit','NATIVE_ROSTER_ROW');native.push(sku);
+  }
+  need(native.length>0&&native.length<=1000,'NATIVE_ROSTER_COUNT');
+  let validated=ozSkuAccrualValidate_(body,{cabinet:c,nativeSkuRoster:native,nowMs:now,verifyDigest:(a,b)=>sameHex(sellmonitorGithubSha256Hex_(JSON.stringify(a)),b),verifySignature:(d,t,m,s)=>sameHex(hex(Utilities.computeHmacSha256Signature(d+'|'+t+'|'+m,body.token)),s)});
+  let a=body.canonical,visible=new Set(native),skuScope=(sku)=>visible.has(sku)?'NATIVE_RNP_SKU':'SOURCE_ACCOUNT_ONLY_NOT_MAIN_RNP',state=new Map(a[5].map(r=>[r[0],r[1]])),source='Ozon Seller /v1/finance/accrual/by-day; observed signed source; not net profit or retained buyout';
+  function nativeMoney(x){return x===null?'':Number(x);}
+  function dayNative(r){return r.map((v,i)=>i>=7&&i<=17?nativeMoney(v):v);}
+  function skuNative(r){return r.slice(2).map((v,i)=>[5,6,7,8,9,10,22].includes(i+2)?nativeMoney(v):v);}
+  let specs=[
+    {name:'API_Финансы_магазин_v1',head:['Срез ID','Кабинет','Дата начисления API','Покрытие','Строки источника','POSTING строк','ITEM строк','NON_ITEM строк','OTHER строк','Начисления всего ₽ (не прибыль)','POSTING всего','ITEM всего','NON_ITEM всего','OTHER всего','POSTING по SKU','POSTING неразнесено','ITEM по SKU','ITEM неразнесено','NON_ITEM общие','OTHER общие','POSTING неразнесено строк','ITEM неразнесено строк','Наблюдение UTC','Источник'],stamp:22,key:r=>JSON.stringify(r.slice(0,3)),rows:a[5].map(r=>[digest,c,...dayNative(r),body.observed_at,source])},
+    {name:'API_Финансы_SKU_дни_v1',head:['Срез ID','Кабинет','Дата начисления API','SKU','Привязка RNP','Покрытие','POSTING строк','ITEM групп','ITEM листьев','POSTING top ₽','ITEM top ₽','sale_amount API ₽','commission API ₽','delivery API ₽','Остаток POSTING ₽','Строк sale_amount','Строк commission','Строк delivery','Положит. sale qty API','Положит. sale qty неизвестно','Отриц. sale qty API','Отриц. sale qty неизвестно','Неполные компоненты строк','Только доставка строк','Только комиссия строк','Остаток строк','SKU top ₽ (не прибыль)','Наблюдение UTC','Источник'],stamp:27,key:r=>JSON.stringify(r.slice(0,4)),rows:a[6].map(r=>[digest,c,r[0],r[1],skuScope(r[1]),state.get(r[0]),...skuNative(r),body.observed_at,source])},
+    {name:'API_Финансы_SKU_сборы_v1',head:['Срез ID','Кабинет','Дата начисления API','SKU','Тип сбора API ID','Начислено ₽','Привязка RNP','Покрытие','Наблюдение UTC','Источник'],stamp:8,key:r=>JSON.stringify(r.slice(0,5)),rows:a[7].map(r=>[digest,c,r[0],r[1],r[2],nativeMoney(r[3]),skuScope(r[1]),state.get(r[0]),body.observed_at,source])}
+  ];
+  let grid=0;for(let sh of props.values()){let g=sh.gridProperties;if(g){need(Number.isSafeInteger(g.rowCount)&&Number.isSafeInteger(g.columnCount),'GRID_META');grid+=g.rowCount*g.columnCount;}}
+  let planCells=0,planRows=0,newTabs=0,totalPlanBytes=0,anySnapshot=false,existing=[],latest=0;
+  function col(n){let out='';for(;n;n=Math.floor((n-1)/26))out=String.fromCharCode(65+(n-1)%26)+out;return out;}
+  function value(v){return v===null||v===undefined?'':v;}
+  for(let t of specs){
+    need(t.rows.every(r=>r.length===t.head.length),'PLAN_WIDTH');
+    let p=props.get(t.name),values=[];
+    if(p){
+      let g=p.gridProperties;
+      need(p.hidden===true&&g&&g.columnCount===t.head.length&&g.rowCount<=50000&&g.rowCount*g.columnCount<=1200000,'EXISTING_GRID');
+      values=Sheets.Spreadsheets.Values.get(cfg.id,"'"+t.name+"'!A1:"+col(t.head.length)+g.rowCount,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+      need(values.length>0&&JSON.stringify(values[0])===JSON.stringify(t.head),'EXISTING_HEADER');
+      let keys=new Set();
+      for(let r of values.slice(1)){
+        need(Array.isArray(r)&&typeof r[0]==='string'&&/^[a-f0-9]{64}$/.test(r[0])&&r[1]===c&&typeof r[2]==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r[2])&&isFinite(Date.parse(r[t.stamp])),'EXISTING_SCOPE');
+        let k=t.key(r);need(!keys.has(k),'EXISTING_DUP');keys.add(k);latest=Math.max(latest,Date.parse(r[t.stamp]));
+      }
+      let match=values.slice(1).filter(r=>r[0]===digest);if(match.length)anySnapshot=true;
+      existing.push({t,match});
+      let extra=Math.max(0,values.length+t.rows.length-g.rowCount);planCells+=extra*g.columnCount;
+    }else{
+      newTabs++;planCells+=Math.max(2,t.rows.length+1)*t.head.length;existing.push({t,match:[]});
+    }
+    planRows+=t.rows.length;totalPlanBytes+=JSON.stringify(t.rows).length+t.rows.length*t.head.length*42;
+  }
+  if(anySnapshot){
+    need(newTabs===0,'PARTIAL_SNAPSHOT');
+    for(let x of existing){
+      need(x.match.length===x.t.rows.length,'SNAPSHOT_COUNT');
+      for(let i=0;i<x.match.length;i++)for(let j=0;j<x.t.head.length;j++)if(j!==x.t.stamp)need(value(x.match[i][j])===value(x.t.rows[i][j]),'SNAPSHOT_MISMATCH');
+    }
+    return Object.assign(validated,{idempotent:true,existing_readback_verified:true,new_rows:0,planned_grid_cells_delta:0,new_tabs:0,native_writes:0});
+  }
+  need(stamp>=latest,'STALE_PLAN');
+  need(grid+planCells<=9900000&&totalPlanBytes<=5*1024*1024&&planRows<=72031,'NATIVE_PLAN_LIMIT');
+  return Object.assign(validated,{idempotent:false,existing_readback_verified:false,new_rows:planRows,planned_grid_cells_delta:planCells,new_tabs:newTabs,native_writes:0,planned_only:true,readback:false});
+}
+// END OZON_SKU_ACCRUAL_PRIVATE_PROBE_V1
