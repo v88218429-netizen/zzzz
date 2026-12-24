@@ -20,7 +20,7 @@ class Tests(unittest.TestCase):
         def item(n, start="2026-12-24", count=2):
             return {"product":{"nmId":n},"statistic":{"selected":{"period":{"start":start,"end":"2026-12-24"},"orderCount":count,"orderSum":100,"openCount":10,"cartCount":4}}}
         p={"data":{"currency":"RUB","products":[item(100),item(101,count=None)]}}
-        self.assertEqual(m.extract_period(p,"2026-12-24"),({100:[2,100.0,10,4]},{100,101}))
+        self.assertEqual(m.extract_period(p,"2026-12-24"),({100:[2,100.0,10,4]},{100,101},{100:["",""],101:["",""]}))
         p["data"]["products"]=[item(100,start="2026-12-23")]
         with self.assertRaises(ValueError): m.extract_period(p,"2026-12-24")
     def test_foreign_rejected(self):
