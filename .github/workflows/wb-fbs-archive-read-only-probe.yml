@@ -5,17 +5,22 @@ on:
     types: [completed]
     branches: [mainggg]
   workflow_dispatch:
+  push:
+    branches: [mainggg]
+    paths:
+      - '.github/workflows/wb-fbs-archive-read-only-probe.yml'
+      - 'wb_worker/fbs_status_archive_probe.py'
 permissions:
   contents: read
 jobs:
   inspect:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[fbs-archive-read-only-probe]')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[fbs-archive-count-diagnostic]')) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[fbs-archive-read-only-probe]')) }}
     name: "FBS archive ${{ matrix.client }}"
     strategy:
       max-parallel: 1
       fail-fast: false
       matrix:
-        client: [SANYCH, AIR, HOZYAYUSHKA]
+        client: ${{ fromJSON(github.event_name == 'push' && '["SANYCH"]' || '["SANYCH","AIR","HOZYAYUSHKA"]') }}
     concurrency:
       group: wb-fbs-status-only-${{ matrix.client }}
       cancel-in-progress: false
