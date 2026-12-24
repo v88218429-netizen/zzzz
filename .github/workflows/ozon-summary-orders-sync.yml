@@ -79,6 +79,9 @@ jobs:
           INPUT_STORE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_store || 'all' }}
           MATRIX_STORE: ${{ matrix.store }}
           EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PHASE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_phase || 'source' }}
+          INPUT_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_attempt || '0' }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -86,6 +89,20 @@ jobs:
           requested = os.environ.get('INPUT_STORE', 'all').strip()
           matrix_store = os.environ['MATRIX_STORE'].strip()
           selected = requested == 'all' or matrix_store in {x.strip() for x in requested.split(',') if x.strip()}
+          # DOM source committed before two ambiguous projection responses. Do
+          # not spend further historical/current source replays on the same
+          # bounded recovery chain. Normal schedule/manual and HZ stay intact.
+          dom_recovery_paused = (
+              os.environ.get('EVENT_NAME') == 'workflow_dispatch'
+              and requested == 'ДОМ' and matrix_store == 'ДОМ'
+              and os.environ.get('INPUT_PHASE') == 'source'
+              and os.environ.get('INPUT_ATTEMPT') in {'3','4','5'}
+          )
+          if dom_recovery_paused:
+              selected = False
+              print('OZON_DOM_SOURCE_RECOVERY_PAUSED=known_ambiguous_projection;native_recheck_required;not_a_publication', flush=True)
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+                  summary.write('ДОМ: повтор источника остановлен после неоднозначной записи; требуется проверка нативной проекции, публикация не подтверждена.\n')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write('run=' + ('true' if selected else 'false') + chr(10))
           print('OZON_SCOPE=store=' + matrix_store + ';run=' + str(selected).lower(), flush=True)
@@ -1212,7 +1229,7 @@ jobs:
 
   recover:
     needs: publish
-    if: ${{ always() && needs.publish.result == 'failure' && (github.event_name != 'workflow_dispatch' || inputs.resume_attempt != '5') }}
+    if: ${{ always() && needs.publish.result == 'failure' && (github.event_name != 'workflow_dispatch' || (inputs.resume_attempt != '5' && !(inputs.resume_store == 'ДОМ' && inputs.resume_phase == 'source' && contains(fromJSON('["3","4","5"]'), inputs.resume_attempt)))) }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
