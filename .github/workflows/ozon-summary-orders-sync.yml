@@ -62,7 +62,7 @@ jobs:
       group: ozon-summary-${{ matrix.cabinet }}
       queue: max
       cancel-in-progress: false
-    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-ozon-summary]')) }}
+    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[skip-ozon-summary]') || contains(github.event.head_commit.message, '[ozon-atomic-plan-only]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -82,6 +82,12 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_PHASE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_phase || 'source' }}
           INPUT_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_attempt || '0' }}
+          DEPLOY_MESSAGE: ${{ github.event.workflow_run.head_commit.message || '' }}
+          DEPLOY_EVENT: ${{ github.event.workflow_run.event || '' }}
+          DEPLOY_BRANCH: ${{ github.event.workflow_run.head_branch || '' }}
+          DEPLOY_CONCLUSION: ${{ github.event.workflow_run.conclusion || '' }}
+          DEPLOY_REPOSITORY: ${{ github.event.workflow_run.repository.full_name || '' }}
+          DEPLOY_HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name || '' }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -89,6 +95,17 @@ jobs:
           requested = os.environ.get('INPUT_STORE', 'all').strip()
           matrix_store = os.environ['MATRIX_STORE'].strip()
           selected = requested == 'all' or matrix_store in {x.strip() for x in requested.split(',') if x.strip()}
+          atomic_marker = os.environ.get('EVENT_NAME') == 'workflow_run' and '[ozon-atomic-plan-only]' in os.environ.get('DEPLOY_MESSAGE','')
+          trusted_atomic = atomic_marker and (
+              os.environ.get('DEPLOY_EVENT') == 'push' and os.environ.get('DEPLOY_BRANCH') == 'mainggg'
+              and os.environ.get('DEPLOY_CONCLUSION') == 'success'
+              and os.environ.get('DEPLOY_REPOSITORY') == 'v88218429-netizen/zzzz'
+              and os.environ.get('DEPLOY_HEAD_REPOSITORY') == 'v88218429-netizen/zzzz'
+          )
+          atomic_plan = bool(trusted_atomic and matrix_store == 'ДОМ')
+          if atomic_marker:
+              # No normal publisher or other account for any use of this marker.
+              selected = atomic_plan
           # DOM source committed before two ambiguous projection responses. Do
           # not spend further historical/current source replays on the same
           # bounded recovery chain. Normal schedule/manual and HZ stay intact.
@@ -105,6 +122,9 @@ jobs:
                   summary.write('ДОМ: повтор источника остановлен после неоднозначной записи; требуется проверка нативной проекции, публикация не подтверждена.\n')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write('run=' + ('true' if selected else 'false') + chr(10))
+              if atomic_marker:
+                  output.write('atomic_marker=true' + chr(10))
+                  output.write('atomic_plan=' + ('true' if atomic_plan else 'false') + chr(10))
           print('OZON_SCOPE=store=' + matrix_store + ';run=' + str(selected).lower(), flush=True)
           PY
       - name: Check configured authorization
@@ -125,8 +145,10 @@ jobs:
           echo "OZON_SCHEDULE_SYNC=run;reason=scheduled;защита от пересечений=отдельные очереди по кабинетам"
 
       - name: Check Ozon Seller API secret configuration
+        if: ${{ steps.scope.outputs.atomic_marker != 'true' || steps.scope.outputs.run == 'true' }}
         shell: bash
         env:
+          ATOMIC_PLAN_ONLY: ${{ steps.scope.outputs.atomic_plan }}
           OZON_DOM_CLIENT_ID: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
           OZON_DOM_API_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
           OZON_HOZYAYUSHKA_CLIENT_ID: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID }}
@@ -140,6 +162,8 @@ jobs:
               "OZON_HOZYAYUSHKA_CLIENT_ID",
               "OZON_HOZYAYUSHKA_API_KEY",
           )
+          if os.environ.get("ATOMIC_PLAN_ONLY") == "true":
+              names = names[:2] # Probe only DOM configuration; no HZ input read.
           for name in names:
               value = os.environ.get(name, "")
               if value:
@@ -155,6 +179,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
           DEPLOY_SHA: ${{ github.event.workflow_run.head_sha }}
+          ATOMIC_MARKER: ${{ steps.scope.outputs.atomic_marker }}
+          ATOMIC_PLAN: ${{ steps.scope.outputs.atomic_plan }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -167,6 +193,10 @@ jobs:
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
                   f.write("### Проверка запуска Ozon после выпуска\n\n" + reason + "\n")
               print("OZON_DEPLOY_SCOPE=run:" + run + ";phase:" + phase + ";reason:" + reason, flush=True)
+          if os.environ.get("ATOMIC_MARKER") == "true":
+              selected = os.environ.get("ATOMIC_PLAN") == "true"
+              decide("true" if selected else "false", "source", "ATOMIC_PLAN_ONLY_DOM" if selected else "ATOMIC_PLAN_SCOPE_NOT_SELECTED")
+              raise SystemExit(0)
           url = "https://api.github.com/repos/" + os.environ["GH_REPOSITORY"] + "/commits/" + os.environ["DEPLOY_SHA"]
           request = urllib.request.Request(url, headers={
               "Accept": "application/vnd.github+json",
@@ -239,6 +269,7 @@ jobs:
           RESUME_PHASE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_phase || steps.deploy_scope.outputs.resume_phase || 'source' }}
           RESUME_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_attempt || '0' }}
           RESUME_SOURCE_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_source_key || '' }}
+          ATOMIC_PLAN_ONLY: ${{ steps.scope.outputs.atomic_plan }}
           OZON_DOM_CLIENT_ID: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
           OZON_DOM_API_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
           OZON_HOZYAYUSHKA_CLIENT_ID: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID }}
@@ -246,8 +277,13 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import datetime, hashlib, json, os, time, urllib.error, urllib.request
+          import datetime, hashlib, json, os, time, urllib.error, urllib.request, sys
           from decimal import Decimal, InvalidOperation
+          atomic_plan_only = os.environ.get("ATOMIC_PLAN_ONLY") == "true"
+          if atomic_plan_only:
+              # Public workflow logs must not include source records, response
+              # bodies, exception arguments or private account data on error.
+              sys.excepthook = lambda kind, error, trace: print("OZA_PRIVATE_PLAN_SOURCE_FAILED="+kind.__name__, flush=True)
           from zoneinfo import ZoneInfo
 
           MOSCOW = ZoneInfo("Europe/Moscow")
@@ -269,6 +305,8 @@ jobs:
           target_store_name = os.environ.get("TARGET_STORE", "").strip()
           if {"1":"ДОМ", "2":"Хозяюшка"}.get(target_cabinet) != target_store_name:
               raise SystemExit("INVALID_MATRIX_CABINET")
+          if atomic_plan_only and (target_cabinet != "1" or target_store_name != "ДОМ" or resume_phase != "source" or os.environ.get("RESUME_ATTEMPT","0") != "0" or resume_source_key):
+              raise SystemExit("OZA_PRIVATE_PLAN_SCOPE")
           if target_cabinet in {"1","2"}:
               # Each Light has its historical archive; replay only recent closed and current dates.
               # Re-fetch overlaps for corrections without repeatedly loading 26k old orders.
@@ -589,7 +627,7 @@ jobs:
 
           # Read-only check for the currently supported Ozon accrual endpoint; keep order publication independent.
           finance_probe_day = "2026-10-31"
-          for cabinet, label, client_var, key_var in stores:
+          for cabinet, label, client_var, key_var in ([] if atomic_plan_only else stores):
               if cabinet != target_cabinet:
                   continue
               api_context = {"store": label, "flow": "FINANCE_PROBE", "page": 1}
@@ -749,6 +787,38 @@ jobs:
                   "ozon-orders-v3|cabinet=" + cabinet + "|period=" + COVERAGE_FROM + ".." + coverage_to
                   + "|sha256=" + source_digest
               )
+          if atomic_plan_only:
+              if target_cabinet != "1" or list(completed_accounts) != ["1"] or list(active_store_jobs) != [("1","ДОМ")] or not records_by_cabinet.get("1"):
+                  raise SystemExit("OZA_PRIVATE_PLAN_SOURCE_SCOPE")
+              store_records = records_by_cabinet["1"]
+              if any(record.get("cabinet") != "1" for record in store_records):
+                  raise SystemExit("OZA_PRIVATE_PLAN_SOURCE_SCOPE")
+              source_key = order_source_keys.get("1","")
+              if not source_key or not source_key.startswith("ozon-orders-v3|cabinet=1|"):
+                  raise SystemExit("OZA_PRIVATE_PLAN_SOURCE_KEY")
+              payload = {"token":os.environ["WEBHOOK_SECRET"],"action":"ozon_light_orders_atomic_plan","mode":"PLAN_ONLY",
+                  "source":"ozon_seller_api","order_schema_version":3,"complete":True,"completed_accounts":["1"],
+                  "target_cabinet":"1","exported_at":exported_at,"coverage_from":COVERAGE_FROM,"coverage_to":coverage_to,
+                  "source_key":source_key,"source_data_sha256":source_key.rsplit("=",1)[1],"records":store_records}
+              req = urllib.request.Request(url,data=json.dumps(payload,ensure_ascii=False,separators=(",",":")).encode("utf-8"),
+                  headers={"Content-Type":"application/json"},method="POST")
+              try:
+                  with urllib.request.urlopen(req,timeout=240) as response:
+                      plan=json.load(response)
+              except urllib.error.HTTPError as error:
+                  raise SystemExit("OZA_PRIVATE_PLAN_HTTP_"+str(error.code))
+              except (OSError,ValueError,TimeoutError):
+                  raise SystemExit("OZA_PRIVATE_PLAN_NETWORK_OR_JSON")
+              if not isinstance(plan,dict) or plan.get("ok") is not True:
+                  err=plan.get("error","") if isinstance(plan,dict) else ""
+                  raise SystemExit(err if isinstance(err,str) and __import__("re").fullmatch(r"OZA_[A-Z_]+",err) else "OZA_PRIVATE_PLAN_REJECTED")
+              if plan.get("action")!="ozon_light_orders_atomic_plan" or plan.get("mode")!="PLAN_ONLY" or plan.get("target")!="LIGHT" or plan.get("cabinet")!="1" or plan.get("native_write") is not False:
+                  raise SystemExit("OZA_PRIVATE_PLAN_READ_ONLY_SCOPE")
+              fields=("requests","changed_blocks","changed_cells","estimated_payload_bytes","critical_store_readback_ranges","native_preflight_ms","plan_ms")
+              if any(not isinstance(plan.get(k),int) or isinstance(plan[k],bool) or plan[k]<0 for k in fields):
+                  raise SystemExit("OZA_PRIVATE_PLAN_METRICS")
+              print("OZA_PRIVATE_PLAN_VERIFIED="+json.dumps({k:plan[k] for k in fields},separators=(",",":"))+";native_write=false",flush=True)
+              raise SystemExit(0) # Never enter normal orders or accrual publication.
           published = {}
           failures = []
           for cabinet, store_name in active_store_jobs:
@@ -1229,7 +1299,7 @@ jobs:
 
   recover:
     needs: publish
-    if: ${{ always() && needs.publish.result == 'failure' && (github.event_name != 'workflow_dispatch' || (inputs.resume_attempt != '5' && !(inputs.resume_store == 'ДОМ' && inputs.resume_phase == 'source' && contains(fromJSON('["3","4","5"]'), inputs.resume_attempt)))) }}
+    if: ${{ always() && needs.publish.result == 'failure' && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[ozon-atomic-plan-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.resume_attempt != '5' && !(inputs.resume_store == 'ДОМ' && inputs.resume_phase == 'source' && contains(fromJSON('["3","4","5"]'), inputs.resume_attempt)))) }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
