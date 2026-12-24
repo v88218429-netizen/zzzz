@@ -62,7 +62,7 @@
         {
           "path": "scripts/github_runtime.py",
           "url": "https://raw.githubusercontent.com/v88218429-netizen/zzzz/mainggg/wb_ai_manager/source/scripts/github_runtime.py",
-          "sha256": "f42c72a1aa2e2ee579f69529904e1dcf730d61eb0d030d2012b80fe8511b8f5e"
+          "sha256": "bafae6d18aa84018d1d970910e20dfd9a90e334645c129f5b184678dfb5d0b7a"
         },
         {
           "path": "scripts/install_launchd.sh",
@@ -151,7 +151,7 @@
         {
           "path": "src/wb_control_center/agents/advertising.py",
           "url": "https://raw.githubusercontent.com/v88218429-netizen/zzzz/mainggg/wb_ai_manager/source/src/wb_control_center/agents/advertising.py",
-          "sha256": "a45c59f20f55881df9f67d9156986955f5df8a9f8561dbf2d62a411b9f1d7af8"
+          "sha256": "0e6df91482ed9f8cc9fd3f046c76a752c4d85cd17f60e8563a1780c54d0d6a11"
         },
         {
           "path": "src/wb_control_center/agents/api_health.py",
@@ -336,7 +336,7 @@
         {
           "path": "src/wb_control_center/engine.py",
           "url": "https://raw.githubusercontent.com/v88218429-netizen/zzzz/mainggg/wb_ai_manager/source/src/wb_control_center/engine.py",
-          "sha256": "40eb5598f1894dbd4ccd5b6d1332bbc132818ff75be34ba0b2a64a66da143d78"
+          "sha256": "f7671290047e3156c47d099f9421085a325cab72cf56dd90d9f3df479911b0d0"
         },
         {
           "path": "src/wb_control_center/investigation.py",
@@ -351,7 +351,7 @@
         {
           "path": "src/wb_control_center/mcp_client.py",
           "url": "https://raw.githubusercontent.com/v88218429-netizen/zzzz/mainggg/wb_ai_manager/source/src/wb_control_center/mcp_client.py",
-          "sha256": "ad10684af0e32c22598335c9c5810b69cc9434331f18970e180fc5363a23cdce"
+          "sha256": "812afcd0a6d9ff35536eae4d76ba8acade10225f4c29912803fd26988200a757"
         },
         {
           "path": "src/wb_control_center/metrics.py",
@@ -381,7 +381,7 @@
         {
           "path": "src/wb_control_center/optimizer_acceptance.py",
           "url": "https://raw.githubusercontent.com/v88218429-netizen/zzzz/mainggg/wb_ai_manager/source/src/wb_control_center/optimizer_acceptance.py",
-          "sha256": "bbf4119300dc4613204212bd24c646b6ee76ccf842127e8f629659a23d9971e0"
+          "sha256": "1cd95d3c79683e9ccd3959a456c76e249ece3653ddc24e7dbc0762f1f6976765"
         },
         {
           "path": "src/wb_control_center/outcome_evaluator.py",
