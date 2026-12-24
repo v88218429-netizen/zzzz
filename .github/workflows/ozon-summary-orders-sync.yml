@@ -28,6 +28,11 @@ on:
         type: string
         required: false
         default: ""
+      schema_probe:
+        description: Разовая диагностика схемы API (не для штатного сбора)
+        type: boolean
+        required: false
+        default: false
   workflow_run:
     workflows: ["Sellmonitor GitHub worker deploy"]
     types: [completed]
@@ -270,6 +275,7 @@ jobs:
           RESUME_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_attempt || '0' }}
           RESUME_SOURCE_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_source_key || '' }}
           ATOMIC_PLAN_ONLY: ${{ steps.scope.outputs.atomic_plan }}
+          SCHEMA_PROBE_REQUEST: ${{ github.event_name == 'workflow_dispatch' && inputs.schema_probe == true && inputs.resume_attempt == '0' && (inputs.resume_store == 'ДОМ' || inputs.resume_store == 'Хозяюшка') }}
           OZON_DOM_CLIENT_ID: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
           OZON_DOM_API_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
           OZON_HOZYAYUSHKA_CLIENT_ID: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID }}
@@ -280,6 +286,9 @@ jobs:
           import datetime, hashlib, json, os, time, urllib.error, urllib.request, sys
           from decimal import Decimal, InvalidOperation
           atomic_plan_only = os.environ.get("ATOMIC_PLAN_ONLY") == "true"
+          schema_probe_requested = not atomic_plan_only and os.environ.get("SCHEMA_PROBE_REQUEST") == "true" and os.environ.get("RESUME_ATTEMPT","0") == "0"
+          if not schema_probe_requested:
+              print("OZON_SCHEMA_DIAGNOSTICS=skipped;reason=not_explicit_single_cabinet_first_manual_attempt", flush=True)
           if atomic_plan_only:
               # Public workflow logs must not include source records, response
               # bodies, exception arguments or private account data on error.
@@ -625,9 +634,9 @@ jobs:
               store_posting_counts = {}
               records = []
 
-          # Read-only check for the currently supported Ozon accrual endpoint; keep order publication independent.
+          # Optional historical schema diagnostic only; it is not consumed by orders or finance publication.
           finance_probe_day = "2026-10-31"
-          for cabinet, label, client_var, key_var in ([] if atomic_plan_only else stores):
+          for cabinet, label, client_var, key_var in (stores if schema_probe_requested and not atomic_plan_only else []):
               if cabinet != target_cabinet:
                   continue
               api_context = {"store": label, "flow": "FINANCE_PROBE", "page": 1}
@@ -973,10 +982,10 @@ jobs:
               ordered_keys = [order_source_keys[cabinet] for cabinet, store_name in active_store_jobs if store_name in published]
               order_batch_digest = hashlib.sha256(json.dumps(sorted(ordered_keys), ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
               checkpoint("finance", target_store_name, "RUNNING", "ozon-orders-batch-v2|period=" + COVERAGE_FROM + ".." + coverage_to + "|sha256=" + order_batch_digest, "order_readback=true", "проверить финансовый источник")
-          # OZON_ANALYTICS_ACCESS_PROBE_V2: one supported daily product metric probe per cabinet; no traffic or ad attribution is inferred.
+          # Optional OZON_ANALYTICS_ACCESS_PROBE_V2 diagnostics; no traffic or ad attribution is inferred.
           analytics_day = (datetime.datetime.now(MOSCOW).date() - datetime.timedelta(days=2)).isoformat()
           analytics_metrics = ["revenue", "ordered_units"]
-          for cabinet, label, client_var, key_var in stores:
+          for cabinet, label, client_var, key_var in (stores if schema_probe_requested else []):
               if cabinet != target_cabinet:
                   continue
               headers = {
