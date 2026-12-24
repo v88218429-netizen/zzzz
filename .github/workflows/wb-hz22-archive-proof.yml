@@ -23,7 +23,7 @@ jobs:
       - name: Checkout existing encrypted private source only
         uses: actions/checkout@v4
         with:
-          ref: traffic-state
+          ref: 2e81c5cd38c9bfddc315c10e7a3642b9e5e66130
           path: .hz22-encrypted
           persist-credentials: false
       - name: Exact own scope archive proof, no output files or append
