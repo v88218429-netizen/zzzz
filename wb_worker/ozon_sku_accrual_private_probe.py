@@ -8,6 +8,11 @@ import ozon_sku_accrual_source as proof
 from ozon_sku_accrual_catalog import own_roster,accrual_day
 from ozon_sku_accrual_aggregate import aggregate
 from ozon_sku_accrual_payload import make_payload
+class OwnerBridgeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        target=urllib.parse.urlparse(newurl)
+        proof.require(target.scheme=="https" and target.hostname in {"script.google.com","script.googleusercontent.com"} and target.port in (None,443),"BRIDGE_REDIRECT")
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
 def main():
     proof.require(os.environ.get("OZON_SKU_ACCRUAL_PROBE_ARMED")=="yes","NOT_ARMED")
     store=os.environ.get("OZON_STORE","")
@@ -40,7 +45,7 @@ def main():
     proof.require(len(urls)==1,"BRIDGE_CONFIG")
     req=urllib.request.Request(urls[0],method="POST",data=json.dumps(payload,ensure_ascii=False,separators=(",",":")).encode(),headers={"Content-Type":"application/json","Accept":"application/json"})
     try:
-        with urllib.request.urlopen(req,timeout=355) as response:
+        with urllib.request.build_opener(OwnerBridgeRedirect()).open(req,timeout=355) as response:
             final=urllib.parse.urlparse(response.geturl())
             proof.require(final.scheme=="https" and final.hostname in {"script.google.com","script.googleusercontent.com"},"BRIDGE_REDIRECT")
             result=json.load(response)
