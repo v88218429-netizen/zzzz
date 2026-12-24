@@ -46,7 +46,11 @@ def native_stamp(proof,cabinet,now):
     if proof.get("row_found") is not True or proof.get("state") not in {"CURRENT","ABSENT_IN_COMPLETE_EXPORT"}:stop("OZF_NATIVE_ROW_STATE")
     observed=utc(value)
     if today(observed)!=today(now) or observed>now+dt.timedelta(minutes=1):stop("OZF_NATIVE_STAMP_SCOPE")
-    if proof.get("price_state") not in {"COMPLETE_RUB","PARTIAL_RUB","LEGACY_V2","ABSENT_PRICE"}:stop("OZF_PRICE_STATE")
+    price_state=proof.get("price_state")
+    if price_state not in {"COMPLETE_RUB","PARTIAL_RUB","LEGACY_V2","ABSENT_PRICE"}:stop("OZF_PRICE_STATE")
+    if price_state=="LEGACY_V2":
+        if proof.get("price_observed_at") is not None:stop("OZF_PRICE_STAMP")
+    elif utc(proof.get("price_observed_at"))>observed+dt.timedelta(minutes=1):stop("OZF_PRICE_STAMP")
     return observed.isoformat().replace("+00:00","Z"),now-observed>AGE
 
 def native_decision(first,second,cabinet,now):
