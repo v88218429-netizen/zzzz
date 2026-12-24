@@ -40,7 +40,9 @@ def parse_page(obj,version):
             need(isinstance(raw,list) and len(raw)==len(set(raw)),"BAD_PLACEMENT")
             placements=normalize_placements(raw)
         raw_placements=tuple(sorted(k for k,v in raw.items() if v is True)) if version==2 else tuple(sorted(raw))
-        campaign={"status":status,"payment":settings.get("payment_type" if version==2 else "paymentType"),
+        name=settings.get("name")
+        need(name is None or isinstance(name,str),"BAD_NAME")
+        campaign={"name":name,"status":status,"payment":settings.get("payment_type" if version==2 else "paymentType"),
                   "bid_type":c.get("bid_type" if version==2 else "bidType"),"placements":placements,
                   "placements_raw":raw_placements,"updated":(c.get("timestamps") or {}).get("updated"),
                   "currency":c.get("currency"),"bid_type_present":("bid_type" if version==2 else "bidType") in c}
