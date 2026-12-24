@@ -111,9 +111,11 @@ def evaluate_optimizer_acceptance(
         now = now.replace(tzinfo=timezone.utc)
     blockers: list[str] = []
     warnings: list[str] = []
+    phases: dict[str, Any] = {"sweep_pending_shops": [], "source_blocked_shops": [], "economics_blocked_shops": [], "source_errors": 0, "economics_model_blocked": False, "connections_blocked": False}
     shops = optimizer_state.get("shops") if isinstance(optimizer_state.get("shops"), dict) else {}
     sweep_rows: dict[str, dict[str, Any]] = {}
     if len(cabinets) != 3 or sum(1 for cab in cabinets.values() if cab.get("wb_connected") is True) != 3:
+        phases["connections_blocked"] = True
         blockers.append("Не подтверждены подключения всех трёх кабинетов WB.")
 
     for code, name in SHOP_NAMES.items():
@@ -134,11 +136,14 @@ def evaluate_optimizer_acceptance(
             "campaigns_seen": campaigns_seen, "campaigns_total": campaigns_total,
             "products_seen": products_seen, "products_total": products_total,
         }
+        if not item.get("wb_connected") or not item.get("observed_at"):
+            phases["source_blocked_shops"].append(code)
         if not item.get("wb_connected"):
             blockers.append(f"{name}: подключение кабинета не подтверждено.")
         if not item.get("observed_at"):
             blockers.append(f"{name}: нет времени последнего снимка оптимизатора.")
         if not acceptance_complete:
+            phases["sweep_pending_shops"].append(code)
             last_text = (
                 f"; последний полный обход {last_completed.get('completed_at')} "
                 f"({completed_age:.0f} мин. назад)"
@@ -176,6 +181,7 @@ def evaluate_optimizer_acceptance(
         and snapshot_date is not None and 0 <= age_days <= 7
     )
     if not economics_ok:
+        phases["economics_model_blocked"] = True
         blockers.append("Юнит-экономика не подтверждена как текущая: нужен живой снимок модели с датой не старше 7 дней.")
     products = [p for p in own.get("products", []) if isinstance(p, dict)]
     product_by_shop: dict[str, dict[str, dict[str, Any]]] = {code: {} for code in SHOP_NAMES}
@@ -317,8 +323,10 @@ def evaluate_optimizer_acceptance(
             "advertised_products": len(campaign_nms), "matched_products": matched, "decision_ready_products": ready,
         }
         if campaign_nms and ready < len(campaign_nms):
+            phases["economics_blocked_shops"].append(code)
             blockers.append(f"{name}: юнит-экономика подтверждена для {ready}/{len(campaign_nms)} рекламируемых товаров по точному nmID и кабинету.")
         elif not campaign_nms and sweep_rows[code]["products_total"]:
+            phases["economics_blocked_shops"].append(code)
             blockers.append(f"{name}: рекламируемые nmID не переданы для проверки связи с юнит-экономикой.")
 
     if economics.get("semantics") == "plan_model_only":
@@ -336,6 +344,7 @@ def evaluate_optimizer_acceptance(
         warnings.append(f"Поисковые факты неполные: свежих {fresh_rows}/{query_rows}, заблокировано {blocked_rows}; рекламные решения не используют их как обязательное условие.")
     for error in source_errors or []:
         if isinstance(error, dict):
+            phases["source_errors"] += 1
             blockers.append(f"Ошибка источника: {error.get('stage') or 'неизвестный этап'}.")
 
     deduplicated = list(dict.fromkeys(blockers))
@@ -343,6 +352,7 @@ def evaluate_optimizer_acceptance(
         "ready": not deduplicated,
         "status": "ready" if not deduplicated else "not_ready",
         "blockers": deduplicated,
+        "phase_checkpoint": phases,
         "warnings": warnings,
         "shops": sweep_rows,
         "economics": {

@@ -62,7 +62,7 @@
         {
           "path": "scripts/github_runtime.py",
           "url": "https://raw.githubusercontent.com/v88218429-netizen/zzzz/mainggg/wb_ai_manager/source/scripts/github_runtime.py",
-          "sha256": "f42c72a1aa2e2ee579f69529904e1dcf730d61eb0d030d2012b80fe8511b8f5e"
+          "sha256": "af166af7a532fc6e60fe4e09cb2b311a30dd4c3cc8b739e9105d34808f61c1bc"
         },
         {
           "path": "scripts/install_launchd.sh",
@@ -381,7 +381,7 @@
         {
           "path": "src/wb_control_center/optimizer_acceptance.py",
           "url": "https://raw.githubusercontent.com/v88218429-netizen/zzzz/mainggg/wb_ai_manager/source/src/wb_control_center/optimizer_acceptance.py",
-          "sha256": "bbf4119300dc4613204212bd24c646b6ee76ccf842127e8f629659a23d9971e0"
+          "sha256": "1cd95d3c79683e9ccd3959a456c76e249ece3653ddc24e7dbc0762f1f6976765"
         },
         {
           "path": "src/wb_control_center/outcome_evaluator.py",
