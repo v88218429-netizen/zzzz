@@ -56,5 +56,11 @@ jobs:
           WB_API_TOKEN_AP: ${{ secrets.WB_API_TOKEN_AP }}
           WB_API_TOKEN_AA: ${{ secrets.WB_API_TOKEN_AA }}
           WB_API_TOKEN_YV: ${{ secrets.WB_API_TOKEN_YV }}
-          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
-        run: python wb_worker/wb_current_funnel_light.py
+          WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          SOURCE_ONLY: ${{ github.event_name == 'push' }}
+        run: |
+          set -euo pipefail
+          args=()
+          [[ "$SOURCE_ONLY" != true ]] || args=(--source-only)
+          python wb_worker/wb_current_funnel_light.py "${args[@]}"
