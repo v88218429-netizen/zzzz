@@ -1,0 +1,12 @@
+# Private seller price bridge receiver (draft only)
+
+The existing scheduled price job already calls the official own AP/AA/YV seller Prices API, but the old destination is anyone-writable and its first-size flattening loses size-level distinctions. Do not copy its values as authority, change sharing, or request the source a second time.
+
+**Proposed adapter contract:**
+1. In the existing authorized runner, retain the in-memory complete paginated `listGoods` response for each own account. Generate both the existing output (unchanged for now) and the private size-level payload from that same response. No extra WB fetch; no token leaves the existing secret context; no raw rows/logs/artifacts.
+2. Existing protected owner bridge adds a reviewed action restricted to a fixed private destination ID stored only in Script Properties, not repository/public logs. First owner-side probe verifies destination identity, private ACL/owner/no shared drive, exact header/grid and own RNP 119 price expected roster current date/account/check timestamp. Return count/digest only. No raw roster export to public sources.
+3. Sender checks exact own roster digest against complete API response, preserves each size ID/price/discounted price/club fields; no first-size shortcut. Missing/unknown/duplicate rows fail before commit; separate account manifests, no mix.
+4. Receiver independently validates exact current own roster, source/size/revision/digests and private ACL, then claims a short module-specific destination lease. No external API inside lock; recheck current destination revision; one Advanced Sheets batchUpdate for changed rows + manifest/control only, no deletes/formats/access changes. Independent native readback exact; ambiguous response no blind retry.
+5. Existing public writer/consumers stay untouched until private route actual native verified, consumer mapping exact and user explicitly decides public ACL. This draft contains pure receiver planner/tests only: no dispatch edit, Script Properties change, bridge deployment, API call or destination data.
+
+Direct Sheets OAuth in current GitHub clasp profile is unproven/insufficient (actual probe denied). Do not use it as workaround. The owner bridge already has authorized spreadsheet access, but its source deployment shares the same bound Apps Script project as K2; coordinate shared project deployment serialization before any activation.
