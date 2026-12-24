@@ -8515,6 +8515,8 @@ function doPost(e) {
     var action = String(body.action || 'tick');
 
     sellmonitorGithubWebAuth_(body.token || body.key, action);
+    if(action==='fbs_status_poll_candidates')return sellmonitorGithubWebJson_(fbsPollCandidates_(body));
+    if(action==='fbs_status_poll_apply')return sellmonitorGithubWebJson_(fbsPollApply_(body));
     // Authenticated Ozon ads route: only compact Light workbooks, no archive mutations.
     if (action === 'publish_ozon_performance_daily' || action === 'publish_ozon_performance_sku_daily') {
       return sellmonitorGithubWebJson_(ozPerfLightPublish_(body, action === 'publish_ozon_performance_sku_daily', action));
@@ -10511,3 +10513,113 @@ function sellmonitorGithubPublishWbContentRoster_(body) {
   } finally {try{wbCurrentOpsRelease_(lease);}catch(ignored){}}
 }
 // WB_CONTENT_ROSTER_V1_END
+
+// BEGIN FBS_STATUS_ONLY_POLL_V1
+const FBS_STATUS_POLL_BOOKS=Object.freeze({
+  SANYCH:'1v0qt-thJDOw3tLFdZVGhdXJdBM8rDPRz9mHlcHmuuyM',
+  AIR:'1qJvhEOIku7sOMydfrUz0PR5dkcU0sLjv433pa1MFBcM',
+  HOZYAYUSHKA:'1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk'
+});
+const FBS_STATUS_POLL_TERMINAL=new Set(['sold','canceled','canceled_by_client','declined_by_client','defect','canceled_by_missed_call','canceled_by_carrier']);
+const FBS_STATUS_POLL_SELLER={new:'Новый',confirm:'На сборке',complete:'Передан в доставку',cancel:'Отменён продавцом',cancel_carrier:'Отменён перевозчиком'};
+const FBS_STATUS_POLL_WB={waiting:'WB ожидает заказ',sorted:'Отсортирован WB',sold:'Продан',canceled:'Отменён WB',canceled_by_client:'Отказ покупателя',declined_by_client:'Отмена покупателем в первый час',ready_for_pickup:'Готов к получению',defect:'Брак',canceled_by_missed_call:'Отмена из-за недозвона',postponed_delivery:'Доставка отложена',accepted_by_carrier:'Принят перевозчиком',sent_to_carrier:'Отправлен перевозчику',delivering_by_carrier:'Доставка перевозчиком',canceled_by_carrier:'Отменён перевозчиком'};
+function fbsPollSerial_(iso){return (Date.parse(iso)+3*3600000)/86400000+25569;}
+function fbsPollCutoff_(now){
+  // Marketplace status is documented only for orders <=3 calendar months.
+  var d=new Date(now+3*3600000),y=d.getUTCFullYear(),m=d.getUTCMonth()-3,day=d.getUTCDate();
+  var last=new Date(Date.UTC(y,m+1,0)).getUTCDate();
+  return Date.UTC(y,m,Math.min(day,last))/86400000+25569;
+}
+function fbsPollMeta_(body){
+  var client=String(body&&body.client||'').trim().toUpperCase(),id=FBS_STATUS_POLL_BOOKS[client];
+  if(!id)throw Error('FBS_POLL_CLIENT_NOT_ALLOWED');
+  var m=Sheets.Spreadsheets.get(id,{fields:'spreadsheetId,properties(timeZone),sheets(properties(sheetId,title,gridProperties))'});
+  if(m.spreadsheetId!==id||m.properties.timeZone!=='Europe/Moscow')throw Error('FBS_POLL_TARGET_OR_TIMEZONE');
+  var sheets=new Map((m.sheets||[]).map(x=>[x.properties.title,x.properties]));
+  var orders=sheets.get('📦 FBS Заказы'),history=sheets.get('🕘 История статусов');
+  if(!orders||!history)throw Error('FBS_POLL_SHEETS_MISSING');
+  var h=Sheets.Spreadsheets.Values.batchGet(id,{ranges:["'📦 FBS Заказы'!A1:W1","'🕘 История статусов'!A1:L1"],valueRenderOption:'UNFORMATTED_VALUE'}).valueRanges||[];
+  var a=h[0]&&h[0].values&&h[0].values[0]||[],b=h[1]&&h[1].values&&h[1].values[0]||[];
+  if(a[0]!=='ID заказа'||a[1]!=='Дата заказа'||a[4]!=='Статус продавца'||a[5]!=='Статус WB'||a[6]!=='Статус по-русски'||a[7]!=='Артикул продавца'||a[21]!=='Последнее изменение'||a[22]!=='Последняя проверка'||
+     JSON.stringify(b)!==JSON.stringify(['Время фиксации','ID заказа','Артикул продавца','Дата заказа','Старый supplierStatus','Новый supplierStatus','Старый wbStatus','Новый wbStatus','Возраст заказа','Тип события','Описание','Источник']))throw Error('FBS_POLL_SCHEMA');
+  return {client,id,orders,history};
+}
+function fbsPollCandidates_(b){
+  var p=fbsPollMeta_(b),start=Number(b.start_row||2),size=Number(b.page_rows||3000),staleHours=Number(b.stale_hours===undefined?1:b.stale_hours),now=Date.now();
+  if(!Number.isInteger(start)||start<2||!Number.isInteger(size)||size<1||size>5000||!isFinite(staleHours)||staleHours<0||staleHours>168)throw Error('FBS_POLL_PAGE');
+  var end=Math.min(p.orders.gridProperties.rowCount,start+size-1),cutoff=fbsPollCutoff_(now),fresh=fbsPollSerial_(new Date(now-staleHours*3600000).toISOString());
+  if(start>end)return {ok:true,action:'fbs_status_poll_candidates',client:p.client,known:[],candidates:[],next_row:null,scanned:0,archive_required:0,invalid_date:0};
+  var values=Sheets.Spreadsheets.Values.batchGet(p.id,{ranges:["'📦 FBS Заказы'!A"+start+":F"+end,"'📦 FBS Заказы'!W"+start+":W"+end],valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'}).valueRanges||[];
+  if(values.length!==2)throw Error('FBS_POLL_PAGE_READ');
+  var rows=values[0].values||[],times=values[1].values||[],known=[],candidates=[],archive=0,invalid=0;
+  rows.forEach((r,i)=>{
+    var id=String(r[0]||'');if(!/^\d{6,20}$/.test(id))return;known.push(id);
+    var seller=String(r[4]||''),wb=String(r[5]||'');if(FBS_STATUS_POLL_TERMINAL.has(wb))return;
+    if(typeof r[1]!=='number'||!isFinite(r[1])){invalid++;return;}
+    if(r[1]<cutoff){archive++;return;}
+    var t=(times[i]||[])[0];if(typeof t==='number'&&t>=fresh)return;
+    candidates.push({id:id,row:start+i,checked:typeof t==='number'?t:0});
+  });
+  return {ok:true,action:'fbs_status_poll_candidates',client:p.client,known,candidates,next_row:end<p.orders.gridProperties.rowCount?end+1:null,scanned:end-start+1,archive_required:archive,invalid_date:invalid};
+}
+function fbsPollPlan_(observations,native,now){
+  var seen=new Set(),rowSeen=new Set(),patch=[],events=[],stale=0,replay=0,skippedTerminal=0;
+  observations.forEach(o=>{
+    var id=String(o.id||''),row=Number(o.row),seller=String(o.supplierStatus||''),wb=String(o.wbStatus||''),ts=String(o.observedAt||''),ms=Date.parse(ts);
+    if(!/^\d{6,20}$/.test(id)||seen.has(id)||!Number.isInteger(row)||row<2||rowSeen.has(row)||!Object.prototype.hasOwnProperty.call(FBS_STATUS_POLL_SELLER,seller)||!Object.prototype.hasOwnProperty.call(FBS_STATUS_POLL_WB,wb)||!isFinite(ms)||ms>now+5*60000||ms<now-60*60000)throw Error('FBS_POLL_OBSERVATION_INVALID');
+    seen.add(id);rowSeen.add(row);
+    var r=native[row];if(!r||String(r[0]||'')!==id)throw Error('FBS_POLL_ROW_ID_CHANGED');
+    if(typeof r[1]!=='number'||r[1]<fbsPollCutoff_(now))throw Error('FBS_POLL_DATE_SCOPE');
+    var os=String(r[4]||''),ow=String(r[5]||''),oldTs=r[22],serial=fbsPollSerial_(ts),changed=os!==seller||ow!==wb;
+    if(FBS_STATUS_POLL_TERMINAL.has(ow)&&!FBS_STATUS_POLL_TERMINAL.has(wb)){skippedTerminal++;return;}
+    if(typeof oldTs==='number'&&oldTs>=serial-1e-8){if(!changed&&Math.abs(oldTs-serial)<1e-8)replay++;else stale++;return;}
+    var human=FBS_STATUS_POLL_SELLER[seller]+' / '+FBS_STATUS_POLL_WB[wb];
+    patch.push({id,row,serial,seller,wb,human,changed,oldChange:r[21]});
+    if(changed)events.push([serial,id,String(r[7]||''),r[1],os,seller,ow,wb,'','СМЕНА СТАТУСА',human+' · наблюдение API, не точная дата события','WB_STATUS_API_OBSERVED']);
+  });
+  return {patch,events,stale,replay,skippedTerminal};
+}
+function fbsPollApply_(b){
+  if(b.source!=='wb_marketplace_status'||!Array.isArray(b.observations)||!b.observations.length||b.observations.length>200)throw Error('FBS_POLL_BATCH');
+  var p=fbsPollMeta_(b),props=PropertiesService.getScriptProperties(),lock=LockService.getUserLock(),leaseKey='GITHUB_FBS_INGEST_LEASE_'+p.client,token=Utilities.getUuid(),claimed=false;
+  if(!lock.tryLock(10000))return {ok:false,action:'fbs_status_poll_apply',client:p.client,error:'GITHUB_FBS_LOCK_BUSY'};
+  try{
+    var current;try{current=JSON.parse(props.getProperty(leaseKey)||'null')}catch(e){}
+    if(current&&Number(current.expiresAt)>Date.now())return {ok:false,action:'fbs_status_poll_apply',client:p.client,error:'GITHUB_FBS_LOCK_BUSY'};
+    props.setProperty(leaseKey,JSON.stringify({token:token,expiresAt:Date.now()+7*60000}));claimed=true;
+  }finally{lock.releaseLock();}
+  try{
+    var nums=b.observations.map(o=>Number(o.row)).sort((a,b)=>a-b),groups=[];
+    if(nums.some(x=>!Number.isInteger(x)||x<2||x>p.orders.gridProperties.rowCount))throw Error('FBS_POLL_ROW_RANGE');
+    nums.forEach(n=>{var g=groups[groups.length-1];if(!g||n-g[1]>15||n-g[0]>200)groups.push([n,n]);else g[1]=n;});
+    function readRows(){
+      var map={};
+      for(var i=0;i<groups.length;i+=40){var part=groups.slice(i,i+40),got=Sheets.Spreadsheets.Values.batchGet(p.id,{ranges:part.map(g=>"'📦 FBS Заказы'!A"+g[0]+":W"+g[1]),valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'}).valueRanges||[];
+        if(got.length!==part.length)throw Error('FBS_POLL_NATIVE_READ');
+        part.forEach((g,j)=>(got[j].values||[]).forEach((r,k)=>map[g[0]+k]=r));
+      }return map;
+    }
+    var plan=fbsPollPlan_(b.observations,readRows(),Date.now()),requests=[];
+    function val(x){return {userEnteredValue:typeof x==='number'?{numberValue:x}:{stringValue:String(x??'')}};}
+    function cells(row,col,values){return {updateCells:{start:{sheetId:p.orders.sheetId,rowIndex:row-1,columnIndex:col-1},rows:[{values:values.map(val)}],fields:'userEnteredValue'}};}
+    plan.patch.forEach(x=>{
+      if(x.changed){requests.push(cells(x.row,5,[x.seller,x.wb,x.human]));requests.push(cells(x.row,22,[x.serial,x.serial]));}
+      else requests.push(cells(x.row,23,[x.serial]));
+    });
+    if(plan.events.length)requests.push({appendCells:{sheetId:p.history.sheetId,rows:plan.events.map(r=>({values:r.map((x,i)=>{var c=val(x);if(i===0||i===3)c.userEnteredFormat={numberFormat:{type:'DATE_TIME',pattern:'dd.MM.yyyy HH:mm:ss'}};return c;})})),fields:'userEnteredValue,userEnteredFormat.numberFormat'}});
+    if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},p.id);
+    // Atomic state+history update. Replaying same observedAt cannot duplicate a
+    // transition; unchanged observations update W, never V or manual fields.
+    var actual=readRows(),eq=(a,b)=>typeof a==='number'&&typeof b==='number'?Math.abs(a-b)<1e-8:String(a??'')===String(b??'');
+    plan.patch.forEach(x=>{var r=actual[x.row]||[];if(String(r[0]||'')!==x.id||!eq(r[4],x.seller)||!eq(r[5],x.wb)||!eq(r[22],x.serial)||!eq(r[21],x.changed?x.serial:x.oldChange))throw Error('FBS_POLL_STATE_READBACK');});
+    if(plan.events.length){
+      var hs=SpreadsheetApp.openById(p.id).getSheetByName('🕘 История статусов'),last=hs.getLastRow(),first=Math.max(2,last-plan.events.length-100);
+      var tail=Sheets.Spreadsheets.Values.get(p.id,"'🕘 История статусов'!A"+first+":L"+last,{valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'}).values||[];
+      plan.events.forEach(e=>{if(!tail.some(r=>[0,1,4,5,6,7,9,11].every(i=>eq(r[i],e[i]))))throw Error('FBS_POLL_HISTORY_READBACK');});
+    }
+    return {ok:true,action:'fbs_status_poll_apply',client:p.client,received:b.observations.length,checked:plan.patch.length,changed:plan.events.length,unchanged:plan.patch.length-plan.events.length,replay:plan.replay,stale:plan.stale,skipped_terminal:plan.skippedTerminal,state_readback:true,history_readback:true};
+  }finally{
+    if(claimed&&lock.tryLock(10000)){try{var active;try{active=JSON.parse(props.getProperty(leaseKey)||'null')}catch(e){}if(active&&active.token===token)props.deleteProperty(leaseKey);}finally{lock.releaseLock();}}
+  }
+}
+// END FBS_STATUS_ONLY_POLL_V1
