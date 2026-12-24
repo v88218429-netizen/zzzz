@@ -59,24 +59,48 @@ def extract(raw, asked, today):
         if all(v is not None for v in vals): rows[nm]=vals
     return rows
 
+def extract_period(raw, today):
+    """The unfiltered all-assortment period method is the efficient current-day route."""
+    data=raw.get("data") if isinstance(raw,dict) else None
+    need(isinstance(data,dict) and data.get("currency")=="RUB","CURRENT_PERIOD_CURRENCY")
+    products=data.get("products")
+    need(isinstance(products,list),"BAD_PERIOD_PRODUCTS")
+    rows={}; seen=set()
+    for item in products:
+        nm=sku(item["product"]["nmId"])
+        need(nm not in seen,"DUP_PERIOD_SKU"); seen.add(nm)
+        stat=item["statistic"]["selected"]
+        period=stat.get("period") or {}
+        need(period.get("start")==today and period.get("end")==today,"WRONG_PERIOD")
+        vals=[number(stat.get(f), i!=1) for i,f in enumerate(FIELDS)]
+        if all(v is not None for v in vals): rows[nm]=vals
+    return rows,seen
+
 async def collect(alias, token):
     start=datetime.now(MOS); day=start.date().isoformat()
     need(bool(token),"TOKEN_MISSING")
     async with httpx.AsyncClient(timeout=65) as client:
         catalog=set(await _catalog_nm_ids(client,token)); need(bool(catalog),"CATALOG_EMPTY")
-        rows={}; all_ids=sorted(catalog)
-        for i in range(0,len(all_ids),FUNNEL_BATCH_SIZE):
-            if i: await asyncio.sleep(20)
-            batch=all_ids[i:i+FUNNEL_BATCH_SIZE]
-            raw=await _request(client,token,"POST",ANALYTICS+"/api/analytics/v3/sales-funnel/products/history",json={
-                "selectedPeriod":{"start":(start.date()-timedelta(days=1)).isoformat(),"end":day},
-                "nmIds":batch,"skipDeletedNm":True,"aggregationLevel":"day"})
-            current=extract(raw,set(batch),day)
-            need(not(set(current)&set(rows)),"DUP_SKU")
-            rows.update(current)
+        rows={}; seen=set(); offset=0; limit=1000
+        # Official WB /products endpoint with every filter empty returns all seller listings.
+        # This is deliberately separate from historical per-day archive and does not ask
+        # for a paid CSV export. The exact selected period must be returned per item.
+        while True:
+            if offset: await asyncio.sleep(20)
+            raw=await _request(client,token,"POST",ANALYTICS+"/api/analytics/v3/sales-funnel/products",json={
+                "selectedPeriod":{"start":day,"end":day},
+                "nmIds":[],"brandNames":[],"subjectIds":[],"tagIds":[],
+                "skipDeletedNm":True,"limit":limit,"offset":offset})
+            part,ids=extract_period(raw,day)
+            need(not(set(ids)&seen),"DUP_PERIOD_PAGE")
+            seen.update(ids); rows.update(part)
+            if len(ids)<limit: break
+            offset+=limit
+            need(offset<=100000,"PAGINATION_LIMIT")
     finish=datetime.now(MOS)
     need(finish.date()==start.date() and finish-start<timedelta(minutes=15) and bool(rows),"CURRENT_SOURCE_UNVERIFIED")
-    return {"day":day,"observed":finish.isoformat(timespec="seconds"),"catalog":catalog,"rows":rows}
+    full=bool(seen) and seen==set(rows) and catalog<=seen
+    return {"day":day,"observed":finish.isoformat(timespec="seconds"),"catalog":catalog,"rows":rows,"full":full,"observed_catalog":seen}
 
 def normalize_day(v):
     s=str(v or "")
@@ -125,8 +149,8 @@ def build_plan(view, items, source, now):
         current[n]=(i,row)
     observed=source["rows"]; eligible={n:v for n,v in observed.items() if n in items}
     need(bool(eligible),"NO_MATCHED_CURRENT_DATA")
-    count=len(observed); requested=len(source["catalog"])
-    coverage=f"покрытие {count}/{requested}; наблюдение, не закрытый факт"
+    count=len(observed); requested=len(set(source["catalog"])|set(source.get("observed_catalog",[])))
+    coverage=(f"весь ассортимент API, {count} уникальных SKU; наблюдение, не закрытый факт" if source.get("full") else f"сумма наблюдённых SKU, покрытие {count}/{requested}; неполный итог, не закрытый факт")
     def put(area, values): changes.append({"range":"'"+VIEW+"'!"+area,"values":[values]})
     for n,vals in [(0,[sum(v[i] for v in observed.values()) for i in range(4)]),*sorted(eligible.items())]:
         if n in current:
@@ -170,7 +194,7 @@ def main():
     for alias,(_,env) in SHOPS.items():
         try:
             source=asyncio.run(collect(alias,os.environ.get(env,"")))
-            route_gate(source["catalog"],scope[alias],[p for a,p in scope.items() if a!=alias])
+            route_gate(source["observed_catalog"],scope[alias],[p for a,p in scope.items() if a!=alias])
             view=get_range(token,books[alias],VIEW,"A1:S400")
             changes,eligible,count,requested=build_plan(view,scope[alias],source,datetime.now(MOS))
             if args.apply: publish(token,books[alias],changes)
