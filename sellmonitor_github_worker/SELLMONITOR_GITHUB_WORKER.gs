@@ -11184,7 +11184,13 @@ function fbsPollMeta_(body){
 // Conservative existing Sanych workbook capacity. Do not rely on provider
 // marketing about larger new books. Scope only the operational canonical ID.
 // No trim/delete, no history diversion, no status change without room for all.
-const FBS_CAPACITY_CELL_LIMIT_V1=10000000;
+// Google Sheets provider GA documents a 20m limit for existing/new/imported
+// workbooks. A separately verified canonical-owner capacity check established
+// that this existing book can exceed 10m; 11m is a conservative operational
+// soft cap, not an experimentally guaranteed provider maximum. No other book
+// or route is brought into scope by this constant.
+const FBS_CAPACITY_CELL_LIMIT_V1=11000000;
+const FBS_CAPACITY_PERFORMANCE_WARNING_V1=9950000;
 const FBS_CAPACITY_INGEST_RESERVE_V1=10000;
 function fbsCapacityPlan_(state,newOrders,events,reserve,legacyInsert){
   var ints=[state.allocated,state.orderRows,state.orderCols,state.orderLast,state.historyRows,state.historyCols,state.historyLast,newOrders,events,reserve];
@@ -11195,7 +11201,7 @@ function fbsCapacityPlan_(state,newOrders,events,reserve,legacyInsert){
   var maxEvents=historyTail+Math.floor(available/state.historyCols);
   var projected=state.allocated+orderGrowth+historyGrowth;
   // No expansion if cap exceeded; writes to already allocated cells may continue.
-  return {headroom,orderTail,historyTail,orderGrowth,historyGrowth,projected,maxEvents,
+  return {headroom,orderTail,historyTail,orderGrowth,historyGrowth,projected,maxEvents,cellLimit:FBS_CAPACITY_CELL_LIMIT_V1,performance_warning:state.allocated>=FBS_CAPACITY_PERFORMANCE_WARNING_V1,
     allowed:orderGrowth+historyGrowth===0||projected+reserve<=FBS_CAPACITY_CELL_LIMIT_V1};
 }
 function fbsCapacityFromMeta_(client,id,m){
@@ -11599,10 +11605,10 @@ function fbsWdRecord_(cfg,props,status,values){
   if(values&&Number.isSafeInteger(values.grid_headroom)){
     result.grid_headroom=values.grid_headroom;result.capacity_max_events=values.capacity_max_events;
     result.capacity_ingest_reserve=FBS_CAPACITY_INGEST_RESERVE_V1;
-    result.grid_capacity_warning=values.grid_headroom<=50000;
+    result.grid_capacity_warning=values.grid_headroom<=50000;result.grid_performance_warning=values.grid_performance_warning===true;result.grid_soft_cap=values.grid_soft_cap;
     result.capacity_paused=status==='FBS_WATCHDOG_GRID_CAPACITY';result.capacity_limited=!!values.capacity_limited;
     props.setProperty(fbsWdKey_(cfg,'LAST_CAPACITY'),JSON.stringify({checked_at:result.observed_at,grid_headroom:result.grid_headroom,
-      reserve_cells:result.capacity_ingest_reserve,max_events:result.capacity_max_events,warning:result.grid_capacity_warning,paused:result.capacity_paused,limited:result.capacity_limited}));
+      reserve_cells:result.capacity_ingest_reserve,max_events:result.capacity_max_events,warning:result.grid_capacity_warning,performance_warning:result.grid_performance_warning,soft_cap:result.grid_soft_cap,paused:result.capacity_paused,limited:result.capacity_limited}));
   }
   if(status==='READBACK_PASS'&&result.checked>0)props.setProperty(fbsWdKey_(cfg,'LAST_FULL_VERIFIED'),JSON.stringify(result));
   props.setProperty(fbsWdKey_(cfg,'LAST'),JSON.stringify(result));return result;
@@ -11622,7 +11628,7 @@ function fbsWdRun_(client){
     if(fbsWdActive_(props,'GITHUB_FBS_INGEST_LEASE_'+cfg.client))return fbsWdRecord_(cfg,props,'SKIPPED_ACTIVE_INGEST',stats);
     if(cfg.client==='SANYCH'){
       var cap=fbsCapacityPlan_(scan.capacity_state,0,scan.candidates.length,FBS_CAPACITY_INGEST_RESERVE_V1,false);
-      stats.grid_headroom=cap.headroom;stats.capacity_max_events=cap.maxEvents;
+      stats.grid_headroom=cap.headroom;stats.capacity_max_events=cap.maxEvents;stats.grid_performance_warning=cap.performance_warning;stats.grid_soft_cap=cap.cellLimit;
       // Worst case every observed order changes status; reserve room for
       // order ingestion. Do not ask WB for observations we cannot persist.
       if(cap.maxEvents<=0)return fbsWdRecord_(cfg,props,'FBS_WATCHDOG_GRID_CAPACITY',stats);
@@ -11677,7 +11683,7 @@ function fbsWdCapacityProbe_(cfg){
   return {ok:true,action:'fbs_status_capacity_probe',client:cfg.client,native_writes:0,source_requests:0,
     allocated_cells:state.allocated,headroom:cap.headroom,order_rows:state.orderRows,order_columns:state.orderCols,
     history_rows:state.historyRows,history_columns:state.historyCols,tail_proof:state.tail_proof,
-    reserve_cells:FBS_CAPACITY_INGEST_RESERVE_V1,max_events:cap.maxEvents,warning:cap.headroom<=50000,
+    reserve_cells:FBS_CAPACITY_INGEST_RESERVE_V1,max_events:cap.maxEvents,warning:cap.headroom<=50000,soft_cap:cap.cellLimit,performance_warning:cap.performance_warning,performance_warning_threshold:FBS_CAPACITY_PERFORMANCE_WARNING_V1,
     trigger_count:status.trigger_count,enabled:status.enabled,last_status:status.last?status.last.status:null,
     last_observed_at:status.last?status.last.observed_at:null};
 }
