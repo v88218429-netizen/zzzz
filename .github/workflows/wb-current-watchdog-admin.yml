@@ -8,6 +8,10 @@ on:
       - "sellmonitor_github_worker/wb_current_watchdog.test.cjs"
       - "wb_worker/wb_current_watchdog_admin.py"
       - ".github/workflows/wb-current-watchdog-admin.yml"
+  push:
+    branches: [mainggg]
+    paths:
+      - ".github/workflows/wb-current-watchdog-admin.yml"
   workflow_run:
     workflows: ["Sellmonitor GitHub worker deploy"]
     types: [completed]
@@ -48,6 +52,8 @@ jobs:
     if: >-
       github.repository == 'v88218429-netizen/zzzz' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/mainggg' &&
+      contains(github.event.head_commit.message, '[wb-current-watchdog-install]')) ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.repository.full_name == github.repository &&
@@ -67,6 +73,6 @@ jobs:
       - name: Private read-only source proof; install only when explicitly selected and proven
         env:
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
-          MODE: ${{ github.event_name == 'workflow_run' && 'probe' || inputs.mode }}
-          SCOPE: ${{ github.event_name == 'workflow_run' && 'all' || inputs.scope }}
+          MODE: ${{ github.event_name == 'workflow_run' && 'probe' || github.event_name == 'push' && 'probe_install' || inputs.mode }}
+          SCOPE: ${{ (github.event_name == 'workflow_run' || github.event_name == 'push') && 'all' || inputs.scope }}
         run: python wb_worker/wb_current_watchdog_admin.py --mode "$MODE" --scope "$SCOPE"
