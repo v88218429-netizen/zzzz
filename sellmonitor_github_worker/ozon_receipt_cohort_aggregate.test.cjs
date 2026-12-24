@@ -14,14 +14,15 @@ function payload(mode='PROBE',stamp=new Date(now).toISOString()){
 }
 function sign(b){b.source_digest=sha(JSON.stringify(b.canonical));b.signature=hmac(b.source_digest+'|'+b.observed_at+'|'+b.mode);return b;}
 function fixture(){
- const sheets=new Map([['unrelated',{id:1,title:'unrelated',rowCount:10,colCount:10,rows:[['Keep']]}]]),writes=[];
+ const sheets=new Map([['unrelated',{id:1,title:'unrelated',rowCount:10,colCount:10,rows:[['Keep']]}]]),writes=[],properties=new Map(),permit='synthetic-initial-permit-0001';
  function byId(id){return [...sheets.values()].find(x=>x.id===id);}
  function vals(range){let m=range.match(/^'([^']+)'!A(\d+):([A-Z]+)(\d*)$/);assert.ok(m,range);let sh=sheets.get(m[1]),last=m[4]?Number(m[4]):sh.rows.length;return {values:sh.rows.slice(Number(m[2])-1,last)};}
  const env={SMC_OZON_LIGHT_V1:{'1':{id:'dom-safe'},'2':{id:'hz-safe'}},sellmonitorGithubSha256Hex_:sha,
   Utilities:{formatDate:(d)=>new Date(d.getTime()+3*3600000).toISOString().slice(0,10),computeHmacSha256Signature:(s,k)=>{assert.equal(k,secret);return [...crypto.createHmac('sha256',k).update(s).digest()];}},
   sellmonitorGithubWithOzonSummaryLock_:(c,action,fn)=>{assert.equal(c,'1');return fn();},
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>properties.get(k)||null,setProperty:(k,v)=>properties.set(k,v)})},
   Sheets:{Spreadsheets:{
-   get:id=>{assert.equal(id,'dom-safe');return {spreadsheetId:id,sheets:[...sheets.values()].map(s=>({properties:{sheetId:s.id,title:s.title,gridProperties:{rowCount:s.rowCount,columnCount:s.colCount}}}))};},
+   get:id=>{assert.equal(id,'dom-safe');return {spreadsheetId:id,properties:{title:'private-dom-native-title'},sheets:[...sheets.values()].map(s=>({properties:{sheetId:s.id,title:s.title,gridProperties:{rowCount:s.rowCount,columnCount:s.colCount}}}))};},
    Values:{get:(id,range)=>vals(range),batchGet:(id,opt)=>({valueRanges:opt.ranges.map(vals)})},
    batchUpdate:(body,id)=>{assert.equal(id,'dom-safe');writes.push(body.requests);for(let req of body.requests){
     if(req.addSheet){let p=req.addSheet.properties;assert.equal(p.hidden,true);sheets.set(p.title,{id:p.sheetId,title:p.title,rowCount:p.gridProperties.rowCount,colCount:p.gridProperties.columnCount,rows:[]});}
@@ -32,7 +33,10 @@ function fixture(){
   }}
  };
  const api=new Function(...Object.keys(env),code+';return {parse:ozRcParse_,publish:ozRcPublish_};')(...Object.values(env));
- return {api,sheets,writes};
+ function grant(overrides={}){let g={schema:'OZON_RECEIPT_INITIAL_NATIVE_APPLY_V1',cabinet:'1',book:'dom-safe',title:'private-dom-native-title',operation:'INITIAL_SOURCE_SNAPSHOT_ONLY',state:'AUTHORIZED',permit_id:permit,max_rows:1000,issued_at:new Date(now-1000).toISOString(),expires_at:new Date(now+20*60000).toISOString(),...overrides};properties.set('OZON_RC_INITIAL_APPLY_GRANT_1',JSON.stringify(g));return g;}
+ function preflight(b=payload()){b.request_initial_apply_preflight=true;return api.publish(b);}
+ function live(b,dry){b={...b,mode:'COMPACT_LIVE',initial_apply_permit_id:dry.initial_apply_permit_id,preflight_sha256:dry.preflight_sha256,preflight_new_rows:dry.new_rows};delete b.request_initial_apply_preflight;return sign(b);}
+ return {api,sheets,writes,properties,grant,preflight,live};
 }
 test('exact canonical digest, scope and both full coverage axes',()=>{
  let {api}=fixture();let b=payload(),p=api.parse(b,now);assert.equal(p.specs.length,4);assert.equal(p.specs[0].rows.length,2);
@@ -43,20 +47,42 @@ test('exact canonical digest, scope and both full coverage axes',()=>{
  wrong=payload();wrong.canonical[8][0][2]=100;sign(wrong);assert.throws(()=>api.parse(wrong,now),/RECEIPT_COVERAGE/);
  wrong=payload();wrong.canonical[9][0][5]=99;sign(wrong);assert.throws(()=>api.parse(wrong,now),/COHORT_ROW/);
 });
-test('probe no changes; atomic append/readback, exact idempotent native replay',()=>{
+
+test('public dispatcher still hard-gated to PROBE',()=>{
+ assert.match(whole,/action\s*===\s*['"]publish_ozon_receipt_cohort_aggregate['"][\s\S]{0,180}mode\s*!==\s*['"]PROBE['"]/);
+});
+test('probe no changes and unauthorized native mode rejected',()=>{
  let {api,sheets,writes}=fixture();
- let dry=api.publish(payload());assert.equal(dry.probe,true);assert.equal(dry.readback,false);assert.equal(writes.length,0);assert.equal(sheets.size,1);
- let b=payload('COMPACT_LIVE');let out=api.publish(b);assert.equal(out.readback,true);assert.equal(out.idempotent,false);assert.equal(writes.length,1);assert.equal(sheets.size,5);
+ let dry=api.publish(payload());assert.equal(dry.probe,true);assert.equal(dry.authorized_private_preflight,false);assert.equal(dry.native_writes,0);assert.equal(writes.length,0);assert.equal(sheets.size,1);
+ assert.throws(()=>api.publish(payload('COMPACT_LIVE')),/PRIVATE_MANIFEST_SCOPE/);assert.equal(writes.length,0);
+});
+test('authorized private preflight, atomic exact readback, consumed one-shot and replay',()=>{
+ let {api,sheets,writes,properties,grant,preflight,live}=fixture();grant();
+ let b=payload(),dry=preflight(b);assert.equal(dry.authorized_private_preflight,true);assert.equal(dry.initial_apply_possible,true);assert.equal(writes.length,0);
+ let q=live(b,dry),out=api.publish(q);assert.equal(out.readback,true);assert.equal(out.idempotent,false);assert.equal(writes.length,1);assert.equal(sheets.size,5);
+ assert.equal(JSON.parse(properties.get('OZON_RC_INITIAL_APPLY_GRANT_1')).state,'CONSUMED');
  assert.deepEqual(sheets.get('unrelated').rows,[['Keep']]);
- let old=JSON.stringify([...sheets.values()].map(x=>x.rows));let replay=api.publish(payload('COMPACT_LIVE',new Date(now+1000).toISOString()));
+ let old=JSON.stringify([...sheets.values()].map(x=>x.rows));let replay=api.publish(q);
  assert.equal(replay.idempotent,true);assert.equal(replay.new_rows,0);assert.equal(writes.length,1);assert.equal(JSON.stringify([...sheets.values()].map(x=>x.rows)),old);
  let probeAgain=api.publish(payload('PROBE',new Date(now+1000).toISOString()));assert.equal(probeAgain.probe,true);assert.equal(probeAgain.readback,false);assert.equal(probeAgain.existing_readback_verified,true);assert.equal(probeAgain.native_writes,0);assert.equal(writes.length,1);
+ let changed=payload('COMPACT_LIVE',new Date(now+1000).toISOString());changed.canonical[6][0]++;changed.canonical[6][1]++;sign(changed);changed.initial_apply_permit_id=q.initial_apply_permit_id;
+ assert.throws(()=>api.publish(changed),/PRIVATE_MANIFEST_CONSUMED/);assert.equal(writes.length,1);
 });
-test('new complete snapshot append without clearing old or visible rows',()=>{
- let {api,sheets,writes}=fixture();let first=payload('COMPACT_LIVE');api.publish(first);
- let old=sheets.get('API_Отказы_Получение_Срезы').rows.slice();
- let b=payload('COMPACT_LIVE',new Date(now+1000).toISOString());b.canonical[6][0]++;b.canonical[6][1]++;sign(b);
- let out=api.publish(b);assert.equal(out.readback,true);assert.equal(out.idempotent,false);assert.equal(writes.length,2);
- assert.deepEqual(sheets.get('API_Отказы_Получение_Срезы').rows.slice(0,old.length),old);
- assert.equal(sheets.get('API_Отказы_Получение_Срезы').rows.length,old.length+2);
+test('wrong manifest target, expiry, cap and permit fail closed',()=>{
+ let {api,writes,grant,preflight,live}=fixture();grant({book:'wrong'});assert.throws(()=>preflight(),/PRIVATE_MANIFEST_SCOPE/);
+ grant({title:'wrong'});assert.throws(()=>preflight(),/PRIVATE_MANIFEST_SCOPE/);
+ grant({expires_at:new Date(now-1).toISOString()});assert.throws(()=>preflight(),/PRIVATE_MANIFEST_EXPIRED/);
+ grant({max_rows:1});assert.throws(()=>preflight(),/PRIVATE_MANIFEST_INITIAL_SCOPE/);
+ grant();let b=payload(),dry=preflight(b),q=live(b,dry);q.initial_apply_permit_id='wrong';assert.throws(()=>api.publish(q),/PRIVATE_MANIFEST_PERMIT/);assert.equal(writes.length,0);
+});
+test('same snapshot and exact native plan required; changed grid blocks',()=>{
+ let {api,sheets,writes,grant,preflight,live}=fixture();grant();let b=payload(),dry=preflight(b),q=live(b,dry);
+ let wrong={...q,preflight_sha256:'0'.repeat(64)};assert.throws(()=>api.publish(wrong),/PRIVATE_PREFLIGHT_CHANGED/);
+ wrong={...q,preflight_new_rows:q.preflight_new_rows+1};assert.throws(()=>api.publish(wrong),/PRIVATE_PREFLIGHT_CHANGED/);
+ sheets.get('unrelated').rowCount++;assert.throws(()=>api.publish(q),/PRIVATE_PREFLIGHT_CHANGED/);assert.equal(writes.length,0);
+});
+test('partial existing source cannot receive a second initial append',()=>{
+ let {api,sheets,writes,grant,preflight}=fixture();grant();let p=api.parse(payload(),now),name=p.specs[0].name,head=p.specs[0].head;
+ sheets.set(name,{id:20,title:name,rowCount:10,colCount:head.length,rows:[head]});
+ assert.throws(()=>preflight(),/PRIVATE_MANIFEST_INITIAL_SCOPE/);assert.equal(writes.length,0);assert.deepEqual(sheets.get(name).rows,[head]);
 });
