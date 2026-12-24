@@ -6,24 +6,24 @@ const histHeader=['Время фиксации','ID заказа','Артику�
 const serial=ms=>(ms+3*3600000)/86400000+25569;
 const now=Date.now(), stamp=new Date(now).toISOString();
 function row(id,wb,old=5,age=20){let r=Array(59).fill('');r[0]=id;r[1]=serial(now-age*86400000);r[4]='complete';r[5]=wb;r[6]='old human';r[7]='manual article';r[21]=serial(now-10*86400000);r[22]=serial(now-old*86400000);r[30]='manual note';return r}
-function fixture(){
+function fixture(client='HOZYAYUSHKA',occupied=0){
  let rows=[orderHeader,row('1234567','waiting'),row('2345678','ready_for_pickup'),row('3456789','sold'),row('4567890','sorted',0),row('5678901','waiting',5,130)];
- let history=[histHeader],writes=[],props=new Map();
- const ID='1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk';
+ let history=[histHeader],writes=[],props=new Map(),fault={open:false,concurrentGrowth:false},calls={open:0,meta:0};
+ const ID=code.match(new RegExp(client+":'([^']+)'"))[1];
  function read(range){let m=range.match(/^'([^']+)'!([A-Z]+)(\d+):([A-Z]+)(\d+)$/);assert.ok(m);let col=x=>[...x].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);let vals=m[1]==='📦 FBS Заказы'?rows:history;return {values:vals.slice(Number(m[3])-1,Number(m[5])).map(r=>r.slice(col(m[2])-1,col(m[4])))};}
  const Sheets={Spreadsheets:{
-  get:id=>{assert.equal(id,ID);return {spreadsheetId:id,properties:{timeZone:'Europe/Moscow'},sheets:[{properties:{title:'📦 FBS Заказы',sheetId:1,gridProperties:{rowCount:100,columnCount:59}}},{properties:{title:'🕘 История статусов',sheetId:2,gridProperties:{rowCount:100,columnCount:26}}}]};},
+  get:id=>{calls.meta++;assert.equal(id,ID);return {spreadsheetId:id,properties:{timeZone:'Europe/Moscow'},sheets:[{properties:{title:'📦 FBS Заказы',sheetId:1,gridProperties:{rowCount:100,columnCount:59}}},{properties:{title:'🕘 История статусов',sheetId:2,gridProperties:{rowCount:client==='SANYCH'?1:100,columnCount:26}}},...(occupied?[{properties:{title:'allocation',sheetId:3,gridProperties:{rowCount:occupied,columnCount:1}}}]:[])]};},
   Values:{batchGet:(id,opt)=>{assert.equal(id,ID);return {valueRanges:opt.ranges.map(read)}},get:(id,range,opt)=>read(range)},
-  batchUpdate:(body,id)=>{assert.equal(id,ID);writes.push(body.requests);body.requests.forEach(req=>{
+  batchUpdate:(body,id)=>{assert.equal(id,ID);if(fault.concurrentGrowth)throw Error('synthetic atomic grid limit');writes.push(body.requests);body.requests.forEach(req=>{
     let unwrap=c=>c.userEnteredValue.numberValue??c.userEnteredValue.stringValue??'';
     if(req.updateCells){let u=req.updateCells;assert.equal(u.start.sheetId,1);u.rows.forEach((v,i)=>v.values.forEach((c,j)=>rows[u.start.rowIndex+i][u.start.columnIndex+j]=unwrap(c)));}
     else if(req.appendCells){assert.equal(req.appendCells.sheetId,2);req.appendCells.rows.forEach(x=>history.push(x.values.map(unwrap)));}
     else assert.fail('unexpected write');
   });return {};}
  }};
- const env={Sheets,SpreadsheetApp:{openById:id=>({getSheetByName:n=>({getLastRow:()=>history.length})})},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},LockService:{getUserLock:()=>({tryLock:()=>true,releaseLock(){}})},Utilities:{getUuid:()=> 'synthetic'}};
- const api=new Function(...Object.keys(env),code+';return {candidates:fbsPollCandidates_,apply:fbsPollApply_,plan:fbsPollPlan_};')(...Object.values(env));
- return {api,rows,history,writes,props};
+ const env={Sheets,SpreadsheetApp:{openById:id=>{calls.open++;if(fault.open)throw Error('OPEN unavailable');return {getId:()=>id,getSheetByName:n=>({getLastRow:()=>n==='📦 FBS Заказы'?rows.length:history.length})};}},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},LockService:{getUserLock:()=>({tryLock:()=>true,releaseLock(){}})},Utilities:{getUuid:()=> 'synthetic'}};
+ const api=new Function(...Object.keys(env),code+';return {candidates:fbsPollCandidates_,apply:fbsPollApply_,plan:fbsPollPlan_,capacity:fbsCapacityPlan_,requireCapacity:fbsCapacityRequire_,readCapacity:fbsCapacityRead_};')(...Object.values(env));
+ return {api,rows,history,writes,props,fault,calls,ID};
 }
 const obs=(id,row,wb,observedAt=stamp)=>({id,row,supplierStatus:'complete',wbStatus:wb,observedAt});
 test('candidate includes supplier complete and old unresolved; no terminal/fresh/archive rows',()=>{
@@ -57,4 +57,34 @@ test('archive-only probe returns exact older unresolved dates and cannot publish
  assert.throws(()=>api.candidates({client:'HOZYAYUSHKA',archive_only:'false'}),/ARCHIVE_MODE/);
  assert.throws(()=>api.apply({client:'HOZYAYUSHKA',source:'wb_marketplace_status',observations:[obs('5678901',6,'sold')]}),/DATE_SCOPE/);
  assert.equal(writes.length,0);
+});
+
+test('capacity arithmetic: exact observed current baseline, reserve, no hidden trim',()=>{
+ let {api}=fixture();let state={allocated:9961656,orderRows:56680,orderCols:88,orderLast:56680,historyRows:122769,historyCols:19,historyLast:122769};
+ let p=api.capacity(state,0,200,10000,false);assert.equal(p.headroom,38344);assert.equal(p.historyTail,0);assert.equal(p.maxEvents,1491);assert.equal(p.historyGrowth,3800);assert.equal(p.allowed,true);
+ p=api.capacity(state,200,200,0,true);assert.equal(p.orderGrowth,17600);assert.equal(p.historyGrowth,3800);assert.equal(p.allowed,true);
+ p=api.capacity({...state,allocated:9999990},0,1,0,false);assert.equal(p.allowed,false);
+ p=api.capacity({...state,allocated:9999990,historyLast:122759},0,10,0,false);assert.equal(p.allowed,true);assert.equal(p.historyGrowth,0);
+});
+test('Sanych full canonical history fails before atomic status mutation',()=>{
+ let {api,rows,history,writes,fault,calls}=fixture('SANYCH',9999990-5900-26);fault.open=true;
+ assert.throws(()=>api.apply({client:'SANYCH',source:'wb_marketplace_status',observations:[obs('1234567',2,'sold')]}),/FBS_POLL_GRID_CAPACITY/);
+ assert.equal(rows[1][5],'waiting');assert.equal(history.length,1);assert.equal(writes.length,0);assert.equal(calls.open,0);
+});
+test('legacy combined order and history capacity guard occurs before first mutation',()=>{
+ let i=whole.indexOf('function sellmonitorGithubFbsIngestBatchV1Core_'),j=whole.indexOf('FBS_STAGE_DONE',i),core=whole.slice(i,j);
+ assert.ok(core.indexOf('fbsCapacityRequire_(client,spreadsheetId,insert.length,events.length,true)')>=0);
+ assert.ok(core.indexOf('fbsCapacityRequire_(client,spreadsheetId,insert.length,events.length,true)')<core.indexOf("mark('STATE_WRITE_START')"));
+ assert.ok(core.indexOf('fbsCapacityRequire_(client,spreadsheetId,insert.length,events.length,true)')<core.indexOf("mark('INSERT_START')"));
+});
+
+test('unknown tail is conservative from Advanced Sheets only, noncanonical bypass',()=>{
+ let {api,fault,calls,ID}=fixture('SANYCH');fault.open=true;
+ let cap=api.readCapacity('SANYCH',ID);assert.equal(cap.tail_proof,'CONSERVATIVE_FULL_GRID');assert.equal(cap.historyLast,cap.historyRows);assert.equal(cap.orderLast,cap.orderRows);assert.equal(calls.open,0);
+ let count=calls.meta;assert.equal(api.requireCapacity('SANYCH','other-not-canonical',1,1,true),null);assert.equal(api.requireCapacity('AIR',ID,1,1,true),null);assert.equal(api.requireCapacity('SANYCH',ID,0,0,false),null);assert.equal(calls.meta,count);
+});
+test('concurrent growth after preflight is atomic failure, not a partial status update',()=>{
+ let {api,rows,history,writes,fault}=fixture('SANYCH');fault.concurrentGrowth=true;
+ assert.throws(()=>api.apply({client:'SANYCH',source:'wb_marketplace_status',observations:[obs('1234567',2,'sold')]}),/atomic grid limit/);
+ assert.equal(rows[1][5],'waiting');assert.equal(history.length,1);assert.equal(writes.length,0);
 });
