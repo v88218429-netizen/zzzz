@@ -10230,10 +10230,19 @@ function wbCurrentOpsKnown_(sheet) {
   return out;
 }
 function wbCurrentOpsScope_(state,known,others) {
-  var own=Object.keys(known), actual=Object.keys(state.observed), matched=actual.filter(function(k){return !!known[k];});
-  wbCurrentOpsNeed_(matched.length>=0.65*own.length&&matched.length>=0.65*actual.length,'WB_CURRENT_ACCOUNT_SCOPE');
+  // For current funnel, the authenticated full price catalog verifies the account;
+  // period rows are only an observed subset and never define the full assortment.
+  // Content roster passes its complete list as observed, without a separate catalog.
+  var own=Object.keys(known), observed=Object.keys(state.observed),
+      actual=Object.keys(state.catalog||state.observed),
+      matched=actual.filter(function(k){return !!known[k];}),
+      seen=observed.filter(function(k){return !!known[k];});
+  wbCurrentOpsNeed_(own.length>0&&actual.length>0&&observed.length>0,'WB_CURRENT_ACCOUNT_SCOPE');
+  if(state.catalog)wbCurrentOpsNeed_(observed.every(function(k){return !!state.catalog[k];}),'WB_CURRENT_OBSERVED_OUTSIDE_CATALOG');
+  wbCurrentOpsNeed_(matched.length>=0.65*own.length&&matched.length>=0.65*actual.length&&seen.length>=0.65*observed.length,'WB_CURRENT_ACCOUNT_SCOPE');
   others.forEach(function(other){
-    wbCurrentOpsNeed_(actual.filter(function(k){return !!other[k];}).length<0.10*actual.length,'WB_CURRENT_OTHER_ACCOUNT');
+    wbCurrentOpsNeed_(actual.filter(function(k){return !!other[k];}).length<0.10*actual.length&&
+      observed.filter(function(k){return !!other[k];}).length<0.10*observed.length,'WB_CURRENT_OTHER_ACCOUNT');
   });
   return matched;
 }
@@ -10458,6 +10467,12 @@ function wbContentRosterCompare_(state,raw,known) {
   return {records:records,nontrash:actual.length,price_expected:exp.length,expected_matches:same.length,
     price_only:exp.length-same.length,content_only:actual.length-same.length,nontrash_not_in_rnp:nontrashNotRoster.length};
 }
+function wbContentRosterWriteGroup_(target,g,width) {
+  // Vendor codes and source timestamps can look like dates. Set literal text first.
+  target.getRange(g.start,4,g.values.length,4).setNumberFormat('@');
+  target.getRange(g.start,12,g.values.length,3).setNumberFormat('@');
+  target.getRange(g.start,1,g.values.length,width).setValues(g.values);
+}
 function sellmonitorGithubPublishWbContentRoster_(body) {
   var now=new Date(),state=wbContentRosterPayload_(body,now.getTime(),Utilities.formatDate(now,'Europe/Moscow','yyyy-MM-dd'));
   var routes={aa:'1-j79hqo5cKfz72SVqWzgFTV4eJeaNH2W5RsPr1P4rNg',yv:'1H_UpoQa0ZsY3hnnS6R4cM2xXiqezFRYa0ZDLhVYfZbQ'},
@@ -10500,7 +10515,7 @@ function sellmonitorGithubPublishWbContentRoster_(body) {
       var groups=[]; writes.sort(function(a,b){return a.r-b.r;}).forEach(function(w){
         var g=groups[groups.length-1];if(!g||g.start+g.values.length!==w.r){g={start:w.r,values:[]};groups.push(g);}g.values.push(w.row);
       });
-      groups.forEach(function(g){target.getRange(g.start,1,g.values.length,header.length).setValues(g.values);});
+      groups.forEach(function(g){wbContentRosterWriteGroup_(target,g,header.length);});
       SpreadsheetApp.flush();
       groups.forEach(function(g){
         var back=target.getRange(g.start,1,g.values.length,header.length).getValues();
@@ -10625,7 +10640,6 @@ function fbsPollApply_(b){
 }
 // END FBS_STATUS_ONLY_POLL_V1
 
-
 // BEGIN HZ_ORDER_FEED_PRIVATE_V1
 function hzOrderFeedManifest_(body){
   if(String(body.client||'')!=='HOZYAYUSHKA')throw Error('HZOF_SCOPE');
@@ -10637,18 +10651,19 @@ function hzOrderFeedManifest_(body){
     if(!r||!Array.isArray(r.valueRanges)||r.valueRanges.length!==ranges.length)throw Error('HZOF_SOURCE_READ');
     return r.valueRanges.map(x=>x.values||[]);
   }
-  var report=get(reportId,["'Все возвраты'!A1:B500","'Все возвраты'!Z1:Z500"]);
-  if(String(report[0][0]?.[0])!=='ID заказа WB'||String(report[0][0]?.[1])!=='Артикул WB'||String(report[1][0]?.[0])!=='SRID')throw Error('HZOF_REPORT_HEADER');
+  var report=get(reportId,["'Все возвраты'!A1:D500","'Все возвраты'!Z1:Z500","'Все возвраты'!V1:W500"]);
+  if(String(report[0][0]?.[0])!=='ID заказа WB'||String(report[0][0]?.[1])!=='Артикул WB'||String(report[1][0]?.[0])!=='SRID'||String(report[0][0]?.[3])!=='Тип возврата'||String(report[2][0]?.[0])!=='Сверка'||String(report[2][0]?.[1])!=='Примечание')throw Error('HZOF_REPORT_HEADER');
   var s=(x)=>String(x==null?'':x).trim(),num=x=>/^\d{1,20}$/.test(x),sid=x=>/^[A-Za-z0-9._-]{1,160}$/.test(x);
-  var rows=[],keys=new Set(),wanted=new Set();
+  var rows=[],keys=new Set(),wanted=new Set(),excludedNoOrderDefects=0;
   for(var i=1;i<report[0].length;i++){
     var id=s(report[0][i]?.[0]),nm=s(report[0][i]?.[1]),srid=s(report[1][i]?.[0]);
     if(!id&&!nm&&!srid)continue;
+    if(!id&&num(nm)&&sid(srid)&&s(report[0][i]?.[3])==='Возврат брака'&&s(report[2][i]?.[0])==='Брак, нет ID заказа'&&s(report[2][i]?.[1])==='Нет истории заказа'){excludedNoOrderDefects++;continue;}
     if(!num(id)||!num(nm)||!sid(srid))throw Error('HZOF_REPORT_ROW');
     var k=id+'|'+nm;if(keys.has(k))throw Error('HZOF_REPORT_DUP');keys.add(k);wanted.add(k);
     rows.push([i+1,id,nm,srid,'','']);
   }
-  if(rows.length!==411)throw Error('HZOF_REPORT_SCOPE_COUNT');
+  if(rows.length!==411||excludedNoOrderDefects!==12)throw Error('HZOF_REPORT_SCOPE_COUNT');
   var fbs=get(fbsId,["'📦 FBS Заказы'!A1:A30001","'📦 FBS Заказы'!I1:I30001","'📦 FBS Заказы'!P1:Q30001"]);
   if(String(fbs[0][0]?.[0])!=='ID заказа'||String(fbs[1][0]?.[0])!=='Артикул WB'||String(fbs[2][0]?.[0])!=='orderUid'||String(fbs[2][0]?.[1])!=='rid')throw Error('HZOF_FBS_HEADER');
   var matches=new Map(),dupes=new Set();
