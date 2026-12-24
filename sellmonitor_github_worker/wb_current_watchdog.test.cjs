@@ -5,7 +5,19 @@ const path=require("node:path");
 const vm=require("node:vm");
 const full=fs.readFileSync(path.join(__dirname,"SELLMONITOR_GITHUB_WORKER.gs"),"utf8");
 new vm.Script(full);
-const context={Utilities:{formatDate(d,tz,fmt){
+const context={
+ SMC_INNER_FINANCE_STORES:{
+  sanych_wb:{spreadsheetId:"legacy-ap",shopKey:"ap",storeId:"sanych_wb"},
+  air_wb:{spreadsheetId:"legacy-aa",shopKey:"aa",storeId:"air_wb"},
+  hozyayushka_wb:{spreadsheetId:"legacy-yv",shopKey:"yv",storeId:"hozyayushka_wb"}
+ },
+ SMC_WB_INNER_SUMMARY_V1:{stores:{sanych_wb:{id:"light-ap"},air_wb:{id:"light-aa"},hozyayushka_wb:{id:"light-yv"}}},
+ sellmonitorGithubWbSeedSpecs_:()=>[
+  {sheetId:"legacy-ap",key:"TEST_AP_TOKEN"},
+  {sheetId:"legacy-aa",key:"TEST_AA_TOKEN"},
+  {sheetId:"legacy-yv",key:"TEST_YV_TOKEN"}
+ ],
+ Utilities:{formatDate(d,tz,fmt){
  const iso=new Date(d.getTime()+3*3600000).toISOString();
  return fmt==="yyyy-MM-dd"?iso.slice(0,10):iso.slice(0,19);
 },sleep(){}}};
@@ -40,10 +52,31 @@ test("source parser requires currency/date/unique IDs; missing metrics are absen
   assert.throws(()=>context.wbCurrentWatchdogExtract_(v,day,seen,rows,metadata),/WB_WATCHDOG_/);
 });
 test("token lookup is exact account-specific namespaced existing properties only",()=>{
- let calls=[];context.PropertiesService={getUserProperties:()=>({getProperty:k=>(calls.push(k),null)}),getScriptProperties:()=>({getProperty:k=>(calls.push(k),k.includes("FBS_CLIENT__AIR__WB_API_TOKEN")?"a".repeat(25):null)})};
+ let calls=[];context.PropertiesService={getUserProperties:()=>({getProperty:k=>(calls.push(k),null)}),getScriptProperties:()=>({getProperty:k=>(calls.push(k),k.includes("TEST_AA_TOKEN")?"a".repeat(25):null)})};
  assert.equal(context.wbCurrentWatchdogToken_("aa"),"a".repeat(25));assert.equal(calls.length,2);assert.equal(calls[0],calls[1]);assert.ok(calls[0].startsWith("SMC__"));
  assert.throws(()=>context.wbCurrentWatchdogToken_("yv"),/WB_WATCHDOG_TOKEN_MISSING/);
  assert.throws(()=>context.wbCurrentWatchdogToken_("other"),/WB_WATCHDOG_ALIAS/);
+});
+test("native watchdog proof executes the actual publisher probe path without any lease, property or sheet mutation",()=>{
+ const ts=Date.now(),d=context.Utilities.formatDate(new Date(ts),"Europe/Moscow","yyyy-MM-dd"),at=context.Utilities.formatDate(new Date(ts),"Europe/Moscow","ISO")+"+03:00";
+ const payload={alias:"aa",source:"WB_ANALYTICS_PRODUCTS_PERIOD_V1",day:d,observed_at:at,probe:true,catalog:[101],observed_catalog:[101],rows:[[101,0,0,0,0]],metadata:[[101,"v","t"]]};
+ context.wbCurrentWatchdogCollect_=()=>payload;
+ context.PropertiesService={getScriptProperties(){throw Error("unexpected property access")},getUserProperties(){throw Error("unexpected property access")}};
+ context.LockService={getUserLock(){throw Error("unexpected lock")}};
+ context.wbCurrentOpsClaim_=()=>{throw Error("unexpected claim")};
+ let reads=0;
+ const readSheet=(name,values,last)=>({getName:()=>name,getLastRow:()=>last,getMaxRows:()=>100,getMaxColumns:()=>19,
+   getRange:()=>({getValues:()=>{reads++;return values;},setValues(){throw Error("unexpected write")},setNumberFormat(){throw Error("unexpected format")}}),
+   insertRowsAfter(){throw Error("unexpected resize")}});
+ context.SpreadsheetApp={openById:id=>({getId:()=>id,getSheetByName:name=>{
+   if(name==="01_Дни")return readSheet(name,[[id==="light-aa"?101:id==="light-ap"?201:301,"v","t","pcs_ordersCount"]],3);
+   assert.equal(id,"light-aa");
+   if(name==="00_Оперативный_срез")return readSheet(name,[[],[],[],viewHeader],4);
+   if(name==="119_WB_Текущий_API")return readSheet(name,[rawHeader],1);
+   throw Error("unexpected sheet");
+ },insertSheet(){throw Error("unexpected new sheet")}})};
+ const result=context.wbCurrentWatchdogNativeProbe_("aa");
+ assert.equal(result.ok,true);assert.equal(result.probe,true);assert.equal(result.readback,false);assert.equal(result.matched,1);assert.equal(reads,5);
 });
 test("read-only probe changes neither trigger nor properties; install requires explicit confirmation and native proof, one exact trigger",()=>{
  let props=new Map(),triggers=[],writes=0,probes=0,canPass=true;
