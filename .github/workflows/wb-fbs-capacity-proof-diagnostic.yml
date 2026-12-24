@@ -1,0 +1,43 @@
+name: Sanych FBS capacity proof sanitized diagnostic
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/fbs_sanych_capacity_probe.py"
+      - ".github/workflows/wb-fbs-capacity-proof-diagnostic.yml"
+  push:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/fbs_sanych_capacity_probe.py"
+      - ".github/workflows/wb-fbs-capacity-proof-diagnostic.yml"
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 wb_worker/fbs_sanych_capacity_probe.py --check
+  diagnose:
+    if: >-
+      github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'push' && github.ref == 'refs/heads/mainggg' &&
+      contains(github.event.head_commit.message, '[fbs-capacity-proof-diagnostic]') &&
+      !contains(github.event.head_commit.message, '[fbs-capacity-guard-only]') &&
+      !contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') &&
+      !contains(github.event.head_commit.message, '[integrated-private-probes-readonly]') &&
+      !contains(github.event.head_commit.message, '[seed-tokens]') &&
+      !contains(github.event.head_commit.message, '[inner-finance-tick]') &&
+      !contains(github.event.head_commit.message, '[publish-sellmonitor]') &&
+      !contains(github.event.head_commit.message, '[fbs-status-native-watchdog-install]')
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 wb_worker/fbs_sanych_capacity_probe.py --diagnostic
