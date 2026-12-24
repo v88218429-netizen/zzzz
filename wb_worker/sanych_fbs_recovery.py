@@ -206,17 +206,34 @@ def ingest(client: str, orders: list[dict]) -> dict:
         batch = []
         for original in orders[p:p+BATCH_SIZE]:
             item = dict(original)
+            item.pop('_fbsAtomicCanaryPermit', None)
             item["_fbsSheetLastRow"] = main_sheet_last_row
             if client == "SANYCH":
                 item["_fbsAltSheetLastRow"] = alternate_sheet_last_row
             batch.append(item)
         payload = {"token": BRIDGE_KEY, "action": "fbs_ingest_batch",
                    "client": client, "orders": batch}
+        # Dormant single first batch, only the existing scheduled Sanych job.
+        # Missing grant is ordinary legacy. Never print it or retry a canary
+        # transport/rejection, because native commit may be ambiguous.
+        permit = orders[0].get("_fbsAtomicCanaryPermit") if orders and p == 0 else None
+        canary = permit is not None
+        if canary:
+            run_id = os.environ.get("GITHUB_RUN_ID", "")
+            if (client != "SANYCH" or os.environ.get("GITHUB_EVENT_NAME") != "schedule" or not isinstance(permit, dict)
+                    or permit.get("schema") != "FBS_LEGACY_ATOMIC_CANARY_V1" or permit.get("runId") != run_id
+                    or permit.get("event") != "schedule" or permit.get("batchIndex") != 0
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{24,100}", str(permit.get("grant", "")))
+                    or not re.fullmatch(r"[0-9]+", run_id) or len(batch) > 10):
+                raise RuntimeError("FBS_ATOMIC_CANARY_SCOPE")
+            payload["atomicCanary"] = permit
         network_failures = 0
         for attempt in range(1, attempts + 1):
             try:
                 obj = request(BRIDGE_URL, body=payload, timeout=355, retries=1)
             except RuntimeError as ex:
+                if canary:
+                    raise RuntimeError('FBS_ATOMIC_CANARY_TRANSPORT_HALT') from None
                 transient = str(ex) in {
                     "NETWORK_RETRY_EXHAUSTED", "HTTP_429", "HTTP_500",
                     "HTTP_502", "HTTP_503", "HTTP_504",
@@ -233,8 +250,14 @@ def ingest(client: str, orders: list[dict]) -> dict:
 
             result = obj.get("result") or {}
             if obj.get("ok") and obj.get("action") == "fbs_ingest_batch" and result.get("ok"):
+                if canary and result.get("atomic_canary") is True:
+                    if result.get("state_readback") is not True or result.get("history_readback") is not True or result.get("atomic_native_batches") != 1:
+                        raise RuntimeError("FBS_ATOMIC_CANARY_READBACK_HALT")
+                    print("FBS_ATOMIC_CANARY_VERIFIED="+json.dumps({"native_batches":1,"subrequests":int(result.get("atomic_subrequests",0)),"events":int(result.get("events",0))}),flush=True)
                 break
 
+            if canary:
+                raise RuntimeError("FBS_ATOMIC_CANARY_REJECTION_HALT")
             details = str(obj.get("error") or result.get("error") or "")
             retryable = result.get("retryable") or any(
                 marker in details for marker in (
@@ -323,6 +346,7 @@ def read_current_states(client: str, orders: list[dict]) -> tuple[dict[str, dict
     sheet_last_row: int | None = None
     alt_sheet_last_row: int | None = None
     ids = [str(order.get("id") or "") for order in orders]
+    atomic_permit = None
     transient_markers = (
         "NETWORK_RETRY_EXHAUSTED", "INVALID_JSON_RESPONSE_RETRY_EXHAUSTED",
         "HTTP_408", "HTTP_425", "HTTP_429", "HTTP_500", "HTTP_502",
@@ -336,10 +360,15 @@ def read_current_states(client: str, orders: list[dict]) -> tuple[dict[str, dict
         for attempt in range(1, 5):
             try:
                 read_started = time.monotonic()
+                body = {"token": BRIDGE_KEY, "action": "fbs_status_read", "client": client, "orderIds": batch_ids}
+                # Piggyback private permit on the first existing authenticated
+                # native state read. No extra source or bridge request.
+                run_id = os.environ.get("GITHUB_RUN_ID", "")
+                if offset == 0 and client == "SANYCH" and os.environ.get("GITHUB_EVENT_NAME") == "schedule" and re.fullmatch(r"[0-9]+",run_id):
+                    body["atomicCanaryEligibility"] = {"schema":"FBS_LEGACY_ATOMIC_CANARY_V1","event":"schedule","runId":run_id}
                 reply = request(
                     BRIDGE_URL,
-                    body={"token": BRIDGE_KEY, "action": "fbs_status_read",
-                          "client": client, "orderIds": batch_ids},
+                    body=body,
                     timeout=120,
                     retries=1,
                 )
@@ -360,6 +389,11 @@ def read_current_states(client: str, orders: list[dict]) -> tuple[dict[str, dict
             if (reply.get("ok") is True and reply.get("action") == "fbs_status_read"
                     and result.get("ok") is True
                     and int(result.get("requested", -1)) == len(batch_ids)):
+                if offset == 0 and result.get("atomicCanaryPermit") is not None:
+                    permit = result["atomicCanaryPermit"]
+                    if not isinstance(permit,dict) or permit.get("runId") != run_id or "atomicCanaryEligibility" not in body:
+                        raise RuntimeError("FBS_ATOMIC_CANARY_PERMIT_SCOPE")
+                    atomic_permit = permit
                 batch_states = result.get("statuses")
                 batch_rows = result.get("rowMap")
                 try:
@@ -432,6 +466,7 @@ def read_current_states(client: str, orders: list[dict]) -> tuple[dict[str, dict
         "sheetLastRow": sheet_last_row or 1,
         "alternateRowMap": alt_row_map,
         "alternateSheetLastRow": alt_sheet_last_row or 1,
+        "atomicCanaryPermit": atomic_permit,
     }
     return states, metadata
 
@@ -453,6 +488,8 @@ def select_changed_orders(client: str, orders: list[dict]) -> tuple[list[dict], 
             enriched["_fbsAltRowHint"] = int(metadata["alternateRowMap"].get(oid, 0))
             enriched["_fbsAltSheetLastRow"] = int(metadata["alternateSheetLastRow"])
             changed.append(enriched)
+    if changed and metadata.get("atomicCanaryPermit") is not None:
+        changed[0]["_fbsAtomicCanaryPermit"] = metadata["atomicCanaryPermit"]
     unchanged=len(orders)-len(changed)
     print("FBS_CHANGE_FILTER_DONE="+json.dumps({"store":client,"orders":len(orders),
           "changed":len(changed),"unchanged":unchanged,
