@@ -50,6 +50,7 @@ test('probe no changes; atomic append/readback, exact idempotent native replay',
  assert.deepEqual(sheets.get('unrelated').rows,[['Keep']]);
  let old=JSON.stringify([...sheets.values()].map(x=>x.rows));let replay=api.publish(payload('COMPACT_LIVE',new Date(now+1000).toISOString()));
  assert.equal(replay.idempotent,true);assert.equal(replay.new_rows,0);assert.equal(writes.length,1);assert.equal(JSON.stringify([...sheets.values()].map(x=>x.rows)),old);
+ let probeAgain=api.publish(payload('PROBE',new Date(now+1000).toISOString()));assert.equal(probeAgain.probe,true);assert.equal(probeAgain.readback,false);assert.equal(probeAgain.existing_readback_verified,true);assert.equal(probeAgain.native_writes,0);assert.equal(writes.length,1);
 });
 test('new complete snapshot append without clearing old or visible rows',()=>{
  let {api,sheets,writes}=fixture();let first=payload('COMPACT_LIVE');api.publish(first);
