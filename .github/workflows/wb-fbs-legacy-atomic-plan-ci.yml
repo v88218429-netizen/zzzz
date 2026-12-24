@@ -5,6 +5,11 @@ on:
     paths:
       - "sellmonitor_github_worker/fbs_legacy_atomic_plan.cjs"
       - "sellmonitor_github_worker/fbs_legacy_atomic_plan.test.cjs"
+      - "sellmonitor_github_worker/fbs_legacy_atomic_canary.test.cjs"
+      - "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
+      - "wb_worker/sanych_fbs_recovery.py"
+      - "wb_worker/test_sanych_fbs_atomic_canary.py"
+      - ".github/workflows/wb-fbs-sanych-targeted-recovery.yml"
       - ".github/workflows/wb-fbs-legacy-atomic-plan-ci.yml"
 permissions:
   contents: read
@@ -20,4 +25,6 @@ jobs:
         with:
           node-version: '22'
       - run: node --check sellmonitor_github_worker/fbs_legacy_atomic_plan.cjs
-      - run: node --test sellmonitor_github_worker/fbs_legacy_atomic_plan.test.cjs
+      - run: node --test sellmonitor_github_worker/fbs_legacy_atomic_plan.test.cjs sellmonitor_github_worker/fbs_legacy_atomic_canary.test.cjs
+      - run: python3 -m py_compile wb_worker/sanych_fbs_recovery.py
+      - run: python3 wb_worker/test_sanych_fbs_atomic_canary.py
