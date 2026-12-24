@@ -1,0 +1,26 @@
+name: Ozon order rubles v3 unit tests
+on:
+  push:
+    branches:
+      - dot/ozon-order-rubles-v3-20261224
+    paths:
+      - '.github/workflows/ozon-order-rubles-v3-test.yml'
+      - '.github/workflows/ozon-summary-orders-sync.yml'
+      - 'sellmonitor_github_worker/test_ozon_order_money_v3.*'
+      - 'sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
+  pull_request:
+    paths:
+      - '.github/workflows/ozon-order-rubles-v3-test.yml'
+      - '.github/workflows/ozon-summary-orders-sync.yml'
+      - 'sellmonitor_github_worker/test_ozon_order_money_v3.*'
+      - 'sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 sellmonitor_github_worker/test_ozon_order_money_v3.py
+      - run: node sellmonitor_github_worker/test_ozon_order_money_v3.js
