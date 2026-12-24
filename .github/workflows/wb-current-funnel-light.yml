@@ -59,6 +59,7 @@ jobs:
       - run: node --test sellmonitor_github_worker/wb_current_ops.test.cjs
   probe:
     if: >-
+      !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]'))) &&
       github.repository == 'v88218429-netizen/zzzz' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg') ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.repository.full_name == github.repository) ||

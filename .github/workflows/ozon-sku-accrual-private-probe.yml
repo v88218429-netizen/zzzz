@@ -1,0 +1,105 @@
+name: Ozon SKU accrual private PROBE (read-only)
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
+      - "sellmonitor_github_worker/ozon_sku_accrual_private_probe.test.cjs"
+      - "wb_worker/ozon_sku_accrual_*.py"
+      - "wb_worker/test_ozon_sku_accrual_*.py"
+      - ".github/workflows/ozon-sku-accrual-private-probe.yml"
+  push:
+    branches: [codex/ozon-sku-accrual-private-probe-677]
+    paths:
+      - "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
+      - "sellmonitor_github_worker/ozon_sku_accrual_private_probe.test.cjs"
+      - "wb_worker/ozon_sku_accrual_*.py"
+      - "wb_worker/test_ozon_sku_accrual_*.py"
+      - ".github/workflows/ozon-sku-accrual-private-probe.yml"
+  workflow_run:
+    workflows: ["Sellmonitor GitHub worker deploy"]
+    types: [completed]
+    branches: [mainggg]
+permissions:
+  contents: read
+concurrency:
+  group: ozon-sku-accrual-private-probe-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+jobs:
+  offline:
+    if: github.event_name != 'workflow_run' || contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          node --test sellmonitor_github_worker/ozon_sku_accrual_marker_selection.test.cjs sellmonitor_github_worker/ozon_sku_accrual_private_probe.test.cjs sellmonitor_github_worker/integrated_private_probes.test.cjs sellmonitor_github_worker/ozon_receipt_cohort_aggregate.test.cjs sellmonitor_github_worker/test_ozon_native_freshness_probe.cjs sellmonitor_github_worker/wb_current_ops.test.cjs sellmonitor_github_worker/wb_current_watchdog.test.cjs sellmonitor_github_worker/wb_campaign_v3_candidate.test.cjs sellmonitor_github_worker/wb_mature_cohort_private.test.cjs
+          python3 wb_worker/test_ozon_sku_accrual_aggregate.py
+          python3 wb_worker/test_ozon_sku_accrual_payload.py
+          python3 wb_worker/test_dom_source_recovery_bound.py
+          python3 -m py_compile wb_worker/ozon_sku_accrual_source.py wb_worker/ozon_sku_accrual_catalog.py wb_worker/ozon_sku_accrual_aggregate.py wb_worker/ozon_sku_accrual_payload.py wb_worker/ozon_sku_accrual_private_probe.py
+  probe:
+    if: >-
+      github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'mainggg' &&
+      github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[integrated-private-probes-readonly]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[ozon-receipt-cohort-aggregate-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[ozon-native-freshness-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[publish-sellmonitor]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[seed-tokens]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[inner-finance-tick]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-current-first-apply]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-current-all-apply]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-current-refresh-all]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-current-retry-ap]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-current-fast-plan-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-campaign-v3-private-candidate-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-mature-cohort-private-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-content-roster-capture]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[fbs-hz-status-pilot]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[fbs-status-native-watchdog-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[fbs-archive-read-only-probe]')
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Own DOM accrual canonical private plan only
+        id: dom
+        continue-on-error: true
+        timeout-minutes: 14
+        env:
+          OZON_SKU_ACCRUAL_PROBE_ARMED: "yes"
+          OZON_STORE: DOM
+          OZON_DOM_CLIENT_ID: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
+          OZON_DOM_API_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
+          GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python3 wb_worker/ozon_sku_accrual_private_probe.py
+      - name: Own Hozyayushka accrual canonical private plan only
+        id: hz
+        continue-on-error: true
+        timeout-minutes: 14
+        env:
+          OZON_SKU_ACCRUAL_PROBE_ARMED: "yes"
+          OZON_STORE: HOZYAYUSHKA
+          OZON_HOZYAYUSHKA_CLIENT_ID: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID }}
+          OZON_HOZYAYUSHKA_API_KEY: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY }}
+          GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python3 wb_worker/ozon_sku_accrual_private_probe.py
+      - name: Aggregate probe status only
+        if: always()
+        env:
+          DOM: ${{ steps.dom.outcome }}
+          HZ: ${{ steps.hz.outcome }}
+        run: |
+          printf 'OZON_SKU_ACCRUAL_PROBES dom=%s hz=%s\n' "$DOM" "$HZ"
+          test "$DOM" = success && test "$HZ" = success

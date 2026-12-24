@@ -1,0 +1,64 @@
+"""PROBE-only sender, gated by exact post-deploy marker and arm flag.
+No native writes, no data artifacts.
+"""
+import os,json,re,datetime as dt
+from pathlib import Path
+import urllib.request,urllib.error,urllib.parse
+import ozon_sku_accrual_source as proof
+from ozon_sku_accrual_catalog import own_roster,accrual_day
+from ozon_sku_accrual_aggregate import aggregate
+from ozon_sku_accrual_payload import make_payload
+class OwnerBridgeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        target=urllib.parse.urlparse(newurl)
+        proof.require(target.scheme=="https" and target.hostname in {"script.google.com","script.googleusercontent.com"} and target.port in (None,443),"BRIDGE_REDIRECT")
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+def main():
+    proof.require(os.environ.get("OZON_SKU_ACCRUAL_PROBE_ARMED")=="yes","NOT_ARMED")
+    store=os.environ.get("OZON_STORE","")
+    proof.require(store in proof.STORES,"STORE")
+    k="OZON_DOM_" if store=="DOM" else "OZON_HOZYAYUSHKA_"
+    other="OZON_HOZYAYUSHKA_" if store=="DOM" else "OZON_DOM_"
+    client=os.environ.get(k+"CLIENT_ID","");key=os.environ.get(k+"API_KEY","");secret=os.environ.get("GOOGLE_BRIDGE_KEY","")
+    proof.require(bool(proof.IDENT.fullmatch(client)) and bool(key) and bool(secret) and not os.environ.get(other+"CLIENT_ID") and not os.environ.get(other+"API_KEY"),"IDENTITY")
+    def fetch(path,body):return proof.safe_post(client,key,path,body)
+    roster,*_=own_roster(fetch)
+    now=dt.datetime.now(dt.timezone.utc);today=now.astimezone(dt.timezone(dt.timedelta(hours=3))).date()
+    first=max(dt.date(2026,12,1),today-dt.timedelta(days=30));last=today
+    proof.require(first<=last and (last-first).days<31,"DATE_RANGE")
+    daily=[];seen_accrual_ids=set()
+    for i in range((last-first).days+1):
+        day=(first+dt.timedelta(days=i)).isoformat()
+        rows=accrual_day(fetch,day)
+        for row in rows:
+            aid=str(row.get("accrual_id") or "") if isinstance(row,dict) else ""
+            proof.require(bool(aid) and aid not in seen_accrual_ids,"ACCRUAL_ID_CROSS_DAY");seen_accrual_ids.add(aid)
+        daily.append(aggregate(day,rows,roster))
+    finished=dt.datetime.now(dt.timezone.utc)
+    proof.require(finished.astimezone(dt.timezone(dt.timedelta(hours=3))).date()==today,"SOURCE_MIDNIGHT_RESTART")
+    payload=make_payload(store,roster,daily,secret,observed=finished)
+    proof.require(payload["mode"]=="PROBE","MODE")
+    # Use only the already-established protected bridge configuration, not
+    # a caller-provided arbitrary destination or a new published locator.
+    source=(Path(__file__).resolve().parents[1]/".github/workflows/wb-fbs-status-only-autonomous.yml").read_text()
+    urls=re.findall(r"^\s+GOOGLE_BRIDGE_URL:\s*(https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec)\s*$",source,re.MULTILINE)
+    proof.require(len(urls)==1,"BRIDGE_CONFIG")
+    req=urllib.request.Request(urls[0],method="POST",data=json.dumps(payload,ensure_ascii=False,separators=(",",":")).encode(),headers={"Content-Type":"application/json","Accept":"application/json"})
+    try:
+        with urllib.request.build_opener(OwnerBridgeRedirect()).open(req,timeout=355) as response:
+            final=urllib.parse.urlparse(response.geturl())
+            proof.require(final.scheme=="https" and final.hostname in {"script.google.com","script.googleusercontent.com"},"BRIDGE_REDIRECT")
+            result=json.load(response)
+    except urllib.error.HTTPError as ex:raise RuntimeError("OWN_FIN_SHAPE_BRIDGE_HTTP_"+str(ex.code)) from None
+    except (urllib.error.URLError,TimeoutError,OSError,ValueError):raise RuntimeError("OWN_FIN_SHAPE_BRIDGE_NETWORK") from None
+    if not isinstance(result,dict) or result.get("ok") is not True:
+        err=str(result.get("error","")) if isinstance(result,dict) else ""
+        code=re.search(r"\b(?:OZON_SKU_PROBE_[A-Z0-9_]+|UNAUTHORIZED|UNKNOWN_ACTION)\b",err)
+        raise RuntimeError(code.group(0) if code else "OWN_FIN_SHAPE_BRIDGE_REJECTED") from None
+    a=payload["canonical"]
+    proof.require(result.get("action")==payload["action"] and result.get("cabinet")==payload["target_cabinet"] and result.get("source_digest")==payload["source_digest"] and result.get("probe") is True and result.get("native_writes")==0 and result.get("roster_verified") is True and result.get("day_rows")==len(a[5]) and result.get("sku_day_rows")==len(a[6]) and result.get("fee_rows")==len(a[7]),"PROBE_RECEIPT")
+    print("OZON_SKU_ACCRUAL_PRIVATE_PROBE="+json.dumps({"store":store,"scope_verified":True,"days":result["day_rows"],"sku_day_rows":result["sku_day_rows"],"fee_rows":result["fee_rows"],"source_only_sku_day_rows":result.get("source_only_sku_day_rows"),"native_writes":0},sort_keys=True),flush=True)
+if __name__=="__main__":
+    try:main()
+    except Exception as ex:
+        c=str(ex);print(c if re.fullmatch(r"(?:OWN_FIN_SHAPE|OZON_SKU_PROBE|OZON_SKU_ACCRUAL)_[A-Z0-9_]+",c) else "OWN_FIN_SHAPE_FAILURE",flush=True);raise SystemExit(1)

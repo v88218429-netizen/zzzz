@@ -1,0 +1,146 @@
+name: Integrated native read-only optimization proofs
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
+      - "sellmonitor_github_worker/integrated_next_readonly_marker_selection.test.cjs"
+      - "wb_worker/ozon_dom_atomic_plan_integrated.py"
+      - ".github/workflows/integrated-native-readonly-probes.yml"
+  workflow_run:
+    workflows: ["Sellmonitor GitHub worker deploy"]
+    types: [completed]
+    branches: [mainggg]
+permissions:
+  contents: read
+concurrency:
+  group: integrated-native-readonly-probes-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'production' }}
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          node --test sellmonitor_github_worker/integrated_next_readonly_marker_selection.test.cjs sellmonitor_github_worker/ozon_sku_accrual_marker_selection.test.cjs sellmonitor_github_worker/ozon_sku_accrual_private_probe.test.cjs sellmonitor_github_worker/test_ozon_orders_atomic_plan.cjs sellmonitor_github_worker/test_ozon_native_freshness_probe.cjs sellmonitor_github_worker/wb_current_roster_read_probe.test.cjs
+          python3 wb_worker/test_ozon_atomic_plan_scope.py
+          python3 wb_worker/test_ozon_sku_accrual_aggregate.py
+          python3 wb_worker/test_ozon_sku_accrual_payload.py
+          python3 wb_worker/test_dom_source_recovery_bound.py
+          python3 wb_worker/ozon_dom_atomic_plan_integrated.py --check
+          python3 -m py_compile wb_worker/ozon_native_freshness_probe.py wb_worker/wb_current_roster_read_probe.py wb_worker/ozon_sku_accrual_private_probe.py
+  probe:
+    if: >-
+      github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'mainggg' &&
+      github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[ozon-atomic-plan-only]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-current-roster-read-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[integrated-private-probes-readonly]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[ozon-native-freshness-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[ozon-receipt-cohort-aggregate-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[publish-sellmonitor]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[seed-tokens]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[inner-finance-tick]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-current-first-apply]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-current-all-apply]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-current-refresh-all]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-current-retry-ap]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-current-fast-plan-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-campaign-v3-private-candidate-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-campaign-v3-archive-plan-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-mature-cohort-private-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[wb-content-roster-capture]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[fbs-hz-status-pilot]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[fbs-status-native-watchdog-probe]') &&
+      !contains(github.event.workflow_run.head_commit.message, '[fbs-archive-read-only-probe]')
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - name: WB exact native roster vs Values GET, no source API
+        id: roster
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python wb_worker/wb_current_roster_read_probe.py
+      - name: Ozon own native freshness stage/fallback only, no source API
+        id: freshness
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: |
+          set -u
+          status=0
+          TARGET_CABINET=1 python3 wb_worker/ozon_native_freshness_probe.py || status=1
+          TARGET_CABINET=2 python3 wb_worker/ozon_native_freshness_probe.py || status=1
+          exit "$status"
+      - name: Own DOM Seller source atomic plan only, exact reviewed prefix
+        id: atomic
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          INTEGRATED_DOM_ATOMIC_ARMED: "yes"
+          OZON_DOM_CLIENT_ID: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
+          OZON_DOM_API_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          trap 'date +%s > "$RUNNER_TEMP/dom_atomic_plan_done"' EXIT
+          python3 wb_worker/ozon_dom_atomic_plan_integrated.py
+      - name: Own HZ accrual canonical private plan only, different account
+        id: accrual_hz
+        continue-on-error: true
+        timeout-minutes: 14
+        env:
+          OZON_SKU_ACCRUAL_PROBE_ARMED: "yes"
+          OZON_STORE: HOZYAYUSHKA
+          OZON_HOZYAYUSHKA_CLIENT_ID: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID }}
+          OZON_HOZYAYUSHKA_API_KEY: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY }}
+          GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python3 wb_worker/ozon_sku_accrual_private_probe.py
+      - name: Own DOM accrual canonical private plan only, stagger same account
+        id: accrual_dom
+        continue-on-error: true
+        timeout-minutes: 18
+        env:
+          OZON_SKU_ACCRUAL_PROBE_ARMED: "yes"
+          OZON_STORE: DOM
+          OZON_DOM_CLIENT_ID: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
+          OZON_DOM_API_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
+          GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/dom_atomic_plan_done" || { echo 'DOM_ACCRUAL_DEFERRED_ATOMIC_TIMESTAMP_UNVERIFIED'; exit 1; }
+          last="$(cat "$RUNNER_TEMP/dom_atomic_plan_done")"
+          [[ "$last" =~ ^[0-9]+$ ]]
+          elapsed=$(( $(date +%s) - last ))
+          if (( elapsed < 120 )); then sleep "$((120-elapsed))"; fi
+          python3 wb_worker/ozon_sku_accrual_private_probe.py
+      - name: Independent actual proof outcomes, no live apply or source recovery
+        if: always()
+        env:
+          ROSTER: ${{ steps.roster.outcome }}
+          FRESH: ${{ steps.freshness.outcome }}
+          ATOMIC: ${{ steps.atomic.outcome }}
+          HZ: ${{ steps.accrual_hz.outcome }}
+          DOM: ${{ steps.accrual_dom.outcome }}
+        run: |
+          printf 'INTEGRATED_NATIVE_PROBES roster=%s freshness=%s dom_atomic=%s hz_accrual=%s dom_accrual=%s\n' "$ROSTER" "$FRESH" "$ATOMIC" "$HZ" "$DOM"
+          for outcome in "$ROSTER" "$FRESH" "$ATOMIC" "$HZ" "$DOM"; do test "$outcome" = success || exit 1; done

@@ -24,6 +24,10 @@ now=dt.datetime.now(dt.timezone.utc)
 msk=ZoneInfo('Europe/Moscow');today=now.astimezone(msk).date().isoformat()
 if not isinstance(result,dict) or result.get('ok') is not True:
     raw=result.get('error','') if isinstance(result,dict) else ''
+    stages={'TARGET','OPEN','SHEET','HEADER','BOUNDS','AXIS','STATUS','PRICE','RECHECK','RETURN','HEADER_AXIS','STATUS_PRICE'}
+    n=result.get('native_stage') if isinstance(result,dict) else None
+    f=result.get('fallback_stage') if isinstance(result,dict) else None
+    if n in stages or f in stages:print('OZF_NATIVE_STAGE='+str(n if n in stages else 'UNKNOWN')+';fallback_stage='+str(f if f in stages else 'UNKNOWN'),flush=True)
     raise SystemExit(raw if re.fullmatch(r'OZON_FRESHNESS_[A-Z_]+',str(raw)) else 'OZF_PROOF_REJECTED')
 if result.get('action')!=action or result.get('cabinet')!=c or result.get('target')!='LIGHT' or result.get('today')!=today or result.get('native_readback') is not True:
     raise SystemExit('OZF_PROOF_SCOPE')
@@ -45,4 +49,7 @@ if ps=='LEGACY_V2':
     if result.get('price_observed_at') is not None:raise SystemExit('OZF_PROOF_PRICE_STAMP')
 elif stamp(result.get('price_observed_at'))>observed+dt.timedelta(minutes=1):
     raise SystemExit('OZF_PROOF_PRICE_STAMP')
+path=result.get('read_path')
+if path not in ('SPREADSHEET_APP','ADVANCED_VALUES'):path='UNKNOWN'
+print('OZF_NATIVE_READ_PATH='+path,flush=True)
 print('OZF_NATIVE_PROOF=VERIFIED;cabinet='+c+';today='+today+';native_row=true;age_minutes='+str(max(0,int((now-observed).total_seconds()//60)))+';price_state='+ps+';read_only=true',flush=True)
