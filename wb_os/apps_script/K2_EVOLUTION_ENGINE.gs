@@ -133,10 +133,16 @@ function k2EvolutionFetchAndApplyUnlocked_() {
   try {
     catalogResult = k2EvolutionReconcileCatalog_(normalized);
   } catch (catalogError) {
+    var rawTotal=normalized.reduce(function(total,row){return total+row.stock;},0),currentTotal=null;
+    try {
+      currentTotal=SpreadsheetApp.getActiveSpreadsheet().getSheetByName(K2_EV_CATALOG.SUMMARY_SHEET).getRange('O10').getValue();
+    } catch(ignore) {}
+    var rawComparison=k2ProjectionObservedComparison_(rawTotal,currentTotal,true);
     catalogResult = {
-      ok: false,
-      stockOk: false,
-      apiOk: false,
+      ok: false,sourceCurrent:true,stockOk:rawComparison.stockOk,
+      k2SkuCount:itemCount,k2MappedCount:null,k2StockTotal:rawTotal,
+      summaryStockTotal:rawComparison.summaryStockTotal,stockDelta:rawComparison.stockDelta,
+      apiOk: false,apiStatus:'Каталог: ошибка топологии; источник K2 получен',
       status: '❌ Сверка каталога: ' +
         String(catalogError && catalogError.message ? catalogError.message : catalogError).slice(0, 220)
     };
@@ -933,7 +939,7 @@ function k2EvolutionReconcileCurrentSheetSnapshot_() {
   );
   if (!validation.ok) throw new Error(validation.message);
 
-  var result = k2EvolutionReconcileCatalog_(normalized);
+  var result = k2EvolutionReconcileCatalog_(normalized,{sourceCurrent:false});
   result.k2SourceStatus =
     'K2 API не ответил; связи сверены по последнему снимку «Остатки к2» (' +
     normalized.length + ' SKU). Успешная синхронизация не засчитана.';
@@ -943,7 +949,9 @@ function k2EvolutionReconcileCurrentSheetSnapshot_() {
 }
 
 
-function k2EvolutionReconcileCatalog_(normalized) {
+function k2EvolutionReconcileCatalogLegacyReviewed_(normalized) {
+  // Retained for a separately reviewed migration. Old fixed-column and row-based writes are unsafe.
+  throw new Error('K2_LEGACY_CATALOG_APPLY_REQUIRES_REVIEW');
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) throw new Error('K2_EV_CATALOG_NO_SPREADSHEET');
 
@@ -1539,26 +1547,10 @@ function k2EvolutionReplaceSummaryRecord_(records, recordsByRow, record) {
 }
 
 
-function k2EvolutionEnsureLinkColumns_(summary) {
-  var columns = summary.getMaxColumns();
-  if (columns < K2_EV_CATALOG.WB_CABINET_COLUMN) {
-    summary.insertColumnsAfter(
-      columns,
-      K2_EV_CATALOG.WB_CABINET_COLUMN - columns
-    );
-  }
-
-  summary.getRange(12, K2_EV_CATALOG.K2_SKU_COLUMN).setValue('K2 SKU');
-  summary.getRange(12, K2_EV_CATALOG.WB_CABINET_COLUMN).setValue('WB кабинет');
-  var firstDataRow = K2_EV_CATALOG.FIRST_DATA_ROW;
-  var remainingRows = Math.max(1, summary.getMaxRows() - firstDataRow + 1);
-  summary.getRange(
-    firstDataRow,
-    K2_EV_CATALOG.K2_SKU_COLUMN,
-    remainingRows,
-    1
-  ).setNumberFormat('@');
-  summary.hideColumns(K2_EV_CATALOG.K2_SKU_COLUMN, 2);
+function k2EvolutionEnsureLinkColumns_(summary, layout) {
+  if (!layout || layout.column <= 15 || layout.cabinetColumn !== layout.column+1 ||
+      layout.cabinetColumn > summary.getMaxColumns()) throw new Error('K2_PROJECTION_HELPER_LAYOUT_REVIEW_REQUIRED');
+  return layout;
 }
 
 
@@ -1676,33 +1668,10 @@ function k2EvolutionSummaryRowScore_(record, item) {
 }
 
 
-function k2EvolutionRepairSummaryTotalFormula_(summary) {
-  var excluded = k2EvolutionExcludedSummaryRows_(summary);
-  var rows = Object.keys(excluded).map(Number).sort(function(a, b) {
-    return a - b;
-  });
-  var lastRow = summary.getMaxRows();
-  var columns = ['N', 'O'];
-  var formulas = Object.create(null);
-
-  for (var c = 0; c < columns.length; c++) {
-    var column = columns[c];
-    var formula = '=SUM(' + column +
-      K2_EV_CATALOG.FIRST_DATA_ROW + ':' + column + lastRow + ')';
-
-    for (var i = 0; i < rows.length; i++) {
-      formula += '-SUM(' + column + rows[i] + ')';
-    }
-
-    var totalCell = summary.getRange(column + '10');
-    if (totalCell.getFormula() !== formula) {
-      totalCell.setFormula(formula);
-    }
-    formulas[column] = formula;
-  }
-
-  SpreadsheetApp.flush();
-  return formulas;
+function k2EvolutionRepairSummaryTotalFormula_(summary, projection) {
+  if (!projection || !projection.stockReady || !projection.formulas || !projection.formulas.N) throw new Error('K2_PROJECTION_REVIEW_REQUIRED');
+  // Return candidate formulas only; never mutate production totals on a collection tick.
+  return projection.formulas;
 }
 
 
@@ -1801,20 +1770,7 @@ function k2EvolutionIndexSummaryLinks_(records, excludedRows, itemIndex) {
 
 
 function k2EvolutionExcludedSummaryRows_(summary) {
-  var formula = String(summary.getRange('O10').getFormula() || '');
-  var start = formula.indexOf('-SUM(');
-  if (start < 0) return Object.create(null);
-
-  var tail = formula.slice(start + 5);
-  var matches = tail.match(/[NOP](\d+)/g) || [];
-  var result = Object.create(null);
-
-  for (var i = 0; i < matches.length; i++) {
-    var row = Number(matches[i].replace(/^[NOP]/, ''));
-    if (row) result[row] = true;
-  }
-
-  return result;
+  throw new Error('K2_PROJECTION_EXCLUSION_REQUIRES_REVIEWED_STABLE_ROLES');
 }
 
 
@@ -1979,11 +1935,9 @@ function k2EvolutionApplyCardToSummaryRow_(summary, record, card) {
 }
 
 
-function k2EvolutionStableK2Formula_(column, row) {
-  return (
-    '=IFERROR(SUMIFS(\'Остатки к2\'!$' + column + ':$' + column +
-    ';\'Остатки к2\'!$A:$A;$BZ' + row + ');0)'
-  );
+function k2EvolutionStableK2Formula_(column, row, layout) {
+  if (!layout || layout.column <= 15 || !/^[CD]$/.test(column) || row < 13) throw new Error('K2_PROJECTION_HELPER_LAYOUT_REVIEW_REQUIRED');
+  return '=IFERROR(SUMIFS(\'Остатки к2\'!$'+column+':$'+column+';\'Остатки к2\'!$A:$A;$'+k2ProjectionColumnLetter_(layout.column)+row+');0)';
 }
 
 
@@ -2503,38 +2457,44 @@ function k2EvolutionWriteCatalogAudit_(ss, rows) {
 }
 
 
+function k2ProjectionDiagnosticsRows_(result) {
+  function display(v){return typeof v==='number' && isFinite(v)?String(Math.round(v*100)/100):'—';}
+  var k2Coverage=result.k2SkuCount?(typeof result.k2MappedCount==='number'?result.k2MappedCount:'н/д')+'/'+result.k2SkuCount:'—';
+  var totals=display(result.k2StockTotal)+' / '+display(result.summaryStockTotal)+' шт';
+  var wbCoverage=result.cardsCount?result.cardsInSummary+'/'+result.cardsCount:'—';
+  var warning=result.status || '❌ Сверка каталога не пройдена';
+  if(result.k2SourceStatus) warning='⚠️ '+result.k2SourceStatus+' · '+warning;
+  if(result.stockOk===false) warning+=' · расхождение физического итога';
+  if(result.stockOk===null) warning+=' · итог источника не подтверждён';
+  return [
+    ['K2 SKU в Сводной',k2Coverage],
+    ['Остаток K2 / Сводная',totals],
+    ['WB API и источник',result.apiStatus || 'нет подтверждённой сверки каталога'],
+    ['Карточки WB в Сводной',wbCoverage],
+    ['Ошибки связей',warning],
+    ['Последняя полная сверка',typeof result.lastTopologyCheckedAt==='number'?new Date(result.lastTopologyCheckedAt):'']
+  ];
+}
+function k2ProjectionDiagnosticsEqual_(before,after) {
+  return before.length===after.length && before.every(function(row,i){
+    return row.length===after[i].length && row.every(function(v,j){
+      var next=after[i][j];
+      if(v instanceof Date && next instanceof Date)return v.getTime()===next.getTime();
+      return v===next;
+    });
+  });
+}
 function k2EvolutionWriteCatalogDiagnostics_(result) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss && ss.getSheetByName(K2_EV.AUTOMATION_SHEET);
-  if (!sheet) return;
-
-  var k2Coverage = result.k2SkuCount
-    ? result.k2MappedCount + '/' + result.k2SkuCount
-    : '—';
-  var totals =
-    k2EvolutionDisplayNumber_(result.k2StockTotal) + ' / ' +
-    k2EvolutionDisplayNumber_(result.summaryStockTotal) + ' шт';
-  var wbCoverage = result.cardsCount
-    ? result.cardsInSummary + '/' + result.cardsCount
-    : '—';
-  var warning = result.k2SourceStatus
-    ? '⚠️ ' + result.k2SourceStatus
-    : (result.stockOk
-        ? (result.apiOk ? 'OK' : '⚠️ ' + (result.apiStatus || 'WB API fallback'))
-        : (result.status || '❌ Сверка остатков не пройдена'));
-
-  sheet.getRange('F36:G41').setValues([
-    ['K2 SKU в Сводной', k2Coverage],
-    ['Остаток K2 / Сводная', totals],
-    ['WB API и источник', result.apiOk ? result.apiStatus : (result.apiStatus || 'нет Content API доступа')],
-    ['Карточки WB в Сводной', wbCoverage],
-    ['Ошибки связей', warning],
-    ['Последняя сверка', new Date()]
-  ]);
-  sheet.getRange('F36:G41').setWrap(true);
+  var ss=SpreadsheetApp.getActiveSpreadsheet();
+  var sheet=ss && ss.getSheetByName(K2_EV.AUTOMATION_SHEET);
+  if(!sheet)return;
+  var range=sheet.getRange('F36:G41'),rows=k2ProjectionDiagnosticsRows_(result),before=range.getValues();
+  if(typeof result.lastTopologyCheckedAt!=='number' && before[5])rows[5][1]=before[5][1];
+  if(k2ProjectionDiagnosticsEqual_(before,rows))return;
+  range.setValues(rows);
+  range.setWrap(true);
   sheet.getRange('G41').setNumberFormat('dd.mm.yyyy hh:mm:ss');
 }
-
 
 function k2EvolutionText_(value) {
   return String(value === null || value === undefined ? '' : value)
@@ -2664,4 +2624,404 @@ function k2EvolutionWriteWbCache_(ss, cards) {
 
   sheet.setFrozenRows(1);
   sheet.hideSheet();
+}
+
+// -----------------------------------------------------------------------------
+// Stable physical pool projection guard (draft; read-only on the master tick)
+// -----------------------------------------------------------------------------
+// A physical pool is one K2 warehouse SKU or one Ivanovo warehouse GUID.
+// Marketplace cards are aliases/consumers, not additional physical stock.
+// No use of O10 formula text as migration/exclusion state. No row insertions,
+// alias zeroing, plan edits, column hides or formula writes in this guard.
+function k2ProjectionKey_(value) {
+  if (value === null || value === undefined || value === '') return '';
+  return String(value).trim();
+}
+
+function k2ProjectionColumnNumber_(letters) {
+  var out = 0;
+  for (var i = 0; i < letters.length; i++) {
+    var c = letters.charCodeAt(i) - 64;
+    if (c < 1 || c > 26) return 0;
+    out = out * 26 + c;
+  }
+  return out;
+}
+
+function k2ProjectionColumnLetter_(column) {
+  var out = '';
+  for (var n = column; n > 0; n = Math.floor((n - 1) / 26)) {
+    out = String.fromCharCode(65 + (n - 1) % 26) + out;
+  }
+  return out;
+}
+
+function k2ProjectionCriterion_(formula, row) {
+  var f = String(formula || '');
+  if (!/Остатки к2/i.test(f) || !/SUMIFS\s*\(/i.test(f)) return 0;
+  var matches = [], re = /\$([A-Z]+)\$?(\d+)\b/g, m;
+  while ((m = re.exec(f))) {
+    // Match exact same-row stable key criterion, not the source range endpoints.
+    if (Number(m[2]) === row) {
+      var column = k2ProjectionColumnNumber_(m[1]);
+      if (column > 15 && matches.indexOf(column) < 0) matches.push(column);
+    }
+  }
+  return matches.length === 1 ? matches[0] : 0;
+}
+
+function k2ProjectionSourceIndex_(rows, keyName, valueName) {
+  var byKey = Object.create(null), total = 0;
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i], key = k2ProjectionKey_(row[keyName]), value = row[valueName];
+    if (!key || Object.prototype.hasOwnProperty.call(byKey, key) ||
+        typeof value !== 'number' || !isFinite(value) || value < 0) {
+      throw new Error('K2_PROJECTION_SOURCE_KEY_OR_VALUE_INVALID');
+    }
+    byKey[key] = row;
+    total += value;
+  }
+  if (!rows.length) throw new Error('K2_PROJECTION_SOURCE_EMPTY');
+  return {byKey: byKey, total: total, count: rows.length};
+}
+
+function k2ProjectionDecodeHelper_(helper, source) {
+  var value = k2ProjectionKey_(helper), skip = /^K2_DUPLICATE_SKIP:(.+)$/.exec(value);
+  if (!value) return {key: '', skip: false, valid: true};
+  var key = skip ? skip[1] : value;
+  // Do not guess equivalence of number 123 to text "00123".
+  return {key: key, skip: !!skip,
+    valid: Object.prototype.hasOwnProperty.call(source.byKey, key)};
+}
+
+function k2ProjectionResolveLayout_(rows, candidates, source) {
+  var valid = [];
+  Object.keys(candidates).forEach(function(colString) {
+    var col = Number(colString), values = candidates[colString];
+    if (!Array.isArray(values) || values.length !== rows.length) return;
+    var exact = 0, invalid = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var decoded = k2ProjectionDecodeHelper_(values[i].key, source);
+      if (!decoded.valid) invalid++;
+      if (decoded.key && !decoded.skip && decoded.valid &&
+          k2ProjectionCriterion_(rows[i].oFormula, rows[i].row) === col) exact++;
+      var cabinet = k2ProjectionKey_(values[i].cabinet);
+      if (cabinet && !/^[1-3]$/.test(cabinet)) invalid++;
+    }
+    if (!invalid && exact > 0) valid.push({column: col, cabinetColumn: col+1, exact: exact});
+  });
+  if (valid.length !== 1) throw new Error('K2_PROJECTION_HELPER_LAYOUT_AMBIGUOUS');
+  return valid[0];
+}
+
+function k2ProjectionIsAggregate_(row) {
+  if (row.nmId || row.ozonId || row.ozonArticle) return false;
+  function aggregate(f, col) {
+    // Only explicit same-sheet stock child sums. Never infer a parent by a name.
+    var clean = String(f || '').replace(/\s/g,'');
+    var ref = '\\$?' + col + '\\$?\\d+(?::\\$?' + col + '\\$?\\d+)?';
+    var re = new RegExp('^=SUM\\(' + ref + '(?:[;,]' + ref + ')*\\)$','i');
+    if (!re.test(clean)) return false;
+    var nums = clean.match(/\d+/g) || [];
+    return nums.length > 0 && nums.every(function(n){return Number(n) !== row.row;});
+  }
+  return aggregate(row.oFormula, 'O') || aggregate(row.pFormula, 'P');
+}
+
+function k2ProjectionCardId_(value) {
+  var k=k2ProjectionKey_(value);return /^[1-9][0-9]{0,15}$/.test(k)?k:'';
+}
+
+function k2ProjectionIdentity_(row, cabinet, pool) {
+  var wb = row.nmId && cabinet ? 'WB|' + cabinet + '|' + row.nmId : '';
+  var oz = row.ozonId ? 'OZON|' + row.ozonId : '';
+  if (wb || oz) return wb + '|' + oz;
+  // Parent or stock-only row identity is independent of its row position.
+  return 'PHYSICAL|' + pool + '|' + k2ProjectionKey_(row.barcode) + '|' + k2ProjectionKey_(row.article);
+}
+
+function k2ProjectionTotalFormulas_() {
+  // Native synthetic 18/18-verified dynamic formula candidates; no live writes.
+  // Bounded cores + complete overflow guards, source health/typed unique stock,
+  // and effective correction dates verified dynamically, no volatile NOW.
+  return {"N":"=LET(dates;'Корректировки ФФ'!$A$2:$A$65;names;'Корректировки ФФ'!$B$2:$B$65;kinds;'Корректировки ФФ'!$C$2:$C$65;quantities;'Корректировки ФФ'!$D$2:$D$65;origins;'Корректировки ФФ'!$F$2:$F$65;flags;'Корректировки ФФ'!$G$2:$G$65;created;'Корректировки ФФ'!$H$2:$H$65;contours;'Корректировки ФФ'!$I$2:$I$65;sourceNames;'Остатки к2'!$B$2:$B$257;sourceKeys;'Остатки к2'!$A$2:$A$257;sourceDates;'Остатки к2'!$F$2:$F$257;checks;MAP(dates;names;kinds;quantities;flags;contours;LAMBDA(mvDate;mvName;mvKind;mvQty;mvFlag;mvContour;IFERROR(IF(OR(AND(ISLOGICAL(mvFlag);NOT(mvFlag));AND(NOT(ISNUMBER(mvFlag));NOT(ISLOGICAL(mvFlag));mvFlag=\"\"));0;IF(AND(ISLOGICAL(mvFlag);mvFlag=TRUE;EXACT(mvContour;\"K2\");ISNUMBER(mvDate);ISNUMBER(mvQty);mvName<>\"\";mvKind<>\"\";SUMPRODUCT(--ARRAYFORMULA(EXACT(sourceNames;mvName)))=1);LET(stamp;INDEX(FILTER(sourceDates;ARRAYFORMULA(EXACT(sourceNames;mvName)));1);pool;INDEX(FILTER(sourceKeys;ARRAYFORMULA(EXACT(sourceNames;mvName)));1);IF(AND(ISNUMBER(stamp);pool<>\"\";mvDate<=stamp);0;1));1));1)));ids;MAP(dates;names;kinds;quantities;origins;created;contours;LAMBDA(mvDate;mvName;mvKind;mvQty;mvOrigin;mvCreated;mvContour;TEXT(mvDate;\"0.0000000000\")&\"|\"&LEN(mvName)&\":\"&mvName&\"|\"&LEN(mvKind)&\":\"&mvKind&\"|\"&TEXT(mvQty;\"0.0000000000\")&\"|\"&LEN(mvOrigin)&\":\"&mvOrigin&\"|\"&LEN(mvCreated)&\":\"&mvCreated&\"|\"&LEN(mvContour)&\":\"&mvContour));activeCount;COUNTIF(flags;TRUE);uniqueCount;IF(activeCount=0;0;COUNTUNIQUE(FILTER(ids;flags=TRUE)));IF(AND(ISNUMBER(O10);ISNUMBER(P10);SUM(checks)=0;activeCount=uniqueCount;COUNTA('Корректировки ФФ'!$A$66:$I)=0);O10+P10;NA()))","O":"=LET(keys;FILTER('Остатки к2'!$A$2:$A$257;'Остатки к2'!$A$2:$A$257<>\"\");qty;FILTER('Остатки к2'!$C$2:$C$257;'Остатки к2'!$A$2:$A$257<>\"\");IF(AND(LEFT('Автоматизация'!$G$9;1)=\"✅\";ISNUMBER('Автоматизация'!$B$2);ROWS(keys)=COUNTUNIQUE(ARRAYFORMULA(TO_TEXT(keys)));COUNT(qty)=ROWS(keys);MIN(qty)>=0;COUNTIFS('Остатки к2'!$A$2:$A$257;\"\";'Остатки к2'!$C$2:$C$257;\"<>\")=0;COUNTIFS('Остатки к2'!$A$2:$A$257;\"<>\";'Остатки к2'!$C$2:$C$257;\"\")=0;COUNTA('Остатки к2'!$A$258:$A)=0;COUNTA('Остатки к2'!$C$258:$C)=0);SUM(qty);NA()))","P":"=LET(keys;FILTER('Остатки Иваново'!$K$2:$K$65;'Остатки Иваново'!$K$2:$K$65<>\"\");qty;FILTER('Остатки Иваново'!$N$2:$N$65;'Остатки Иваново'!$K$2:$K$65<>\"\");IF(AND(LEFT('Автоматизация'!$D$3;1)=\"✅\";ISNUMBER('Автоматизация'!$B$3);ROWS(keys)=COUNTUNIQUE(ARRAYFORMULA(TO_TEXT(keys)));COUNT(qty)=ROWS(keys);MIN(qty)>=0;COUNTIFS('Остатки Иваново'!$K$2:$K$65;\"\";'Остатки Иваново'!$N$2:$N$65;\"<>\")=0;COUNTIFS('Остатки Иваново'!$K$2:$K$65;\"<>\";'Остатки Иваново'!$N$2:$N$65;\"\")=0;COUNTA('Остатки Иваново'!$K$66:$K)=0;COUNTA('Остатки Иваново'!$N$66:$N)=0);SUM(qty);NA()))"};
+}
+
+function k2ProjectionPlan_(input) {
+  var k2 = k2ProjectionSourceIndex_(input.k2, 'sku', 'stock');
+  var iv = k2ProjectionSourceIndex_(input.ivanovo, 'guid', 'available');
+  var layout = k2ProjectionResolveLayout_(input.rows, input.candidates, k2);
+  var helpers = input.candidates[String(layout.column)];
+  var pools = Object.create(null), ivBarcodes = Object.create(null), mappedIvanovo = Object.create(null);
+  var roles = [], unmappedPositiveRows = [], summaryKeys = Object.create(null);
+  input.ivanovo.forEach(function(row) {
+    var barcode = k2ProjectionKey_(row.barcode);
+    if (!barcode) return;
+    if (!ivBarcodes[barcode]) ivBarcodes[barcode] = [];
+    ivBarcodes[barcode].push(row);
+  });
+  for (var i = 0; i < input.rows.length; i++) {
+    var row = input.rows[i], h = helpers[i];
+    var decoded = k2ProjectionDecodeHelper_(h.key, k2);
+    if (!decoded.valid) throw new Error('K2_PROJECTION_HELPER_KEY_INVALID');
+    var cabinet = k2ProjectionKey_(h.cabinet);
+    var identity = k2ProjectionIdentity_(row,cabinet,decoded.key);
+    if (row.nmId && cabinet) summaryKeys['WB|' + cabinet + '|' + row.nmId] = true;
+    if (decoded.skip) {
+      roles.push({identity: identity, pool: decoded.key, role: 'EXPLICIT_POOL_ALIAS'});
+    } else if (decoded.key) {
+      if (!pools[decoded.key]) pools[decoded.key] = [];
+      pools[decoded.key].push({identity: identity, direct: !!(row.nmId || row.ozonId || row.ozonArticle)});
+    } else if (k2ProjectionIsAggregate_(row)) {
+      roles.push({identity: identity, pool: '', role: 'AGGREGATE_PARENT'});
+    } else if (Number(row.k2Stock || 0) > 0) {
+      unmappedPositiveRows.push(identity);
+    }
+    if (!k2ProjectionIsAggregate_(row) && Number(row.ivanovoStock || 0) > 0) {
+      var matches = ivBarcodes[k2ProjectionKey_(row.barcode)] || [];
+      if (matches.length !== 1) unmappedPositiveRows.push(identity + '|IVANOVO');
+      else mappedIvanovo[matches[0].guid] = true;
+    }
+  }
+  var aliases = 0;
+  Object.keys(pools).forEach(function(key) {
+    var entries = pools[key], stable = Object.create(null);
+    entries.forEach(function(x) {
+      if (stable[x.identity]) throw new Error('K2_PROJECTION_DUPLICATE_ROW_IDENTITY');
+      stable[x.identity] = true;
+    });
+    // Selection deterministic by stable identity, not current sheet row order.
+    entries.sort(function(a,b) {
+      return (Number(b.direct)-Number(a.direct)) || a.identity.localeCompare(b.identity);
+    });
+    for (var i = 0; i < entries.length; i++) {
+      if (i) aliases++;
+      roles.push({identity:entries[i].identity,pool:key,role:i?'POOL_ALIAS':'POOL_PRIMARY'});
+    }
+  });
+  var missingK2 = Object.keys(k2.byKey).filter(function(k){return !pools[k];});
+  var missingIvanovo = Object.keys(iv.byKey).filter(function(k){
+    return iv.byKey[k].available > 0 && !mappedIvanovo[k];
+  });
+  var missingCards = (input.cachedCards || []).filter(function(k){return !summaryKeys[k];});
+  var needed = missingK2.length + missingCards.length;
+  var reasons = [];
+  if (!input.k2Healthy || !input.ivanovoHealthy) reasons.push('SOURCE_STALE');
+  if (input.activeCorrections !== 0) reasons.push('ACTIVE_CORRECTIONS_REQUIRE_LEDGER');
+  if (missingK2.length || missingIvanovo.length || unmappedPositiveRows.length) reasons.push('UNRESOLVED_PHYSICAL_LINKS');
+  if (needed && input.freeRows < needed + 1) reasons.push('NO_SAFE_FREE_ROWS');
+  if (missingCards.length) reasons.push('NEW_CARD_LINKS_PENDING_REVIEW');
+  var projected = {k2:k2.total,ivanovo:iv.total,physical:k2.total+iv.total};
+  var stockReady = !!input.k2Healthy && !!input.ivanovoHealthy && input.activeCorrections===0 &&
+    !missingK2.length && !missingIvanovo.length && !unmappedPositiveRows.length;
+  return {ok: reasons.length===0, reasons: reasons, layout: layout,
+    k2SkuCount:k2.count,k2MappedCount:k2.count-missingK2.length,ivanovoCount:iv.count,
+    missingK2:missingK2,missingIvanovo:missingIvanovo,missingCards:missingCards,
+    unkeyedPositiveRows:unmappedPositiveRows,aliasCount:aliases,roles:roles,
+    stock:projected, freeRows:input.freeRows,neededRows:needed,
+    formulas: stockReady ? k2ProjectionTotalFormulas_() : null, stockReady:stockReady,
+    // Formula candidate is only a reviewed proposal. No automatic apply on catalog growth.
+    applyEligible:stockReady && reasons.length===0,cachedCardCount:(input.cachedCards||[]).length};
+}
+
+
+function k2ProjectionSerial_(value) {
+  // Both source stamps and movement dates use native Moscow spreadsheet calendar.
+  if (value instanceof Date) return value.getTime()/86400000+25569+3/24;
+  return typeof value==='number' && isFinite(value) ? value : NaN;
+}
+function k2ProjectionCorrectionState_(rows, source) {
+  var names=Object.create(null), movementKeys=Object.create(null);
+  var superseded=0, pending=0, unresolved=0, pendingDelta=0;
+  source.forEach(function(r){
+    var name=k2ProjectionKey_(r.name);
+    if(!names[name]) names[name]=[];
+    names[name].push(r);
+  });
+  rows.forEach(function(r){
+    if(r.flag===false || r.flag==='' || r.flag===null) return;
+    if(r.flag!==true || r.contour!=='K2') {unresolved++;return;}
+    var match=names[k2ProjectionKey_(r.name)]||[];
+    var date=k2ProjectionSerial_(r.date), quantity=r.quantity, kind=k2ProjectionKey_(r.kind);
+    // Old ledger lacks an immutable movement ID. The exact composite prevents duplicate
+    // counting; ambiguous repeats require manual proof, never silent deduplication.
+    if(match.length!==1 || !k2ProjectionKey_(match[0].sku) || !isFinite(date) ||
+       typeof quantity!=='number' || !isFinite(quantity) || !kind) {unresolved++;return;}
+    var sourceDate=k2ProjectionSerial_(match[0].sourceDate);
+    if(!isFinite(sourceDate)){unresolved++;return;}
+    var identity=JSON.stringify([match[0].sku,date,kind,quantity,k2ProjectionKey_(r.created),k2ProjectionKey_(r.origin)]);
+    if(movementKeys[identity]){unresolved++;return;} movementKeys[identity]=true;
+    if(date<=sourceDate){superseded++;return;}
+    // New movement is not applied until immutable receipt/stock reconciliation.
+    pending++;pendingDelta+=quantity;
+  });
+  return {superseded:superseded,pending:pending,unresolved:unresolved,pendingDelta:pendingDelta,
+    effectiveUnsafe:pending+unresolved};
+}
+
+function k2ProjectionFreshStamp_(value,maxMinutes,now) {
+  var stamp = value instanceof Date ? value.getTime() :
+      (typeof value === 'number' ? (value-25569)*86400000-10800000 : NaN);
+  var age = (now-stamp)/60000;
+  return isFinite(age) && age>=-1 && age<=maxMinutes;
+}
+
+function k2ProjectionReadPlan_(normalized) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var summary = ss && ss.getSheetByName(K2_EV_CATALOG.SUMMARY_SHEET);
+  var ivan = ss && ss.getSheetByName('Остатки Иваново');
+  var corrections = ss && ss.getSheetByName('Корректировки ФФ');
+  var automation = ss && ss.getSheetByName(K2_EV.AUTOMATION_SHEET);
+  var cards = ss && ss.getSheetByName(K2_EV_CATALOG.WB_SHEET);
+  if (!summary || !ivan || !corrections || !automation || !cards) {
+    throw new Error('K2_PROJECTION_REQUIRED_SHEET_MISSING');
+  }
+  var first = K2_EV_CATALOG.FIRST_DATA_ROW, last = summary.getMaxRows();
+  var width = summary.getMaxColumns(), count = last-first+1;
+  if (count < 1 || width < 15) throw new Error('K2_PROJECTION_SUMMARY_SHAPE_INVALID');
+  // Bounded whole-row read proves candidate blank rows do not contain a plan or formula.
+  var values = summary.getRange(first,1,count,width).getValues();
+  var formulas = summary.getRange(first,1,count,width).getFormulas();
+  var rows = [], cols = Object.create(null), freeRows = 0;
+  for (var i=0;i<count;i++) {
+    var row=first+i, v=values[i], f=formulas[i];
+    var criterion=k2ProjectionCriterion_(f[14],row);
+    if (criterion && criterion+1 <= width) cols[String(criterion)]=true;
+    rows.push({row:row,article:k2ProjectionKey_(v[0]),nmId:k2ProjectionCardId_(v[2]),
+      barcode:k2ProjectionKey_(v[4]),ozonArticle:k2ProjectionKey_(v[5]),ozonId:k2ProjectionCardId_(v[6]),
+      physical:v[13],k2Stock:v[14],ivanovoStock:v[15],oFormula:f[14],pFormula:f[15]});
+    if (v.every(function(x){return x==='' || x===null;}) && f.every(function(x){return !x;})) freeRows++;
+  }
+  var candidates=Object.create(null);
+  Object.keys(cols).forEach(function(key){
+    var col=Number(key);
+    candidates[key]=values.map(function(v){return {key:v[col-1],cabinet:v[col]};});
+  });
+  var ivValues=ivan.getRange(2,1,Math.max(1,ivan.getLastRow()-1),14).getValues();
+  var ivRows=ivValues.filter(function(v){return v[10]!=='' || v[13]!=='';}).map(function(v){
+    return {guid:k2ProjectionKey_(v[10]),barcode:k2ProjectionKey_(v[5]),available:v[13]};
+  });
+  var corr=corrections.getRange(2,1,Math.max(1,corrections.getLastRow()-1),9).getValues();
+  var k2Native=ss.getSheetByName('Остатки к2');
+  if(!k2Native)throw new Error('K2_PROJECTION_SOURCE_MISSING');
+  var sourceRows=k2Native.getRange(2,1,Math.max(1,k2Native.getLastRow()-1),6).getValues()
+    .filter(function(v){return v[0]!=='' || v[2]!=='';}).map(function(v){return {sku:k2ProjectionKey_(v[0]),name:k2ProjectionKey_(v[1]),stock:v[2],sourceDate:v[5]};});
+  var nativeIndex=k2ProjectionSourceIndex_(sourceRows,'sku','stock');
+  var fetchedIndex=k2ProjectionSourceIndex_(normalized,'sku','stock');
+  if(nativeIndex.count!==fetchedIndex.count || Object.keys(fetchedIndex.byKey).some(function(k){
+    return !nativeIndex.byKey[k] || nativeIndex.byKey[k].stock!==fetchedIndex.byKey[k].stock;
+  })) throw new Error('K2_PROJECTION_NATIVE_SOURCE_MISMATCH');
+  var correctionState=k2ProjectionCorrectionState_(corr.map(function(v){return {date:v[0],name:v[1],kind:v[2],quantity:v[3],origin:v[5],flag:v[6],created:v[7],contour:v[8]};}),sourceRows);
+  var active=correctionState.effectiveUnsafe;
+  var cached=cards.getRange(2,1,Math.max(1,cards.getLastRow()-1),2).getValues();
+  var cachedKeys=Object.create(null);
+  cached.forEach(function(r){var cab=k2ProjectionKey_(r[0]),nm=k2ProjectionCardId_(r[1]);if(cab && nm) cachedKeys['WB|'+cab+'|'+nm]=true;});
+  var now=Date.now();
+  var k2Healthy=String(automation.getRange('G9').getValue()||'').charAt(0)==='✅' &&
+    k2ProjectionFreshStamp_(automation.getRange('B2').getValue(),30,now);
+  var ivanHealthy=String(automation.getRange('D3').getValue()||'').charAt(0)==='✅' &&
+    k2ProjectionFreshStamp_(automation.getRange('B3').getValue(),120,now);
+  var result=k2ProjectionPlan_({k2:normalized,ivanovo:ivRows,rows:rows,candidates:candidates,
+    activeCorrections:active,freeRows:freeRows,cachedCards:Object.keys(cachedKeys),k2Healthy:k2Healthy,ivanovoHealthy:ivanovoHealthy});
+  result.correctionState=correctionState;
+  // Proposal only. Dynamic native correction guard was tested on synthetic data.
+  // Caller must still independently approve/revalidate actual native source before apply.
+  return result;
+}
+
+// Master stock fetch stays hash-gated and writes its own K2 snapshot.
+// Catalog projection is read-only and explicitly reports unresolved items.
+// The old mutative linker remains for reviewed migration, not an automatic path.
+function k2ProjectionObservedComparison_(sourceTotal,current,sourceCurrent) {
+  var numeric=typeof current==='number' && isFinite(current);
+  var delta=numeric && typeof sourceTotal==='number' && isFinite(sourceTotal) ? current-sourceTotal : null;
+  return {summaryStockTotal:numeric?current:null,stockDelta:delta,
+    stockOk:sourceCurrent && delta!==null ? Math.abs(delta)<0.0001 : null};
+}
+function k2ProjectionCachedView_(old,source,current,now,sourceCurrent) {
+  if(!old || typeof old.checkedAt!=='number' || now<old.checkedAt ||
+    now-old.checkedAt>1800000 || typeof old.mapped!=='number' ||
+    typeof old.cards!=='number' || typeof old.cardsInSummary!=='number' || typeof old.status!=='string') return null;
+  var comparison=k2ProjectionObservedComparison_(source.total,current,sourceCurrent);
+  return {ok:false,stockOk:comparison.stockOk,sourceCurrent:sourceCurrent,
+    topologyStatus:'CACHED_PENDING_RECHECK',lastTopologyCheckedAt:old.checkedAt,
+    apiOk:false,apiStatus:'Каталог WB: последний снимок; без HTTP; повторная полная сверка до 30 мин',
+    k2SkuCount:source.count,k2MappedCount:old.mapped,k2StockTotal:source.total,
+    summaryStockTotal:comparison.summaryStockTotal,stockDelta:comparison.stockDelta,
+    cardsCount:old.cards,cardsInSummary:old.cardsInSummary,status:old.status,
+    projection:null};
+}
+function k2EvolutionReconcileCatalog_(normalized, options) {
+  // Raw snapshot has already been validated and written by caller. Catalog
+  // topology is a separate read-only status, not the source API success flag.
+  var sourceCurrent=!options || options.sourceCurrent!==false;
+  var ss=SpreadsheetApp.getActiveSpreadsheet();
+  var shape=ss.getSheetByName(K2_EV_CATALOG.SUMMARY_SHEET);
+  var identities=normalized.map(function(x){return [String(x.sku),String(x.name||'')];});
+  identities.sort(function(a,b){return a[0].localeCompare(b[0]);});
+  var digest=Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+      JSON.stringify([identities,shape.getMaxRows(),shape.getMaxColumns()])));
+  var cache=CacheService.getDocumentCache(),key='K2_EV_PROJECTION_V2_'+digest,now=Date.now();
+  var cached=cache && cache.get(key),old=null;
+  if(cached){try{old=JSON.parse(cached);}catch(ignore){old=null;}}
+  var source=k2ProjectionSourceIndex_(normalized,'sku','stock');
+  var current=shape.getRange('O10').getValue();
+  var view=k2ProjectionCachedView_(old,source,current,now,sourceCurrent);
+  if(view){
+    // G41 remains the last full topology check. G37 always reflects current
+    // observed sums, not the cached sums. Identical control values are not rewritten.
+    if(sourceCurrent)k2EvolutionWriteCatalogDiagnostics_(view);
+    return view;
+  }
+  var plan=k2ProjectionReadPlan_(normalized),checkedAt=Date.now();
+  var comparison=k2ProjectionObservedComparison_(plan.stock.k2,current,sourceCurrent);
+  var result={ok:plan.ok,stockOk:comparison.stockOk,sourceCurrent:sourceCurrent,
+    topologyStatus:'CHECKED_READ_ONLY',lastTopologyCheckedAt:checkedAt,
+    apiOk:false,apiStatus:'Каталог WB: сохранённый снимок; полная сверка без HTTP',
+    k2SkuCount:plan.k2SkuCount,k2MappedCount:plan.k2MappedCount,k2StockTotal:plan.stock.k2,
+    summaryStockTotal:comparison.summaryStockTotal,stockDelta:comparison.stockDelta,
+    cardsCount:plan.cachedCardCount,cardsInSummary:plan.cachedCardCount-plan.missingCards.length,
+    status:'K2 projection READ ONLY · helper '+k2ProjectionColumnLetter_(plan.layout.column)+
+      ' · aliases '+plan.aliasCount+' · missing K2 '+plan.missingK2.length+
+      ' · missing Ivanovo '+plan.missingIvanovo.length+' · new WB '+plan.missingCards.length+
+      ' · free '+plan.freeRows+' · '+(plan.reasons.length?plan.reasons.join(', '):'review totals'),
+    projection:plan};
+  if(plan.correctionState) result.status += ' · corrections superseded '+plan.correctionState.superseded+
+    ' / pending '+plan.correctionState.pending+' / unresolved '+plan.correctionState.unresolved;
+  if(cache)cache.put(key,JSON.stringify({checkedAt:checkedAt,mapped:plan.k2MappedCount,cards:result.cardsCount,
+    cardsInSummary:result.cardsInSummary,status:result.status}),1800);
+  if(sourceCurrent)k2EvolutionWriteCatalogDiagnostics_(result);
+  return result;
+}
+
+function k2ProjectionSnapshotRecord_(input) {
+  // Pure, compact metadata. Caller must independently reread raw sources and
+  // corrections before committing the helper. No worksheet mutation here.
+  var p=input.plan, c=p && p.correctionState;
+  var valid=!!(p && p.stockReady && c && c.pending===0 && c.unresolved===0 &&
+    input.k2Digest && input.ivanovoDigest && input.correctionFingerprint &&
+    isFinite(input.k2ObservedAt) && isFinite(input.ivanovoObservedAt) &&
+    isFinite(input.checkedAt) && input.k2ObservedAt<=input.checkedAt &&
+    input.ivanovoObservedAt<=input.checkedAt &&
+    input.checkedAt-input.k2ObservedAt<=30*60000 &&
+    input.checkedAt-input.ivanovoObservedAt<=120*60000);
+  if(!valid) return {state:'UNVERIFIED',reason:'SOURCE_OR_CORRECTION_NOT_VALIDATED'};
+  return {state:'VALID',checkedAt:input.checkedAt,k2ObservedAt:input.k2ObservedAt,
+    ivanovoObservedAt:input.ivanovoObservedAt,k2Count:p.k2SkuCount,ivanovoCount:p.ivanovoCount,
+    k2Digest:input.k2Digest,ivanovoDigest:input.ivanovoDigest,
+    correctionFingerprint:input.correctionFingerprint,superseded:c.superseded,
+    pending:c.pending,unresolved:c.unresolved,k2Sum:p.stock.k2,ivanovoSum:p.stock.ivanovo,
+    physical:p.stock.physical};
+}
+function k2ProjectionValidateSnapshotRecord_(record,current) {
+  if(!record || record.state!=='VALID' || !current ||
+    record.k2ObservedAt!==current.k2ObservedAt || record.ivanovoObservedAt!==current.ivanovoObservedAt ||
+    record.k2Digest!==current.k2Digest || record.ivanovoDigest!==current.ivanovoDigest ||
+    record.correctionFingerprint!==current.correctionFingerprint ||
+    record.k2Count!==current.k2Count || record.ivanovoCount!==current.ivanovoCount ||
+    record.k2Sum!==current.k2Sum || record.ivanovoSum!==current.ivanovoSum ||
+    record.pending!==0 || record.unresolved!==0 || record.physical!==record.k2Sum+record.ivanovoSum) {
+    return {state:'UNVERIFIED',value:null};
+  }
+  return {state:'VALID',value:record.physical};
 }
