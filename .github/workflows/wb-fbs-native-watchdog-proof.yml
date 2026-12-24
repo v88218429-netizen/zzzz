@@ -1,0 +1,36 @@
+name: WB FBS native watchdog read-only proof
+on:
+  workflow_run:
+    workflows: ["Sellmonitor GitHub worker deploy"]
+    types: [completed]
+    branches: [mainggg]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[fbs-status-native-watchdog-probe]')) }}
+    name: "FBS watchdog proof ${{ matrix.client }}"
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        client: [SANYCH, AIR, HOZYAYUSHKA]
+    concurrency:
+      group: wb-fbs-status-only-${{ matrix.client }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FBS_CLIENT: ${{ matrix.client }}
+      GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Confirm exact native token source and zero writes
+        run: python wb_worker/fbs_status_native_watchdog_probe.py
