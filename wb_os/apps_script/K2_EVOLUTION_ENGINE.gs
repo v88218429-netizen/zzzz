@@ -1663,7 +1663,7 @@ function k2EvolutionSummaryRowScore_(record, item) {
 
 
 function k2EvolutionRepairSummaryTotalFormula_(summary, projection) {
-  if (!projection || !projection.stockReady || !projection.formulas) throw new Error('K2_PROJECTION_REVIEW_REQUIRED');
+  if (!projection || !projection.stockReady || !projection.formulas || !projection.formulas.N) throw new Error('K2_PROJECTION_REVIEW_REQUIRED');
   // Return candidate formulas only; never mutate production totals on a collection tick.
   return projection.formulas;
 }
@@ -2729,13 +2729,14 @@ function k2ProjectionIdentity_(row, cabinet, pool) {
 }
 
 function k2ProjectionTotalFormulas_() {
-  // One source aggregate per location, guarded by source freshness and uniqueness.
-  var k2 = '=LET(k;FILTER(\'Остатки к2\'!$A$2:$A;\'Остатки к2\'!$A$2:$A<>"");v;FILTER(\'Остатки к2\'!$C$2:$C;\'Остатки к2\'!$A$2:$A<>"");IF(AND(LEFT(\'Автоматизация\'!$G$9;1)="✅";ISNUMBER(\'Автоматизация\'!$B$2);(NOW()-\'Автоматизация\'!$B$2)*1440>=-1;(NOW()-\'Автоматизация\'!$B$2)*1440<=30;ROWS(k)=COUNTUNIQUE(k);COUNT(v)=ROWS(k));SUM(v);NA()))';
-  var iv = '=LET(k;FILTER(\'Остатки Иваново\'!$K$2:$K;\'Остатки Иваново\'!$K$2:$K<>"");v;FILTER(\'Остатки Иваново\'!$N$2:$N;\'Остатки Иваново\'!$K$2:$K<>"");IF(AND(LEFT(\'Автоматизация\'!$D$3;1)="✅";ISNUMBER(\'Автоматизация\'!$B$3);(NOW()-\'Автоматизация\'!$B$3)*1440>=-1;(NOW()-\'Автоматизация\'!$B$3)*1440<=120;ROWS(k)=COUNTUNIQUE(k);COUNT(v)=ROWS(k));SUM(v);NA()))';
-  // An active correction requires separate verified idempotent physical ledger.
-  // Never silently omit or double count it. No current live formula is changed.
-  var total = '=IF(COUNTIF(\'Корректировки ФФ\'!$G$2:$G;TRUE)=0;O10+P10;NA())';
-  return {N: total, O: k2, P: iv};
+  // Core ranges are bounded for ordinary recalculation. Overflow guards cover
+  // the entire allocated tail (not a single sentinel, since gaps are possible).
+  // Source freshness has a separate validated status/age; no volatile NOW.
+  var k2 = '=LET(k;FILTER(\'Остатки к2\'!$A$2:$A$257;\'Остатки к2\'!$A$2:$A$257<>"");v;FILTER(\'Остатки к2\'!$C$2:$C$257;\'Остатки к2\'!$A$2:$A$257<>"");IF(AND(ISNUMBER(\'Автоматизация\'!$B$2);ROWS(k)=COUNTUNIQUE(k);COUNT(v)=ROWS(k);MIN(v)>=0;COUNTIFS(\'Остатки к2\'!$A$2:$A$257;"";\'Остатки к2\'!$C$2:$C$257;"<>")=0;COUNTA(\'Остатки к2\'!$A$258:$A)=0;COUNTA(\'Остатки к2\'!$C$258:$C)=0);SUM(v);NA()))';
+  var iv = '=LET(k;FILTER(\'Остатки Иваново\'!$K$2:$K$65;\'Остатки Иваново\'!$K$2:$K$65<>"");v;FILTER(\'Остатки Иваново\'!$N$2:$N$65;\'Остатки Иваново\'!$K$2:$K$65<>"");IF(AND(ISNUMBER(\'Автоматизация\'!$B$3);ROWS(k)=COUNTUNIQUE(k);COUNT(v)=ROWS(k);MIN(v)>=0;COUNTIFS(\'Остатки Иваново\'!$K$2:$K$65;"";\'Остатки Иваново\'!$N$2:$N$65;"<>")=0;COUNTA(\'Остатки Иваново\'!$K$66:$K)=0;COUNTA(\'Остатки Иваново\'!$N$66:$N)=0);SUM(v);NA()))';
+  // N waits for a verified private snapshot helper (effective corrections,
+  // source digest, age and exact coverage); no blanket TRUE-checkbox test.
+  return {N:null,O:k2,P:iv};
 }
 
 function k2ProjectionPlan_(input) {
@@ -2815,6 +2816,41 @@ function k2ProjectionPlan_(input) {
     applyEligible:stockReady && reasons.length===0,cachedCardCount:(input.cachedCards||[]).length};
 }
 
+
+function k2ProjectionSerial_(value) {
+  // Both source stamps and movement dates use native Moscow spreadsheet calendar.
+  if (value instanceof Date) return value.getTime()/86400000+25569+3/24;
+  return typeof value==='number' && isFinite(value) ? value : NaN;
+}
+function k2ProjectionCorrectionState_(rows, source) {
+  var names=Object.create(null), movementKeys=Object.create(null);
+  var superseded=0, pending=0, unresolved=0, pendingDelta=0;
+  source.forEach(function(r){
+    var name=k2ProjectionKey_(r.name);
+    if(!names[name]) names[name]=[];
+    names[name].push(r);
+  });
+  rows.forEach(function(r){
+    if(r.flag===false || r.flag==='' || r.flag===null) return;
+    if(r.flag!==true || r.contour!=='K2') {unresolved++;return;}
+    var match=names[k2ProjectionKey_(r.name)]||[];
+    var date=k2ProjectionSerial_(r.date), quantity=r.quantity, kind=k2ProjectionKey_(r.kind);
+    // Old ledger lacks an immutable movement ID. The exact composite prevents duplicate
+    // counting; ambiguous repeats require manual proof, never silent deduplication.
+    if(match.length!==1 || !k2ProjectionKey_(match[0].sku) || !isFinite(date) ||
+       typeof quantity!=='number' || !isFinite(quantity) || !kind) {unresolved++;return;}
+    var sourceDate=k2ProjectionSerial_(match[0].sourceDate);
+    if(!isFinite(sourceDate)){unresolved++;return;}
+    var identity=JSON.stringify([match[0].sku,date,kind,quantity,k2ProjectionKey_(r.created),k2ProjectionKey_(r.origin)]);
+    if(movementKeys[identity]){unresolved++;return;} movementKeys[identity]=true;
+    if(date<=sourceDate){superseded++;return;}
+    // New movement is not applied until immutable receipt/stock reconciliation.
+    pending++;pendingDelta+=quantity;
+  });
+  return {superseded:superseded,pending:pending,unresolved:unresolved,pendingDelta:pendingDelta,
+    effectiveUnsafe:pending+unresolved};
+}
+
 function k2ProjectionFreshStamp_(value,maxMinutes,now) {
   var stamp = value instanceof Date ? value.getTime() :
       (typeof value === 'number' ? (value-25569)*86400000-10800000 : NaN);
@@ -2857,9 +2893,18 @@ function k2ProjectionReadPlan_(normalized) {
   var ivRows=ivValues.filter(function(v){return v[10]!=='' || v[13]!=='';}).map(function(v){
     return {guid:k2ProjectionKey_(v[10]),barcode:k2ProjectionKey_(v[5]),available:v[13]};
   });
-  var corr=corrections.getRange(2,7,Math.max(1,corrections.getLastRow()-1),1).getValues();
-  var active=0;
-  corr.forEach(function(r){if(r[0]!=='' && r[0]!==null && r[0]!==false) active++;});
+  var corr=corrections.getRange(2,1,Math.max(1,corrections.getLastRow()-1),9).getValues();
+  var k2Native=ss.getSheetByName('Остатки к2');
+  if(!k2Native)throw new Error('K2_PROJECTION_SOURCE_MISSING');
+  var sourceRows=k2Native.getRange(2,1,Math.max(1,k2Native.getLastRow()-1),6).getValues()
+    .filter(function(v){return v[0]!=='' || v[2]!=='';}).map(function(v){return {sku:k2ProjectionKey_(v[0]),name:k2ProjectionKey_(v[1]),stock:v[2],sourceDate:v[5]};});
+  var nativeIndex=k2ProjectionSourceIndex_(sourceRows,'sku','stock');
+  var fetchedIndex=k2ProjectionSourceIndex_(normalized,'sku','stock');
+  if(nativeIndex.count!==fetchedIndex.count || Object.keys(fetchedIndex.byKey).some(function(k){
+    return !nativeIndex.byKey[k] || nativeIndex.byKey[k].stock!==fetchedIndex.byKey[k].stock;
+  })) throw new Error('K2_PROJECTION_NATIVE_SOURCE_MISMATCH');
+  var correctionState=k2ProjectionCorrectionState_(corr.map(function(v){return {date:v[0],name:v[1],kind:v[2],quantity:v[3],origin:v[5],flag:v[6],created:v[7],contour:v[8]};}),sourceRows);
+  var active=correctionState.effectiveUnsafe;
   var cached=cards.getRange(2,1,Math.max(1,cards.getLastRow()-1),2).getValues();
   var cachedKeys=Object.create(null);
   cached.forEach(function(r){var cab=k2ProjectionKey_(r[0]),nm=k2ProjectionCardId_(r[1]);if(cab && nm) cachedKeys['WB|'+cab+'|'+nm]=true;});
@@ -2868,8 +2913,13 @@ function k2ProjectionReadPlan_(normalized) {
     k2ProjectionFreshStamp_(automation.getRange('B2').getValue(),30,now);
   var ivanHealthy=String(automation.getRange('D3').getValue()||'').charAt(0)==='✅' &&
     k2ProjectionFreshStamp_(automation.getRange('B3').getValue(),120,now);
-  return k2ProjectionPlan_({k2:normalized,ivanovo:ivRows,rows:rows,candidates:candidates,
-    activeCorrections:active,freeRows:freeRows,cachedCards:Object.keys(cachedKeys),k2Healthy:k2Healthy,ivanovoHealthy:ivanHealthy});
+  var result=k2ProjectionPlan_({k2:normalized,ivanovo:ivRows,rows:rows,candidates:candidates,
+    activeCorrections:active,freeRows:freeRows,cachedCards:Object.keys(cachedKeys),k2Healthy:k2Healthy,ivanovoHealthy:ivanovoHealthy});
+  result.correctionState=correctionState;
+  // A validated snapshot with effective-correction status is required for N. The
+  // old raw checkbox formula would incorrectly reject superseded legacy movements.
+  result.formulas=null;
+  return result;
 }
 
 // Master stock fetch stays hash-gated and writes its own K2 snapshot.
@@ -2908,6 +2958,8 @@ function k2EvolutionReconcileCatalog_(normalized) {
       ' · missing Ivanovo '+plan.missingIvanovo.length+' · new WB '+plan.missingCards.length+
       ' · free '+plan.freeRows+' · '+(plan.reasons.length?plan.reasons.join(', '):'review totals'),
     projection:plan};
+  if(plan.correctionState) result.status += ' · corrections superseded '+plan.correctionState.superseded+
+    ' / pending '+plan.correctionState.pending+' / unresolved '+plan.correctionState.unresolved;
   if(cache)cache.put(key,JSON.stringify({mapped:plan.k2MappedCount,cards:result.cardsCount,
     cardsInSummary:result.cardsInSummary,status:result.status}),1800);
   // This is the existing control diagnostics, not a Summary/source/plan mutation.
