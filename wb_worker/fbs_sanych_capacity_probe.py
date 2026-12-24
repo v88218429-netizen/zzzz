@@ -66,7 +66,24 @@ def run(diagnostic=False):
         if diagnostic:print("FBS_SANYCH_CAPACITY_DIAGNOSTIC="+json.dumps(sanitized_response(r)),flush=True)
         raise
     print("FBS_SANYCH_CAPACITY_PROOF="+json.dumps(out),flush=True)
+def check_push_path_isolation():
+    import fnmatch
+    root=Path(__file__).resolve().parents[1]
+    changed=("wb_worker/fbs_sanych_capacity_probe.py",".github/workflows/wb-fbs-capacity-proof-diagnostic.yml")
+    production=("sellmonitor-github-deploy.yml","wb-github-runtime.yml","ozon-summary-orders-sync.yml",
+                "wb-sellmonitor-finance-publish.yml","wb-content-manager-sync.yml","wb-current-funnel-light.yml",
+                "wb-fbs-github-recovery.yml","wb-fbs-supply-sync.yml","wb-fbs-status-only-autonomous.yml")
+    for name in production:
+        text=(root/".github/workflows"/name).read_text()
+        match=re.search(r"^  push:\s*\n([\s\S]*?)(?=^  [A-Za-z_][A-Za-z_0-9-]*:|^permissions:|^jobs:|\Z)",text,re.M)
+        if not match:continue
+        block=match.group(1)
+        paths=re.search(r"^    paths:\s*\n((?:      -[^\n]*\n?)+)",block,re.M)
+        need(paths is not None,"DIAGNOSTIC_PATH_GUARD")
+        patterns=[x.strip().strip('"').strip("'") for x in re.findall(r"^      -\s*(.+)$",paths.group(1),re.M)]
+        need(not any(fnmatch.fnmatch(path,pattern) for path in changed for pattern in patterns),"DIAGNOSTIC_PATH_GUARD")
 def check():
+    check_push_path_isolation()
     r={"ok":True,"action":"fbs_status_capacity_probe","client":"SANYCH","native_writes":0,"source_requests":0,
         "allocated_cells":9_950_000,"headroom":50_000,"order_rows":50000,"order_columns":80,"history_rows":100000,
         "history_columns":20,"reserve_cells":10000,"max_events":2000,"tail_proof":"CONSERVATIVE_FULL_GRID","warning":True,
