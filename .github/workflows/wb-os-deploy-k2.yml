@@ -16,6 +16,7 @@ on:
       - "wb_os/apps_script/STOCK_HISTORY_MATRIX.gs"
       - "wb_os/apps_script/WB_FF_PENALTIES_SYNC.gs"
       - "wb_os/apps_script/WB_FRESHNESS_GUARD.gs"
+      - "wb_os/apps_script/FBS_SANYCH_PRIVATE_POINTER.gs"
       - "wb_os/tools/discover_clasp_project.py"
       - "wb_os/tools/patch_live_master.py"
       - "wb_os/tools/patch_stock_history_matrix.py"
@@ -145,6 +146,7 @@ jobs:
           copy_apps_script wb_os/apps_script/WB_FF_PENALTIES_SYNC.gs
           copy_apps_script wb_os/apps_script/WB_FRESHNESS_GUARD.gs
           copy_apps_script wb_os/apps_script/WB_FBS_SUPPLY_DIRECT.gs
+          copy_apps_script wb_os/apps_script/FBS_SANYCH_PRIVATE_POINTER.gs
           python3 wb_os/tools/patch_live_master.py "$SOURCE_ROOT"
           python3 wb_os/tools/patch_stock_history_matrix.py "$SOURCE_ROOT"
           python3 wb_os/tools/patch_supplier_debt_cutoff.py "$SOURCE_ROOT"
