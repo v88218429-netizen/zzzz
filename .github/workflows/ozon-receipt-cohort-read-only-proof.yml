@@ -1,0 +1,48 @@
+name: Ozon receipt and mature cohort read-only proof
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/ozon_receipt_refusal_read_only_proof.py"
+      - "wb_worker/test_ozon_receipt_refusal_read_only_proof.py"
+      - ".github/workflows/ozon-receipt-cohort-read-only-proof.yml"
+  push:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/ozon_receipt_refusal_read_only_proof.py"
+      - ".github/workflows/ozon-receipt-cohort-read-only-proof.yml"
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile wb_worker/ozon_receipt_refusal_read_only_proof.py
+      - run: python3 wb_worker/test_ozon_receipt_refusal_read_only_proof.py
+  proof:
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[ozon-receipt-cohort-proof]') }}
+    needs: offline
+    name: "Ozon receipt/cohort proof ${{ matrix.store }}"
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        store: [DOM, HOZYAYUSHKA]
+    concurrency:
+      group: ozon-receipt-cohort-proof-${{ matrix.store }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OZON_STORE: ${{ matrix.store }}
+      OZON_CLIENT_ID: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_CLIENT_ID || secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID }}
+      OZON_API_KEY: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_API_KEY || secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read explicit receipt reason and mature order-date status cohorts
+        run: python3 wb_worker/ozon_receipt_refusal_read_only_proof.py
