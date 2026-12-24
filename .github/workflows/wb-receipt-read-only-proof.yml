@@ -1,0 +1,36 @@
+name: WB receipt refusal read-only proof
+on:
+  push:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/wb_receipt_read_only_proof.py"
+      - ".github/workflows/wb-receipt-read-only-proof.yml"
+permissions:
+  contents: read
+jobs:
+  source:
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[wb-receipt-source-proof]') }}
+    name: "Receipt source ${{ matrix.account }}"
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        account: [ap, aa, yv]
+    concurrency:
+      group: wb-receipt-read-only-${{ matrix.account }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WB_RECEIPT_ACCOUNT: ${{ matrix.account }}
+      WB_API_TOKEN_AP: ${{ matrix.account == 'ap' && secrets.WB_API_TOKEN_AP || '' }}
+      WB_API_TOKEN_AA: ${{ matrix.account == 'aa' && secrets.WB_API_TOKEN_AA || '' }}
+      WB_API_TOKEN_YV: ${{ matrix.account == 'yv' && secrets.WB_API_TOKEN_YV || '' }}
+      WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install --disable-pip-version-check httpx
+      - name: Verify own account and complete source snapshot without writes
+        run: python3 wb_worker/wb_receipt_read_only_proof.py
