@@ -1,0 +1,27 @@
+name: HZ private order-feed relay CI
+on:
+  push:
+    branches:
+      - dot/hz-order-feed-private-report-20261224
+    paths:
+      - 'sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
+      - 'sellmonitor_github_worker/test_hz_order_feed_private.js'
+      - '.github/workflows/hz-order-feed-private-report.yml'
+      - '.github/workflows/hz-order-feed-relay-ci.yml'
+  pull_request:
+    paths:
+      - 'sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
+      - 'sellmonitor_github_worker/test_hz_order_feed_private.js'
+      - '.github/workflows/hz-order-feed-private-report.yml'
+      - '.github/workflows/hz-order-feed-relay-ci.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node sellmonitor_github_worker/test_hz_order_feed_private.js
+      - name: Parse dormant workflow script only
+        run: |
+          python3 -c 'from pathlib import Path; import subprocess; s=Path(".github/workflows/hz-order-feed-private-report.yml").read_text(); script=s.split("node <<\x27NODE\x27",1)[1].rsplit("          NODE",1)[0]; subprocess.run(["node","--check"],input=script,text=True,check=True)'
