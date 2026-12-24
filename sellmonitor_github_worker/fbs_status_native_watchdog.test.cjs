@@ -9,8 +9,8 @@ function fixture(reply,capacity=200){
   wbCurrentWatchdogToken_:alias=>{calls.push(['token',alias]);return 'synthetic-tok';},
   fbsPollMeta_:b=>({client:b.client,id:'synthetic',orders:{gridProperties:{rowCount:5}},capacity_state:{fixture:true}}),
   FBS_STATUS_POLL_BOOKS:{SANYCH:'synthetic-canonical'},FBS_CAPACITY_INGEST_RESERVE_V1:10000,
-  fbsCapacityRead_:(client,id)=>{assert.equal(client,'SANYCH');assert.equal(id,'synthetic-canonical');return {fixture:true,allocated:9961656,orderRows:56680,orderCols:88,historyRows:122769,historyCols:19,tail_proof:'CONSERVATIVE_FULL_GRID'};},
-  fbsCapacityPlan_:state=>{assert.equal(state.fixture,true);return {headroom:capacity*19+10000,maxEvents:capacity};},
+  fbsCapacityRead_:(client,id)=>{assert.equal(client,'SANYCH');assert.equal(id,'synthetic-canonical');return {fixture:true,allocated:10000000-(capacity*20+10000),orderRows:50000,orderCols:80,historyRows:100000,historyCols:20,tail_proof:'CONSERVATIVE_FULL_GRID'};},
+  fbsCapacityPlan_:state=>{assert.equal(state.fixture,true);return {headroom:capacity*20+10000,maxEvents:capacity};},
   Sheets:{Spreadsheets:{Values:{get:()=>({values:ids})}}},
   fbsPollCandidates_:b=>{calls.push(['scan',b]);return {client:b.client,scanned:4,next_row:null,candidates:[{id:'1234567',row:2,checked:0},{id:'2345678',row:4,checked:1},{id:'3456789',row:5,checked:2}]};},
   UrlFetchApp:{fetch:(url,opt)=>{calls.push(['source',url,JSON.parse(opt.payload)]);let data=reply||{orders:[{id:2345678,supplierStatus:'complete',wbStatus:'sold'},{id:3456789,supplierStatus:'complete',wbStatus:'waiting'}]};return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(reply?data:{orders:data.orders.filter(r=>JSON.parse(opt.payload).orders.includes(r.id))})};}},
@@ -86,7 +86,7 @@ test('capacity-limited status batch preserves cursor before remaining candidates
 test('dedicated capacity proof exact Sanych metadata and existing trigger only, no source/poll/write',()=>{
  let {api,props,calls,writes,trig}=fixture();trig.push('fbsStatusWatchdogSanych_');props.set('FBS_STATUS_WATCHDOG_ENABLED_SANYCH','1');let before=JSON.stringify([...props.entries()]);
  let p=api.dispatch('fbs_status_capacity_probe',{client:'SANYCH'});
- assert.equal(p.ok,true);assert.equal(p.native_writes,0);assert.equal(p.source_requests,0);assert.equal(p.allocated_cells,9961656);assert.equal(p.trigger_count,1);assert.equal(p.enabled,true);assert.equal(p.tail_proof,'CONSERVATIVE_FULL_GRID');
+ assert.equal(p.ok,true);assert.equal(p.native_writes,0);assert.equal(p.source_requests,0);assert.equal(p.allocated_cells,9986000);assert.equal(p.trigger_count,1);assert.equal(p.enabled,true);assert.equal(p.tail_proof,'CONSERVATIVE_FULL_GRID');
  assert.equal(calls.length,0);assert.equal(writes.length,0);assert.equal(JSON.stringify([...props.entries()]),before);
  assert.throws(()=>api.dispatch('fbs_status_capacity_probe',{client:'AIR'}),/CAPACITY_SCOPE/);
 });
