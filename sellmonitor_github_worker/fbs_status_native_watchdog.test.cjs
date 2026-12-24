@@ -86,7 +86,7 @@ test('capacity-limited status batch preserves cursor before remaining candidates
 test('dedicated capacity proof exact Sanych metadata and existing trigger only, no source/poll/write',()=>{
  let {api,props,calls,writes,trig}=fixture();trig.push('fbsStatusWatchdogSanych_');props.set('FBS_STATUS_WATCHDOG_ENABLED_SANYCH','1');let before=JSON.stringify([...props.entries()]);
  let p=api.dispatch('fbs_status_capacity_probe',{client:'SANYCH'});
- assert.equal(p.ok,true);assert.equal(p.native_writes,0);assert.equal(p.source_requests,0);assert.equal(p.allocated_cells,9986000);assert.equal(p.trigger_count,1);assert.equal(p.enabled,true);assert.equal(p.tail_proof,'CONSERVATIVE_FULL_GRID');
+ assert.equal(p.ok,true);assert.equal(p.native_writes,0);assert.equal(p.source_requests,0);assert.equal(p.allocated_cells,10986000);assert.equal(p.soft_cap,11000000);assert.equal(p.performance_warning,true);assert.equal(p.performance_warning_threshold,9950000);assert.equal(p.trigger_count,1);assert.equal(p.enabled,true);assert.equal(p.tail_proof,'CONSERVATIVE_FULL_GRID');
  assert.equal(calls.length,0);assert.equal(writes.length,0);assert.equal(JSON.stringify([...props.entries()]),before);
  assert.throws(()=>api.dispatch('fbs_status_capacity_probe',{client:'AIR'}),/CAPACITY_SCOPE/);
 });
