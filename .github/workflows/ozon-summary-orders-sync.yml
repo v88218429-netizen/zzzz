@@ -180,13 +180,13 @@ jobs:
                   if name.endswith("sellmonitor_github_worker/patch_ozon_article_append.py") and "OZON_ARTICLE_APPEND_FAST_PATH_V1" in patch:
                       phase = "source"
                       touched.append(name)
-                  if name.endswith("sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs") and any(k in patch for k in ("SMC_OZON_SUMMARY", "sellmonitorGithubPublishOzon", "publish_ozon_summary_orders", "publish_ozon_api_finance", "sellmonitorGithubOzonChangedRows_")):
+                  if name.endswith("sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs") and any(k in patch for k in ("SMC_OZON_SUMMARY", "sellmonitorGithubPublishOzon", "publish_ozon_summary_orders", "publish_ozon_api_finance", "sellmonitorGithubOzonChangedRows_", "ozLightParse_", "ozLightProject_", "ozLightPublish_")):
                       phase = "source"
                       touched.append(name)
               worker_source_changed = any(
                   (
                       str(item.get("filename") or "").endswith("sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs")
-                      and any(k in str(item.get("patch") or "") for k in ("SMC_OZON_SUMMARY", "sellmonitorGithubPublishOzon", "publish_ozon_summary_orders", "publish_ozon_api_finance", "sellmonitorGithubOzonChangedRows_"))
+                      and any(k in str(item.get("patch") or "") for k in ("SMC_OZON_SUMMARY", "sellmonitorGithubPublishOzon", "publish_ozon_summary_orders", "publish_ozon_api_finance", "sellmonitorGithubOzonChangedRows_", "ozLightParse_", "ozLightProject_", "ozLightPublish_"))
                   )
                   or (
                       str(item.get("filename") or "").endswith("sellmonitor_github_worker/patch_ozon_article_append.py")
@@ -877,7 +877,7 @@ jobs:
               failed_store = ",".join(name for name in ("ДОМ", "Хозяюшка") if name in failed_names)
               failed_keys = [order_source_keys[cabinet] for cabinet, name in active_store_jobs if name in failed_names and cabinet in order_source_keys]
               if not failed_keys:
-                  failed_keys = ["ozon-orders-v2-request|cabinet=" + failed_store + "|period=" + COVERAGE_FROM + ".." + coverage_to]
+                  failed_keys = ["ozon-orders-v3-request|cabinet=" + failed_store + "|period=" + COVERAGE_FROM + ".." + coverage_to]
               checkpoint("orders", failed_store, "RETRY_REQUIRED", ";".join(failed_keys), "readback=false", "повторить только неподтверждённые кабинеты")
               raise SystemExit("OZON_API_STORE_PUBLISH_FAILED:" + json.dumps(failures, ensure_ascii=False)[:2400])
           if expected_order_stores - set(published):
