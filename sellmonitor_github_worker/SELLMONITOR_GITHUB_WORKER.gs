@@ -8696,6 +8696,7 @@ function doPost(e) {
     if(action==='fbs_status_poll_apply')return sellmonitorGithubWebJson_(fbsPollApply_(body));
     if(['fbs_status_watchdog_probe','fbs_status_watchdog_status','fbs_status_watchdog_install'].includes(action))return sellmonitorGithubWebJson_(fbsWdDispatch_(action,body));
     if(action==='publish_ozon_receipt_cohort_aggregate'){if(body.mode!=='PROBE')throw Error('OZON_RC_PROBE_ONLY_RELEASE');return sellmonitorGithubWebJson_(ozRcPublish_(body));}
+    if(action==='publish_ozon_sku_accrual'){if(body.mode!=='PROBE')throw Error('OZON_SKU_PROBE_ONLY_RELEASE');return sellmonitorGithubWebJson_(ozSkuAccrualProbe_(body));}
     // Authenticated Ozon ads route: only compact Light workbooks, no archive mutations.
     if (action === 'publish_ozon_performance_daily' || action === 'publish_ozon_performance_sku_daily') {
       return sellmonitorGithubWebJson_(ozPerfLightPublish_(body, action === 'publish_ozon_performance_sku_daily', action));
@@ -8794,6 +8795,8 @@ function doPost(e) {
 
     // Authenticated, exact own Light orders timestamp only; no native writes or trigger changes.
     if (action === 'ozon_light_orders_freshness_probe') return sellmonitorGithubWebJson_(ozLightOrdersFreshnessProbe_(body));
+    // Dry-only native plan; the atomic pilot writer is intentionally not exposed.
+    if (action === 'ozon_light_orders_atomic_plan') return sellmonitorGithubWebJson_(ozLightOrdersAtomicDry_(body));
 
     if (action === 'health') {
       return sellmonitorGithubWebJson_({
@@ -8866,6 +8869,7 @@ function doPost(e) {
     if (action === 'wb_current_watchdog_install') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'INSTALL'));
     if (action === 'wb_current_watchdog_status') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'STATUS'));
     if (action === 'wb_current_watchdog_batch_plan_probe') return sellmonitorGithubWebJson_(wbCurrentWatchdogAdmin_(body,'BATCH_PLAN_PROBE'));
+    if (action === 'wb_current_roster_read_probe') return sellmonitorGithubWebJson_(wbCurrentRosterCompare_(body));
     if (action === 'wb_mature_cohort_private_probe') return sellmonitorGithubWebJson_(sellmonitorGithubWbMatureCohortPrivateProbe_(body));
 
     if (action === 'publish_wb_current_ops') {
@@ -10089,13 +10093,13 @@ function ozLightParse_(b,kind){
   if(String(b.source_key||'')!==source||(kind==='orders'&&String(b.source_data_sha256||'')!==digest))throw Error('OZON_LIGHT_DIGEST');
   return{cfg,c,kind,from,to,ts,tables,digest,n:canonical.length,source,orderVersion};
 }
-function ozLightProject_(ss,p){
+function ozLightProject_(ss,p,opts){
   if(ss.getId()!==p.cfg.id)throw Error('OZP_TARGET');
   const boundary='2026-12-23',today=Utilities.formatDate(new Date(),'Europe/Moscow','yyyy-MM-dd');
   const header=['Период','Уровень','SKU','Артикул продавца','Категория','Товар','Покрытие','Сумма заказов, ₽','Заказано, шт.','Заказы уник.','Выручка, ₽','Выкупы, шт.','Возвраты, шт.','Себестоимость, ₽','Комиссия, ₽','Логистика, ₽','Налог, ₽','Расходы SKU, ₽','Прибыль SKU до общих, ₽','Реклама магазина, ₽ (~)','Прочие неразнесённые, ₽ (~)','Прибыль магазина, ₽ (~)','Маржа магазина','К выплате SKU, ₽','На складе (снимок)','В доставке (снимок)','Статус','Начисления Ozon ₽ (не прибыль)','Отправления, шт.'];
   const eq=(a,b)=>String(a)===String(b)||(typeof a==='number'&&typeof b==='number'&&Math.abs(a-b)<1e-7);
   const k=(d,l,s)=>[d,l,s||''].join('|'),key=r=>k(String(r[0]),String(r[1]),String(r[2]));
-  const mark=(old,tag)=>String(old||'').replace(/\s*\|\s*\[API_AUTO\].*$/,'')+' | [API_AUTO] '+tag;
+  const mark=(old,tag)=>(opts&&opts.planOnly===true?String(old||'').replace(/\s*\|\s*\[API_AUTO\][^|]*/g,'').trimEnd():String(old||'').replace(/\s*\|\s*\[API_AUTO\].*$/,''))+' | [API_AUTO] '+tag;
   function table(name){
     const sh=ss.getSheetByName(name);if(!sh||JSON.stringify(sh.getRange(3,1,1,29).getValues()[0])!==JSON.stringify(header))throw Error('OZP_SCHEMA '+name);
     let n=Math.max(0,sh.getLastRow()-3),rows=n?sh.getRange(4,1,n,29).getValues():[],fm=n?sh.getRange(4,1,n,29).getFormulas():[],ix=new Map(),orig=[];
@@ -10109,7 +10113,11 @@ function ozLightProject_(ss,p){
   const touched=new Set(),stamp=p.ts;
   // Money coverage persists separately from the API_AUTO tag; the finance
   // publisher may replace API_AUTO later without forgetting price provenance.
-  const rubTag=(status,label)=>{let v=String(status||'').replace(/\s*\|\s*\[ORDER_RUB\][^|]*/g,'');let at=v.indexOf(' | [API_AUTO]');let tag=' | [ORDER_RUB] '+label;return at<0?v+tag:v.slice(0,at)+tag+v.slice(at);};
+  const rubTag=(status,label)=>{let v=String(status||'').replace(/\s*\|\s*\[ORDER_RUB\][^|]*/g,'');let tag=' | [ORDER_RUB] '+label;
+    // The existing writer's whitespace can oscillate on replay; canonicalize
+    // only the new atomic plan so the same source stamp has an invariant witness.
+    if(opts&&opts.planOnly===true){let m=v.match(/\s*\|\s*\[API_AUTO\]/);return m?v.slice(0,m.index).trimEnd()+tag+' | '+v.slice(m.index).replace(/^\s*\|\s*/,''):v.trimEnd()+tag;}
+    let at=v.indexOf(' | [API_AUTO]');return at<0?v+tag:v.slice(0,at)+tag+v.slice(at);};
   function rubDay(r,amount,priced,total,state){
     if(p.orderVersion!==3){
       if(String(r[26]).includes('[ORDER_RUB] COMPLETE '))r[26]=rubTag(r[26],'STALE_PREVIOUS · v2 количества без проверки цены; прежняя сумма сохранена');
@@ -10150,6 +10158,9 @@ function ozLightProject_(ss,p){
     if(b>a)blocks.push({t,row:a+4,col:1,values:t.rows.slice(a)});
     allowed.forEach(c=>{let start=-1,vals=[];function end(){if(start!==-1)blocks.push({t,row:start+4,col:c+1,values:vals});start=-1;vals=[];}for(let i=0;i<a;i++){if(!eq(t.orig[i][c],t.rows[i][c])){if(start===-1)start=i;vals.push([t.rows[i][c]]);}else end();}end();});
   });
+  // Atomic orders route uses this pure plan before *any* native writes.
+  // Existing publishers omit opts and retain the original behavior.
+  if(opts&&opts.planOnly===true)return {ok:true,closed_days:[...touched].filter(x=>x<today),current_day:touched.has(today),blocks:blocks,planned:[day,week,month].map(t=>({name:t.sh.getName(),rows:t.rows,originalRows:t.orig.length})),verified:false};
   [day,week,month].forEach(t=>{let n=t.rows.length+3;if(n>t.sh.getMaxRows())t.sh.insertRowsAfter(t.sh.getMaxRows(),n-t.sh.getMaxRows());});
   blocks.forEach(x=>{
     // Sheets auto-parses ISO dates and numeric SKU in a newly appended row unless identity fields are text.
@@ -10409,7 +10420,10 @@ function wbCurrentOpsPayload_(body, now, today) {
 }
 function wbCurrentOpsKnown_(sheet,rawText) {
   wbCurrentOpsNeed_(sheet&&sheet.getName()==='01_Дни','WB_CURRENT_RNP_TAB');
-  var values=sheet.getRange(3,6,Math.max(1,sheet.getLastRow()-2),4).getValues(), out=Object.create(null);
+  return wbCurrentOpsKnownValues_(sheet.getRange(3,6,Math.max(1,sheet.getLastRow()-2),4).getValues(),rawText);
+}
+function wbCurrentOpsKnownValues_(values,rawText) {
+  var out=Object.create(null);
   values.forEach(function(r){
     if(r[3]!=='pcs_ordersCount'||r[0]===''||r[0]==null)return;
     var id=wbCurrentOpsId_(r[0]);wbCurrentOpsNeed_(!out[id],'WB_CURRENT_DUP_RNP_SKU');
@@ -10708,6 +10722,30 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
   } finally {try{wbCurrentOpsRelease_(lease);}catch(ignored){}}
 }
 // WB_CURRENT_OPS_V1_END
+
+// WB_CURRENT_ROSTER_READ_PROBE_V1_BEGIN — read-only comparison; no source API, write or timer.
+function wbCurrentOpsKnownAdvanced_(id,rawText) {
+  var res=Sheets.Spreadsheets.Values.get(id,"'01_Дни'!F3:I",{valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER',majorDimension:'ROWS'});
+  wbCurrentOpsNeed_(res&&typeof res.range==='string'&&/^(?:'01_Дни'|01_Дни)!F3:I\d*$/.test(res.range)&&
+    Array.isArray(res.values)&&res.values.length>0&&res.values.length<=30000,'WB_CURRENT_ROSTER_ADVANCED_RANGE');
+  wbCurrentOpsNeed_(res.values.every(function(r){return Array.isArray(r)&&r.length<=4;}),'WB_CURRENT_ROSTER_ADVANCED_WIDTH');
+  return {known:wbCurrentOpsKnownValues_(res.values,rawText),rows:res.values.length,cells:res.values.reduce(function(n,r){return n+r.length;},0)};
+}
+function wbCurrentRosterCompare_(body) {
+  wbCurrentOpsNeed_(body&&body.action==='wb_current_roster_read_probe'&&body.mode==='PROBE'&&
+    Object.keys(body).every(function(k){return ['action','mode','token','key'].indexOf(k)>=0;}),'WB_CURRENT_ROSTER_PROBE_MODE');
+  var stores=SMC_WB_INNER_SUMMARY_V1.stores,routes={ap:stores.sanych_wb.id,aa:stores.air_wb.id,yv:stores.hozyayushka_wb.id};
+  var results=[];
+  Object.keys(routes).forEach(function(alias){
+    var id=routes[alias],started=Date.now(),native=wbCurrentOpsKnown_(SpreadsheetApp.openById(id).getSheetByName('01_Дни'),true),nativeMs=Date.now()-started;
+    started=Date.now();var advanced=wbCurrentOpsKnownAdvanced_(id,true),advancedMs=Date.now()-started;
+    var keys=Object.keys(native).sort(),keys2=Object.keys(advanced.known).sort();
+    wbCurrentOpsNeed_(JSON.stringify(keys)===JSON.stringify(keys2)&&keys.every(function(k){return native[k]===advanced.known[k];}),'WB_CURRENT_ROSTER_COMPARE_MISMATCH');
+    results.push({alias:alias,rows:advanced.rows,value_cells:advanced.cells,sku_count:keys.length,native_ms:nativeMs,advanced_ms:advancedMs,exact:true});
+  });
+  return {ok:true,action:'wb_current_roster_read_probe',probe:true,native_write:false,source_api:false,results:results};
+}
+// WB_CURRENT_ROSTER_READ_PROBE_V1_END
 
 // WB_CURRENT_WATCHDOG_V1_BEGIN — independent stale-only cloud fallback.
 const WB_CURRENT_WATCHDOG_V1=Object.freeze({
@@ -11642,19 +11680,20 @@ function ozLightOrdersFreshnessProbe_(body) {
     if(!Number.isFinite(d.getTime())||d.getTime()>now.getTime()+60000)return null;
     return d;
   }
+  var nativeStage='TARGET',sh=null,last=null;
   try{
     if(!cfg||!cfg.id)return fail('OZON_FRESHNESS_TARGET');
-    var ss=SpreadsheetApp.openById(cfg.id);
+    nativeStage='OPEN';var ss=SpreadsheetApp.openById(cfg.id);
     if(ss.getId()!==cfg.id)return fail('OZON_FRESHNESS_TARGET');
-    var sh=ss.getSheetByName('API_Заказы_магазин');
+    nativeStage='SHEET';sh=ss.getSheetByName('API_Заказы_магазин');
     if(!sh||sh.getMaxColumns()<head.length)return fail('OZON_FRESHNESS_SCHEMA');
-    if(JSON.stringify(sh.getRange(1,1,1,head.length).getValues()[0])!==JSON.stringify(head))return fail('OZON_FRESHNESS_HEADER');
-    var last=sh.getLastRow();
+    nativeStage='HEADER';if(JSON.stringify(sh.getRange(1,1,1,head.length).getValues()[0])!==JSON.stringify(head))return fail('OZON_FRESHNESS_HEADER');
+    nativeStage='BOUNDS';last=sh.getLastRow();
     if(!Number.isInteger(last)||last<1||last>2000)return fail('OZON_FRESHNESS_BOUNDS');
     var seen=new Set(),at=0;
     // Read keys only, never order quantities, prices, sales or individual postings.
     if(last>1){
-      var keys=sh.getRange(2,1,last-1,1).getValues();
+      nativeStage='AXIS';var keys=sh.getRange(2,1,last-1,1).getValues();
       if(keys.length!==last-1)return fail('OZON_FRESHNESS_READ');
       for(var i=0;i<keys.length;i++){
         var raw=keys[i][0];if(raw===''||raw===null)return fail('OZON_FRESHNESS_BAD_AXIS');
@@ -11666,18 +11705,398 @@ function ozLightOrdersFreshnessProbe_(body) {
     var out={ok:true,action:action,target:'LIGHT',cabinet:c,today:today,native_readback:true,
       checked_at:now.toISOString(),row_found:!!at,state:'TODAY_ROW_MISSING',observed_at:null,price_state:null,price_observed_at:null};
     if(!at)return out;
-    var state=sh.getRange(at,7,1,2).getValues()[0],price=sh.getRange(at,12,1,2).getValues()[0],d=stamp(state[1]);
+    nativeStage='STATUS';var state=sh.getRange(at,7,1,2).getValues()[0];
+    nativeStage='PRICE';var price=sh.getRange(at,12,1,2).getValues()[0],d=stamp(state[1]);
     if(!['CURRENT','ABSENT_IN_COMPLETE_EXPORT'].includes(state[0])||!d||Utilities.formatDate(d,'Europe/Moscow','yyyy-MM-dd')!==today)return fail('OZON_FRESHNESS_CURRENT_ROW');
     var priceState=price[0],pd=price[1]===''||price[1]===null?null:stamp(price[1]);
     if(!['COMPLETE_RUB','PARTIAL_RUB','LEGACY_V2','ABSENT_PRICE'].includes(priceState))return fail('OZON_FRESHNESS_PRICE_STATUS');
     if((priceState==='LEGACY_V2'&&price[1]!==''&&price[1]!==null)||
        (priceState!=='LEGACY_V2'&&!pd)||(pd&&pd.getTime()>d.getTime()+60000))return fail('OZON_FRESHNESS_PRICE_STAMP');
     // Verify the exact same key/stamp again to reject a concurrently moving row.
-    var again=sh.getRange(at,7,1,2).getValues()[0],againDate=stamp(again[1]);
+    nativeStage='RECHECK';var again=sh.getRange(at,7,1,2).getValues()[0],againDate=stamp(again[1]);
     if(key(sh.getRange(at,1,1,1).getValues()[0][0])!==today||again[0]!==state[0]||!againDate||againDate.getTime()!==d.getTime())return fail('OZON_FRESHNESS_CHANGED_DURING_READ');
-    out.state=state[0];out.observed_at=d.toISOString();out.price_state=priceState;out.price_observed_at=pd?pd.toISOString():null;
+    nativeStage='RETURN';out.state=state[0];out.observed_at=d.toISOString();out.price_state=priceState;out.price_observed_at=pd?pd.toISOString():null;out.read_path='SPREADSHEET_APP';
     return out;
-  }catch(e){return fail('OZON_FRESHNESS_NATIVE_READ_FAILED');} // No raw exception/IDs in public response.
+  }catch(e){return advancedFallback(nativeStage,sh,last);} // Stage codes only, no raw exception/IDs.
+
+  function advancedFallback(stage, sheet, nativeLast){
+    var fallbackStage='BOUNDS';
+    function failed(code){
+      var x=fail(code);x.native_stage=stage;x.fallback_stage=fallbackStage;return x;
+    }
+    try{
+      // Do not infer the occupied row bound from the date column alone: a stray non-date
+      // value elsewhere would be missed. Reuse an independently observed native last row.
+      if(nativeLast===null&&sheet)nativeLast=sheet.getLastRow();
+      if(!Number.isInteger(nativeLast)||nativeLast<1||nativeLast>2000)
+        return failed('OZON_FRESHNESS_NATIVE_READ_FAILED');
+      var tab="'API_Заказы_магазин'!";
+      function get(ranges){
+        var res=Sheets.Spreadsheets.Values.batchGet(cfg.id,{ranges:ranges.map(function(r){return tab+r;}),
+          valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'});
+        if(!res||res.spreadsheetId!==cfg.id||!Array.isArray(res.valueRanges)||res.valueRanges.length!==ranges.length)
+          throw Error('OZON_FRESHNESS_BATCH_SCOPE');
+        return res.valueRanges.map(function(r){return r.values||[];});
+      }
+      function advancedKey(x){
+        if(typeof x==='number'&&Number.isFinite(x)&&x>0){
+          var d=new Date((Math.floor(x)-25569)*86400000);
+          return Number.isFinite(d.getTime())?d.toISOString().slice(0,10):'';
+        }
+        return key(x);
+      }
+      fallbackStage='HEADER_AXIS';
+      var arr=get(nativeLast>1?['A1:M1','A2:A'+nativeLast]:['A1:M1']);
+      if(JSON.stringify(arr[0][0])!==JSON.stringify(head))return failed('OZON_FRESHNESS_HEADER');
+      var dates=arr[1]||[],set=new Set(),at=0;
+      if(dates.length!==nativeLast-1)return failed('OZON_FRESHNESS_READ');
+      for(var i=0;i<dates.length;i++){
+        var k=advancedKey(dates[i][0]);
+        if(!k||k>today||set.has(k))return failed('OZON_FRESHNESS_BAD_AXIS');
+        set.add(k);if(k===today)at=i+2;
+      }
+      var out={ok:true,action:action,target:'LIGHT',cabinet:c,today:today,native_readback:true,
+        checked_at:now.toISOString(),row_found:!!at,state:'TODAY_ROW_MISSING',observed_at:null,price_state:null,price_observed_at:null,
+        read_path:'ADVANCED_VALUES',native_stage:stage};
+      if(!at)return out;
+      fallbackStage='STATUS_PRICE';
+      arr=get(['G'+at+':H'+at,'L'+at+':M'+at]);
+      var state=arr[0][0]||[],price=arr[1][0]||[],d=stamp(state[1]);
+      if(price.length<2)price[1]='';
+      if(!['CURRENT','ABSENT_IN_COMPLETE_EXPORT'].includes(state[0])||!d||Utilities.formatDate(d,'Europe/Moscow','yyyy-MM-dd')!==today)
+        return failed('OZON_FRESHNESS_CURRENT_ROW');
+      var ps=price[0],pd=price[1]===''||price[1]===null?null:stamp(price[1]);
+      if(!['COMPLETE_RUB','PARTIAL_RUB','LEGACY_V2','ABSENT_PRICE'].includes(ps))return failed('OZON_FRESHNESS_PRICE_STATUS');
+      if((ps==='LEGACY_V2'&&price[1]!==''&&price[1]!==null)||(ps!=='LEGACY_V2'&&!pd)||(pd&&pd.getTime()>d.getTime()+60000))
+        return failed('OZON_FRESHNESS_PRICE_STAMP');
+      fallbackStage='RECHECK';
+      arr=get(['A'+at,'G'+at+':H'+at]);
+      var again=arr[1][0]||[],againDate=stamp(again[1]);
+      if(advancedKey((arr[0][0]||[])[0])!==today||again[0]!==state[0]||!againDate||againDate.getTime()!==d.getTime())
+        return failed('OZON_FRESHNESS_CHANGED_DURING_READ');
+      out.state=state[0];out.observed_at=d.toISOString();out.price_state=ps;out.price_observed_at=pd?pd.toISOString():null;
+      return out;
+    }catch(ignored){return failed('OZON_FRESHNESS_NATIVE_READ_FAILED');}
+  }
 }
 // END OZON_LIGHT_ORDERS_FRESHNESS_PROBE_V1
+
+
+
+// BEGIN OZON_LIGHT_ORDERS_ATOMIC_PLAN_V1
+const OZA_V1=Object.freeze({
+  control:'API_Контроль_заказов_атомарно',head:['Кабинет','Начало','Конец','Срез UTC','Ключ источника','SHA проекции','Состояние'],
+  allowed:[6,7,8,9,26,28],maxRows:6000,maxReadCells:250000,maxRequests:900,maxCells:20000,maxBytes:1200000
+});
+function ozaFail_(code){throw Error('OZA_'+code);}
+function ozaPad_(r,w){return Array.from({length:w},(_,i)=>r&&r[i]!=null?r[i]:'');}
+function ozaEq_(a,b){return a===b||(typeof a==='number'&&typeof b==='number'&&Math.abs(a-b)<1e-7);}
+function ozaRowEq_(a,b,w){return ozaPad_(a,w).every((x,i)=>ozaEq_(x,ozaPad_(b,w)[i]));}
+function ozaCol_(n){let s='';for(;n>0;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s;}
+function ozaA1_(n,w,rows){return "'"+n.replace(/'/g,"''")+"'!A1:"+ozaCol_(w)+rows;}
+function ozaCell_(v){
+  if(v===''||v===null||v===undefined)return {};
+  if(typeof v==='number'&&Number.isFinite(v))return {userEnteredValue:{numberValue:v}};
+  if(typeof v==='boolean')return {userEnteredValue:{boolValue:v}};
+  if(typeof v==='string'&&!v.startsWith('='))return {userEnteredValue:{stringValue:v}};
+  ozaFail_('VALUE_TYPE_OR_FORMULA');
+}
+// Strict native reads: two bounded batchGets; no SpreadsheetApp calculation/write.
+function ozaLoad_(p){
+  let start=Date.now(),id=p.cfg.id,meta=Sheets.Spreadsheets.get(id,{fields:'spreadsheetId,sheets(properties(sheetId,title,gridProperties,hidden))'});
+  if(meta.spreadsheetId!==id||!Array.isArray(meta.sheets))ozaFail_('TARGET');
+  let by=new Map(),ids=new Set();meta.sheets.forEach(x=>{let q=x.properties;if(!q||by.has(q.title)||ids.has(q.sheetId))ozaFail_('META');by.set(q.title,q);ids.add(q.sheetId);});
+  let wanted=p.tables.map(t=>[t[0],t[1].length]).concat([['Дни',29],['Недели',29],['Месяцы',29]]);
+  let ctl=by.get(OZA_V1.control);if(ctl)wanted.push([OZA_V1.control,OZA_V1.head.length]);
+  let total=0,ranges=wanted.map(x=>{let q=by.get(x[0]),g=q&&q.gridProperties;if(!g||!Number.isInteger(g.rowCount)||g.rowCount<1||g.rowCount>OZA_V1.maxRows||g.columnCount<x[1])ozaFail_('GRID_BOUNDS');total+=g.rowCount*x[1];return ozaA1_(x[0],x[1],g.rowCount);});
+  if(total>OZA_V1.maxReadCells)ozaFail_('READ_CAP');
+  function get(render){let z=Sheets.Spreadsheets.Values.batchGet(id,{ranges:ranges,valueRenderOption:render,majorDimension:'ROWS'});if(!z||!Array.isArray(z.valueRanges)||z.valueRanges.length!==wanted.length)ozaFail_('NATIVE_READ');return z.valueRanges;}
+  let eff=get('UNFORMATTED_VALUE'),raw=get('FORMULA'),tables=new Map();
+  wanted.forEach((x,i)=>{let a=eff[i].values||[],b=raw[i].values||[],n=Math.max(a.length,b.length),w=x[1];if(n>by.get(x[0]).gridProperties.rowCount)ozaFail_('READ_BOUNDS');
+    tables.set(x[0],{name:x[0],meta:by.get(x[0]),width:w,rows:Array.from({length:n},(_,j)=>ozaPad_(a[j],w)),raw:Array.from({length:n},(_,j)=>ozaPad_(b[j],w))});});
+  return {id:id,by:by,ids:ids,tables:tables,readMs:Date.now()-start};
+}
+// Existing projection business logic consumes this strictly read-only in-memory adapter.
+function ozaAdapter_(loaded){
+  function sheet(name){let t=loaded.tables.get(name);if(!t)return null;return {
+    getName:()=>name,getSheetId:()=>t.meta.sheetId,getLastRow:()=>t.rows.length,getMaxRows:()=>t.meta.gridProperties.rowCount,
+    getRange:(row,col,n,w)=>({getValues:()=>Array.from({length:n},(_,i)=>Array.from({length:w},(_,j)=>t.rows[row+i-1]?.[col+j-1]??'')),
+      getFormulas:()=>Array.from({length:n},(_,i)=>Array.from({length:w},(_,j)=>{let v=t.raw[row+i-1]?.[col+j-1];return typeof v==='string'&&v.startsWith('=')?v:'';}))})
+  };}
+  return {getId:()=>loaded.id,getSheetByName:sheet};
+}
+function ozaOrdersPreflight_(p,loaded){
+  if(p.kind!=='orders'||p.orderVersion!==3||!['1','2'].includes(p.c)||loaded.id!==p.cfg.id)ozaFail_('SCOPE');
+  let today=Utilities.formatDate(new Date(),'Europe/Moscow','yyyy-MM-dd'),ts=Date.parse(p.ts);
+  if(p.from<'2026-12-23'||p.to!==today||Date.parse(p.to)-Date.parse(p.from)>3*86400000||!Number.isFinite(ts)||ts>Date.now()+60000||Utilities.formatDate(new Date(ts),'Europe/Moscow','yyyy-MM-dd')!==today)ozaFail_('CURRENT_WINDOW');
+  let start=Date.now(),blocks=[],growth=new Map(),techEvidence=[],criticalProof=[];
+  function append(name,row,col,values){if(!values.length)return;blocks.push({name:name,row:row,col:col,values:values});}
+  p.tables.forEach(t=>{
+    let [name,head,incoming,keyWidth,statusCol,tsCol]=t,x=loaded.tables.get(name),w=head.length;
+    if(!x||!x.rows.length||!ozaRowEq_(x.rows[0],head,w)||!ozaRowEq_(x.raw[0],head,w))ozaFail_('TECH_HEADER');
+    let original=x.rows.slice(1).map(r=>r.slice()),rows=original.map(r=>r.slice()),positions=new Map(),incomingKeys=new Set();
+    let key=r=>JSON.stringify(r.slice(0,keyWidth).map(String));
+    rows.forEach((r,i)=>{
+      if(!r[0]||r.slice(0,keyWidth).some(v=>v==='')||x.raw[i+1].some(v=>typeof v==='string'&&v.startsWith('=')))ozaFail_('TECH_KEY_OR_FORMULA');
+      let k=key(r);if(positions.has(k))ozaFail_('TECH_DUPLICATE');positions.set(k,i);
+      if(String(r[0])>=p.from&&String(r[0])<=p.to){let old=Date.parse(r[tsCol]);if(!Number.isFinite(old)||old>ts)ozaFail_('TECH_STALE');}
+    });
+    incoming.forEach(r=>{let k=key(r);if(incomingKeys.has(k))ozaFail_('INPUT_DUPLICATE');incomingKeys.add(k);let at=positions.get(k);if(at===undefined){positions.set(k,rows.length);rows.push(r.slice());}else rows[at]=r.slice();});
+    rows.forEach((r,i)=>{if(i<original.length&&String(r[0])>=p.from&&String(r[0])<=p.to&&!incomingKeys.has(key(r))){
+      r[statusCol]='ABSENT_IN_COMPLETE_EXPORT';r[tsCol]=p.ts;r[tsCol+4]='ABSENT_PRICE';r[tsCol+5]=p.ts;
+    }});
+    // Physical positions preserved. Sparse rectangular runs only; no full sort.
+    for(let i=0;i<original.length;i++){let c=0;while(c<w){if(ozaEq_(original[i][c],rows[i][c])){c++;continue;}let a=c;while(c<w&&!ozaEq_(original[i][c],rows[i][c]))c++;
+      append(name,i+2,a+1,[rows[i].slice(a,c)]);}}
+    if(rows.length>original.length)append(name,original.length+2,1,rows.slice(original.length));
+    growth.set(name,rows.length+1);
+    rows.forEach((r,i)=>{if(String(r[0])>=p.from&&String(r[0])<=p.to){techEvidence.push([name,key(r),r.map(String)]);if(name==='API_Заказы_магазин')criticalProof.push({name:name,row:i+2,col:1,values:[r.slice()]});}});
+  });
+  // Entire legacy plan, including absence and formula protection, BEFORE tech writes.
+  let proj=ozLightProject_(ozaAdapter_(loaded),p,{planOnly:true});
+  if(!proj||proj.verified!==false||!Array.isArray(proj.blocks)||!Array.isArray(proj.planned))ozaFail_('PROJECTION_PLAN');
+  let legacyEvidence=[],periods=new Set();
+  function period(d,w){let a=new Date(d+'T00:00:00Z');if(w)a.setUTCDate(a.getUTCDate()-((a.getUTCDay()+6)%7));else a.setUTCDate(1);let z=new Date(a);if(w)z.setUTCDate(z.getUTCDate()+6);else{z.setUTCMonth(z.getUTCMonth()+1);z.setUTCDate(0);}return a.toISOString().slice(0,10)+' — '+z.toISOString().slice(0,10);}
+  proj.closed_days.forEach(d=>{periods.add('Недели|'+period(d,true));periods.add('Месяцы|'+period(d,false));});
+  proj.planned.forEach(t=>{growth.set(t.name,t.rows.length+3);t.rows.forEach((r,i)=>{let d=String(r[0]);if((t.name==='Дни'&&d>=p.from&&d<=p.to)||(t.name!=='Дни'&&periods.has(t.name+'|'+d))){
+    legacyEvidence.push([t.name,[d,String(r[1]),String(r[2])].join('|'),OZA_V1.allowed.map(c=>String(r[c]??''))]);
+    if(r[1]==='МАГАЗИН')[[6,9],[26,26],[28,28]].forEach(q=>criticalProof.push({name:t.name,row:i+4,col:q[0]+1,values:[r.slice(q[0],q[1]+1)]}));
+  }});});
+  proj.blocks.forEach(b=>{
+    let name=b.t.sh.getName(),original=loaded.tables.get(name).rows.length,w=b.values[0].length;
+    if(!['Дни','Недели','Месяцы'].includes(name)||b.row<4||b.values.some(r=>r.length!==w))ozaFail_('PROJECTION_SCOPE');
+    if(b.row>original){
+      if(b.col!==1||w!==29||b.values.some(r=>r.slice(10,26).some(v=>v!==''&&v!=null)||r[27]!==''&&r[27]!=null))ozaFail_('NEW_FINANCE_PROTECTED');
+    }else if(w!==1||!OZA_V1.allowed.includes(b.col-1)||b.row+b.values.length-1>original)ozaFail_('EXISTING_FINANCE_PROTECTED');
+    append(name,b.row,b.col,b.values);
+  });
+  let evidence=techEvidence.concat(legacyEvidence).sort((a,b)=>{let x=a[0]+'|'+a[1],y=b[0]+'|'+b[1];return x<y?-1:x>y?1:0;});
+  let digest=sellmonitorGithubSha256Hex_(JSON.stringify(evidence)),witness=[p.c,p.from,p.to,p.ts,p.source,digest,'ATOMIC_COMMIT'];
+  let ctl=loaded.tables.get(OZA_V1.control),controlId,controlRow=2,create=null,prior=null;
+  if(ctl){
+    controlId=ctl.meta.sheetId;
+    if(!ctl.rows.length||!ozaRowEq_(ctl.rows[0],OZA_V1.head,OZA_V1.head.length)||!ozaRowEq_(ctl.raw[0],OZA_V1.head,OZA_V1.head.length))ozaFail_('CONTROL_HEADER');
+    let seen=new Set();ctl.rows.slice(1).forEach((r,i)=>{let k=r.slice(0,3).join('|');if(!r[0]||r[0]!==p.c||seen.has(k)||ctl.raw[i+1].some(v=>typeof v==='string'&&v.startsWith('=')))ozaFail_('CONTROL_SCOPE');seen.add(k);
+      if(k===witness.slice(0,3).join('|')){prior=r;controlRow=i+2;}});
+    if(!prior)controlRow=ctl.rows.length+1;
+    if(prior&&(!Number.isFinite(Date.parse(prior[3]))||Date.parse(prior[3])>ts))ozaFail_('CONTROL_STALE');
+  }else{
+    controlId=2026122498;while(loaded.ids.has(controlId)&&controlId<2026122598)controlId++;if(loaded.ids.has(controlId))ozaFail_('CONTROL_ID');
+    create={addSheet:{properties:{sheetId:controlId,title:OZA_V1.control,hidden:true,gridProperties:{rowCount:32,columnCount:OZA_V1.head.length,frozenRowCount:1}}}};
+  }
+  // Merge only contiguous changed rectangles with identical width/columns.
+  // Never bridge an unchanged/formula cell to reduce request count.
+  blocks.sort((a,b)=>a.name.localeCompare(b.name)||a.col-b.col||a.values[0].length-b.values[0].length||a.row-b.row);
+  let merged=[];blocks.forEach(b=>{let last=merged[merged.length-1];if(last&&last.name===b.name&&last.col===b.col&&last.values[0].length===b.values[0].length&&last.row+last.values.length===b.row)last.values.push(...b.values);else merged.push({name:b.name,row:b.row,col:b.col,values:b.values.slice()});});
+  blocks.splice(0,blocks.length,...merged);
+  let witnessMatch=!!prior&&ozaRowEq_(prior,witness,OZA_V1.head.length);
+  if(prior&&prior[3]===p.ts&&!witnessMatch)ozaFail_('WITNESS_DIGEST_CONFLICT');
+  if(witnessMatch&&blocks.length)ozaFail_('WITNESS_NATIVE_CONFLICT');
+  let requests=[],readBlocks=blocks.slice(),cells=0;
+  if(!witnessMatch){
+    if(create)requests.push(create);
+    growth.forEach((n,name)=>{let q=loaded.tables.get(name).meta;if(n>q.gridProperties.rowCount)requests.push({appendDimension:{sheetId:q.sheetId,dimension:'ROWS',length:n-q.gridProperties.rowCount}});});
+    if(ctl&&controlRow>ctl.meta.gridProperties.rowCount)requests.push({appendDimension:{sheetId:controlId,dimension:'ROWS',length:controlRow-ctl.meta.gridProperties.rowCount}});
+    function typed(b,sid){let w=b.values[0].length;if(b.values.some(r=>r.length!==w))ozaFail_('RAGGED_BLOCK');cells+=b.values.length*w;requests.push({updateCells:{start:{sheetId:sid,rowIndex:b.row-1,columnIndex:b.col-1},rows:b.values.map(r=>({values:r.map(ozaCell_)})),fields:'userEnteredValue'}});}
+    blocks.forEach(b=>typed(b,loaded.tables.get(b.name).meta.sheetId));
+    if(create){let h={name:OZA_V1.control,row:1,col:1,values:[OZA_V1.head]};typed(h,controlId);readBlocks.push(h);}
+    let w={name:OZA_V1.control,row:controlRow,col:1,values:[witness]};typed(w,controlId);readBlocks.push(w);
+  }
+  let bytes=Utilities.newBlob(JSON.stringify({requests:requests})).getBytes().length;
+  if(requests.length>OZA_V1.maxRequests||cells>OZA_V1.maxCells||bytes>OZA_V1.maxBytes)ozaFail_('ATOMIC_CAP');
+  return {id:loaded.id,requests:requests,readBlocks:readBlocks,criticalProof:criticalProof,controlId:controlId,witnessMatch:witnessMatch,digest:digest,cells:cells,bytes:bytes,
+    nativeReadMs:loaded.readMs,planMs:Date.now()-start,sourceRows:p.n,changedBlocks:blocks.length,closedDays:proj.closed_days,currentDay:proj.current_day};
+}
+// Bounded native grid-filter comparison; every exact requested range required.
+function ozaVerifyBlocks_(id,blocks,resolveId,render,code){
+  for(let off=0;off<blocks.length;off+=80){
+    let part=blocks.slice(off,off+80),filters=part.map(b=>({gridRange:{sheetId:resolveId(b.name),startRowIndex:b.row-1,endRowIndex:b.row-1+b.values.length,startColumnIndex:b.col-1,endColumnIndex:b.col-1+b.values[0].length}}));
+    let out=Sheets.Spreadsheets.Values.batchGetByDataFilter({dataFilters:filters,valueRenderOption:render,majorDimension:'ROWS'},id);
+    let vr=out&&out.valueRanges;if(!Array.isArray(vr)||vr.length!==part.length)ozaFail_(code+'_COUNT');
+    let key=f=>JSON.stringify([f.sheetId,f.startRowIndex||0,f.endRowIndex,f.startColumnIndex||0,f.endColumnIndex]),mapped=new Map();
+    vr.forEach(x=>{let fs=x.dataFilters;if(!Array.isArray(fs)||fs.length!==1||!fs[0].gridRange)ozaFail_(code+'_SCOPE');let k=key(fs[0].gridRange);if(mapped.has(k))ozaFail_(code+'_DUPLICATE');mapped.set(k,x.valueRange&&x.valueRange.values||[]);});
+    part.forEach((b,i)=>{let rows=mapped.get(key(filters[i].gridRange));if(!rows||b.values.some((row,j)=>!ozaRowEq_(rows[j],row,row.length)))ozaFail_(code+'_VALUE');});
+  }return true;
+}
+// Live pilot only: detect an external edit/new grid/row between native preflight
+// and atomic commit. Existing cabinet lease remains the writer serialization.
+function ozaPrewrite_(plan,loaded){
+  let meta=Sheets.Spreadsheets.get(loaded.id,{fields:'spreadsheetId,sheets(properties(sheetId,title,gridProperties))'}),m=new Map((meta.sheets||[]).map(x=>[x.properties.title,x.properties]));
+  if(meta.spreadsheetId!==loaded.id)ozaFail_('PREWRITE_TARGET');
+  loaded.tables.forEach(t=>{let q=m.get(t.name);if(!q||q.sheetId!==t.meta.sheetId||q.gridProperties.rowCount!==t.meta.gridProperties.rowCount||q.gridProperties.columnCount!==t.meta.gridProperties.columnCount)ozaFail_('PREWRITE_GRID_CHANGED');});
+  if(!loaded.tables.has(OZA_V1.control)&&(m.has(OZA_V1.control)||Array.from(m.values()).some(q=>q.sheetId===plan.controlId)))ozaFail_('PREWRITE_CONTROL_CHANGED');
+  let expected=[];
+  plan.readBlocks.forEach(b=>{let t=loaded.tables.get(b.name);if(!t)return;let n=Math.min(b.values.length,t.meta.gridProperties.rowCount-b.row+1),w=b.values[0].length;if(n<=0)return;
+    expected.push({name:b.name,row:b.row,col:b.col,values:Array.from({length:n},(_,i)=>Array.from({length:w},(_,j)=>t.raw[b.row+i-1]?.[b.col+j-1]??''))});});
+  return ozaVerifyBlocks_(loaded.id,expected,n=>loaded.tables.get(n).meta.sheetId,'FORMULA','PREWRITE_CHANGED');
+}
+function ozaReadback_(plan,loaded){
+  let resolve=n=>n===OZA_V1.control?plan.controlId:loaded.tables.get(n).meta.sheetId;
+  ozaVerifyBlocks_(plan.id,plan.readBlocks,resolve,'UNFORMATTED_VALUE','READBACK');
+  return ozaVerifyBlocks_(plan.id,plan.criticalProof,resolve,'UNFORMATTED_VALUE','STORE_READBACK');
+}
+function ozLightOrdersAtomicDry_(body){
+  let action='ozon_light_orders_atomic_plan';
+  try{if(!body||body.action!==action||body.mode!=='PLAN_ONLY')ozaFail_('MODE');
+    let p=ozLightParse_(body,'orders'),loaded=ozaLoad_(p),z=ozaOrdersPreflight_(p,loaded);
+    return {ok:true,action:action,mode:'PLAN_ONLY',target:'LIGHT',cabinet:p.c,would_write:z.requests.length>0,requests:z.requests.length,changed_blocks:z.changedBlocks,changed_cells:z.cells,estimated_payload_bytes:z.bytes,critical_store_readback_ranges:z.criticalProof.length,native_preflight_ms:z.nativeReadMs,plan_ms:z.planMs,witness_match:z.witnessMatch,native_write:false};
+  }catch(e){let code=String(e&&e.message||'');return {ok:false,action:action,error:/^OZA_[A-Z_]+$/.test(code)?code:'OZA_PLAN_REJECTED'};}
+}
+// Dormant writer: intentionally NOT registered in doPost. Explicit separate
+// pilot approval/route is required before execution against real native files.
+function ozLightOrdersAtomicPilotCommit_(body){
+  if(!body||body.mode!=='ATOMIC_PILOT'||body.pilot_cabinet!==body.target_cabinet)ozaFail_('PILOT_SCOPE');
+  let p=ozLightParse_(body,'orders');
+  return sellmonitorGithubWithOzonSummaryLock_(p.c,'ozon_light_orders_atomic_pilot',function(){
+    let loaded=ozaLoad_(p),z=ozaOrdersPreflight_(p,loaded);
+    if(z.witnessMatch)return {ok:true,verified:true,no_write:true,source_rows:z.sourceRows,cabinet:p.c};
+    ozaPrewrite_(z,loaded);
+    // Single atomic request: native source + legacy projection + witness.
+    Sheets.Spreadsheets.batchUpdate({requests:z.requests},z.id);
+    ozaReadback_(z,loaded);
+    return {ok:true,verified:true,no_write:false,cabinet:p.c,source_rows:z.sourceRows,requests:z.requests.length,changed_cells:z.cells,changed_blocks:z.changedBlocks,native_preflight_ms:z.nativeReadMs,plan_ms:z.planMs};
+  });
+}
+// END OZON_LIGHT_ORDERS_ATOMIC_PLAN_V1
+// BEGIN OZON_SKU_ACCRUAL_PRIVATE_PROBE_V1
+/**
+ * PROPOSAL ONLY: pure validation adapter for already authorized Apps Script
+ * outer route. No SpreadsheetApp calls, no deployment, no native writes.
+ * Expected ctx is constructed by owner-specific dispatcher from existing
+ * exact target book mapping, not from caller body or public identifiers:
+ * {cabinet:"1"|"2",nativeSkuRoster:[...],verifyDigest(canon,digest),
+ * verifySignature(digest,observed,mode,sig),nowMs}
+ */
+function ozSkuAccrualValidate_(body,ctx) {
+  function need(v,k){if(!v)throw new Error("OZON_SKU_PROBE_"+k);}
+  function count(v){need(Number.isSafeInteger(v)&&v>=0&&v<=10000000,"COUNT");return v;}
+  function id(v){need(typeof v==="string"&&/^[1-9][0-9]{0,19}$/.test(v),"ID");return v;}
+  function money(v,nullable){if(nullable&&v===null)return null;need(typeof v==="string"&&/^-?(?:0|[1-9][0-9]{0,11})\.[0-9]{2}$/.test(v),"MONEY");let n=Number(v.replace(".",""));need(Number.isSafeInteger(n),"MONEY_SAFE");return n;}
+  function day(v){need(typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v),"DATE");let t=Date.parse(v+"T00:00:00Z");need(Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===v,"DATE_REAL");return t;}
+  function add(map,key,n){let next=(map.get(key)||0)+n;need(Number.isSafeInteger(next),"SUM_SAFE");map.set(key,next);}
+  need(body&&ctx&&body.action==="publish_ozon_sku_accrual"&&body.mode==="PROBE","MODE");
+  need(body.complete===true&&body.source==="OZON_SKU_ACCRUAL_V1"&&body.target_cabinet===ctx.cabinet&&["1","2"].includes(ctx.cabinet)&&Array.isArray(body.completed_accounts)&&body.completed_accounts.length===1&&body.completed_accounts[0]===ctx.cabinet,"CABINET");
+  need(typeof body.observed_at==="string"&&/(?:Z|[+-]\d{2}:\d{2})$/.test(body.observed_at),"OBSERVED");
+  let obs=Date.parse(body.observed_at);need(Number.isFinite(obs)&&Number.isFinite(ctx.nowMs)&&Math.abs(ctx.nowMs-obs)<=15*60*1000,"FRESHNESS");
+  need(typeof body.source_digest==="string"&&/^[a-f0-9]{64}$/.test(body.source_digest)&&typeof body.signature==="string"&&/^[a-f0-9]{64}$/.test(body.signature),"SIGNATURE_SHAPE");
+  need(typeof ctx.verifyDigest==="function"&&typeof ctx.verifySignature==="function","VERIFIER");
+  need(ctx.verifyDigest(body.canonical,body.source_digest)===true&&ctx.verifySignature(body.source_digest,body.observed_at,"PROBE",body.signature)===true,"AUTH");
+  let a=body.canonical;need(Array.isArray(a)&&a.length===8&&a[0]===body.source&&a[1]===ctx.cabinet,"CANONICAL");
+  let start=day(a[2]),end=day(a[3]),today=new Date(obs+3*3600000).toISOString().slice(0,10),current=day(today),n=(end-start)/86400000+1;
+  need(Number.isInteger(n)&&n>=1&&n<=31&&end<=current,"RANGE");
+  let roster=a[4],days=a[5],rows=a[6],fees=a[7];
+  need(Array.isArray(roster)&&roster.length>0&&roster.length<=20000&&Array.isArray(days)&&days.length===n&&Array.isArray(rows)&&rows.length<=12000&&Array.isArray(fees)&&fees.length<=60000,"BOUNDS");
+  let own=new Set();for(let x of roster){id(x);need(!own.has(x),"DUP_ROSTER");own.add(x);}
+  need(Array.isArray(ctx.nativeSkuRoster)&&ctx.nativeSkuRoster.length>0,"NATIVE_ROSTER_MISSING");
+  let native=new Set();for(let x of ctx.nativeSkuRoster){x=id(String(x));need(!native.has(x)&&own.has(x),"NATIVE_ROSTER_MISMATCH");native.add(x);}
+  let dmap=new Map(),dpost=new Map(),ditem=new Map(),dpc=new Map(),skuMap=new Map(),feeSum=new Map(),feeSeen=new Set(),sourceOnly=0,sourceRows=0;
+  for(let i=0;i<days.length;i++){
+    let r=days[i];need(Array.isArray(r)&&r.length===20&&day(r[0])===start+i*86400000,"DAY_ROW");
+    let state=r[0]===today?"CURRENT_PARTIAL":"OBSERVED_CLOSED_NOT_FINAL";need(r[1]===state,"DAY_STATE");
+    for(let j=2;j<=6;j++)count(r[j]);count(r[18]);count(r[19]);need(r[2]===r[3]+r[4]+r[5]+r[6]&&r[18]<=r[3]&&r[19]<=r[4],"DAY_COUNTS");
+    let m=r.slice();for(let j=7;j<=17;j++)m[j]=money(r[j],false);
+    need(m[7]===m[8]+m[9]+m[10]+m[11]&&m[8]===m[12]+m[13]&&m[9]===m[14]+m[15]&&m[10]===m[16]&&m[11]===m[17],"DAY_RECONCILE");
+    dmap.set(r[0],m);sourceRows+=r[2];need(Number.isSafeInteger(sourceRows),"SOURCE_COUNT");
+  }
+  for(let r of rows){
+    need(Array.isArray(r)&&r.length===23&&dmap.has(r[0])&&own.has(id(r[1])),"SKU_ROW");
+    let key=r[0]+"|"+r[1];need(!skuMap.has(key),"DUP_SKU_DAY");if(!native.has(r[1]))sourceOnly++;
+    for(let j of [2,3,4,11,12,13,14,15,16,17,18,19,20,21])count(r[j]);
+    let pt=money(r[5],false),it=money(r[6],false),sa=money(r[7],true),co=money(r[8],true),de=money(r[9],true),re=money(r[10],false),st=money(r[22],false);
+    need((r[11]===0)===(sa===null)&&(r[12]===0)===(co===null)&&(r[13]===0)===(de===null),"COMPONENT_COVERAGE");
+    for(let j of [11,12,13,18,19,20,21])need(r[j]<=r[2],"POSTING_COUNT");
+    need(r[3]<=r[4]&&pt===(sa||0)+(co||0)+(de||0)+re&&st===pt+it,"SKU_RECONCILE");
+    skuMap.set(key,{item:it,leaves:r[4]});add(dpost,r[0],pt);add(ditem,r[0],it);add(dpc,r[0],r[2]);
+  }
+  for(let r of fees){
+    need(Array.isArray(r)&&r.length===4&&dmap.has(r[0]),"FEE_ROW");id(r[1]);id(r[2]);
+    let key=r[0]+"|"+r[1],fkey=key+"|"+r[2];need(skuMap.has(key)&&!feeSeen.has(fkey),"FEE_KEY");feeSeen.add(fkey);add(feeSum,key,money(r[3],false));
+  }
+  for(let [key,o] of skuMap){need((feeSum.get(key)||0)===o.item,"FEE_RECONCILE");if(o.leaves===0)need(!feeSum.has(key),"FEE_WITHOUT_LEAF");else need(feeSum.has(key),"FEE_MISSING");}
+  for(let [d,m] of dmap){need((dpost.get(d)||0)===m[12]&&(ditem.get(d)||0)===m[14]&&(dpc.get(d)||0)+m[18]===m[3],"NATIVE_DAY_RECONCILE");}
+  // PROBE deliberately returns only counts/digest over the existing protected
+  // response. No phase can write any existing or new sheet.
+  return {ok:true,action:body.action,cabinet:ctx.cabinet,source_digest:body.source_digest,probe:true,native_writes:0,source_rows:sourceRows,day_rows:days.length,sku_day_rows:rows.length,fee_rows:fees.length,source_only_sku_day_rows:sourceOnly,roster_verified:true,profit_claimed:false};
+}
+function ozSkuAccrualProbe_(body){
+  const action='publish_ozon_sku_accrual';
+  function need(v,k){if(!v)throw Error('OZON_SKU_PROBE_'+k);}
+  function hex(bytes){return bytes.map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');}
+  function sameHex(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0;}
+  // Existing authenticated doPost route has already verified the full webhook
+  // token against the compiled hash. Reject arbitrary locators or write modes.
+  let allowed=['action','mode','token','source','target_cabinet','complete','completed_accounts','observed_at','source_digest','signature','canonical'];
+  need(body&&body.action===action&&body.mode==='PROBE'&&Object.keys(body).every(k=>allowed.includes(k))&&typeof body.token==='string'&&body.token.length>0,'REQUEST_SCOPE');
+  let c=body.target_cabinet,cfg=typeof c==='string'&&SMC_OZON_LIGHT_V1[c];
+  need(['1','2'].includes(c)&&cfg&&body.complete===true&&JSON.stringify(body.completed_accounts)===JSON.stringify([c]),'TARGET_SCOPE');
+  let now=Date.now(),stamp=Date.parse(body.observed_at);
+  need(typeof body.observed_at==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/.test(body.observed_at)&&Number.isFinite(stamp)&&stamp<=now+60000&&now-stamp<=15*60*1000,'STAMP');
+  need(Array.isArray(body.canonical)&&body.canonical.length===8&&body.canonical[0]==='OZON_SKU_ACCRUAL_V1'&&body.canonical[1]===c&&body.source===body.canonical[0],'CANONICAL_SCOPE');
+  let canon=JSON.stringify(body.canonical);
+  need(typeof canon==='string'&&canon.length<=4*1024*1024,'BODY_LIMIT');
+  let digest=sellmonitorGithubSha256Hex_(canon),sig=hex(Utilities.computeHmacSha256Signature(digest+'|'+body.observed_at+'|PROBE',body.token));
+  need(sameHex(digest,body.source_digest)&&sameHex(sig,body.signature),'AUTH');
+  // No lease, ScriptProperties update, Sheet insertion, batchUpdate, or
+  // native write occurs. Metadata/ranges below are fixed by existing registry.
+  let meta=Sheets.Spreadsheets.get(cfg.id,{fields:'spreadsheetId,sheets(properties(sheetId,title,hidden,gridProperties))'});
+  need(meta&&meta.spreadsheetId===cfg.id&&Array.isArray(meta.sheets),'TARGET');
+  let props=new Map(meta.sheets.map(s=>[s.properties.title,s.properties]));
+  let main=props.get('01_Дни');
+  need(main&&main.gridProperties&&main.gridProperties.columnCount>=9&&main.gridProperties.rowCount>=81&&main.gridProperties.rowCount<=20000,'NATIVE_ROSTER_GRID');
+  let nativeRows=Sheets.Spreadsheets.Values.get(cfg.id,"'01_Дни'!F3:I"+main.gridProperties.rowCount,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+  let native=[];
+  for(let i=79;i<nativeRows.length;i+=79){
+    let r=nativeRows[i]||[],sku=String(r[0]===undefined?'':r[0]);
+    if(!sku&&!r[3])continue;
+    need(/^[1-9][0-9]{0,19}$/.test(sku)&&r[3]==='fin_Profit','NATIVE_ROSTER_ROW');native.push(sku);
+  }
+  need(native.length>0&&native.length<=1000,'NATIVE_ROSTER_COUNT');
+  let validated=ozSkuAccrualValidate_(body,{cabinet:c,nativeSkuRoster:native,nowMs:now,verifyDigest:(a,b)=>sameHex(sellmonitorGithubSha256Hex_(JSON.stringify(a)),b),verifySignature:(d,t,m,s)=>sameHex(hex(Utilities.computeHmacSha256Signature(d+'|'+t+'|'+m,body.token)),s)});
+  let a=body.canonical,visible=new Set(native),skuScope=(sku)=>visible.has(sku)?'NATIVE_RNP_SKU':'SOURCE_ACCOUNT_ONLY_NOT_MAIN_RNP',state=new Map(a[5].map(r=>[r[0],r[1]])),source='Ozon Seller /v1/finance/accrual/by-day; observed signed source; not net profit or retained buyout';
+  function nativeMoney(x){return x===null?'':Number(x);}
+  function dayNative(r){return r.map((v,i)=>i>=7&&i<=17?nativeMoney(v):v);}
+  function skuNative(r){return r.slice(2).map((v,i)=>[5,6,7,8,9,10,22].includes(i+2)?nativeMoney(v):v);}
+  let specs=[
+    {name:'API_Финансы_магазин_v1',head:['Срез ID','Кабинет','Дата начисления API','Покрытие','Строки источника','POSTING строк','ITEM строк','NON_ITEM строк','OTHER строк','Начисления всего ₽ (не прибыль)','POSTING всего','ITEM всего','NON_ITEM всего','OTHER всего','POSTING по SKU','POSTING неразнесено','ITEM по SKU','ITEM неразнесено','NON_ITEM общие','OTHER общие','POSTING неразнесено строк','ITEM неразнесено строк','Наблюдение UTC','Источник'],stamp:22,key:r=>JSON.stringify(r.slice(0,3)),rows:a[5].map(r=>[digest,c,...dayNative(r),body.observed_at,source])},
+    {name:'API_Финансы_SKU_дни_v1',head:['Срез ID','Кабинет','Дата начисления API','SKU','Привязка RNP','Покрытие','POSTING строк','ITEM групп','ITEM листьев','POSTING top ₽','ITEM top ₽','sale_amount API ₽','commission API ₽','delivery API ₽','Остаток POSTING ₽','Строк sale_amount','Строк commission','Строк delivery','Положит. sale qty API','Положит. sale qty неизвестно','Отриц. sale qty API','Отриц. sale qty неизвестно','Неполные компоненты строк','Только доставка строк','Только комиссия строк','Остаток строк','SKU top ₽ (не прибыль)','Наблюдение UTC','Источник'],stamp:27,key:r=>JSON.stringify(r.slice(0,4)),rows:a[6].map(r=>[digest,c,r[0],r[1],skuScope(r[1]),state.get(r[0]),...skuNative(r),body.observed_at,source])},
+    {name:'API_Финансы_SKU_сборы_v1',head:['Срез ID','Кабинет','Дата начисления API','SKU','Тип сбора API ID','Начислено ₽','Привязка RNP','Покрытие','Наблюдение UTC','Источник'],stamp:8,key:r=>JSON.stringify(r.slice(0,5)),rows:a[7].map(r=>[digest,c,r[0],r[1],r[2],nativeMoney(r[3]),skuScope(r[1]),state.get(r[0]),body.observed_at,source])}
+  ];
+  let grid=0;for(let sh of props.values()){let g=sh.gridProperties;if(g){need(Number.isSafeInteger(g.rowCount)&&Number.isSafeInteger(g.columnCount),'GRID_META');grid+=g.rowCount*g.columnCount;}}
+  let planCells=0,planRows=0,newTabs=0,totalPlanBytes=0,anySnapshot=false,existing=[],latest=0;
+  function col(n){let out='';for(;n;n=Math.floor((n-1)/26))out=String.fromCharCode(65+(n-1)%26)+out;return out;}
+  function value(v){return v===null||v===undefined?'':v;}
+  for(let t of specs){
+    need(t.rows.every(r=>r.length===t.head.length),'PLAN_WIDTH');
+    let p=props.get(t.name),values=[];
+    if(p){
+      let g=p.gridProperties;
+      need(p.hidden===true&&g&&g.columnCount===t.head.length&&g.rowCount<=50000&&g.rowCount*g.columnCount<=1200000,'EXISTING_GRID');
+      values=Sheets.Spreadsheets.Values.get(cfg.id,"'"+t.name+"'!A1:"+col(t.head.length)+g.rowCount,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+      need(values.length>0&&JSON.stringify(values[0])===JSON.stringify(t.head),'EXISTING_HEADER');
+      let keys=new Set();
+      for(let r of values.slice(1)){
+        need(Array.isArray(r)&&typeof r[0]==='string'&&/^[a-f0-9]{64}$/.test(r[0])&&r[1]===c&&typeof r[2]==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r[2])&&isFinite(Date.parse(r[t.stamp])),'EXISTING_SCOPE');
+        let k=t.key(r);need(!keys.has(k),'EXISTING_DUP');keys.add(k);latest=Math.max(latest,Date.parse(r[t.stamp]));
+      }
+      let match=values.slice(1).filter(r=>r[0]===digest);if(match.length)anySnapshot=true;
+      existing.push({t,match});
+      let extra=Math.max(0,values.length+t.rows.length-g.rowCount);planCells+=extra*g.columnCount;
+    }else{
+      newTabs++;planCells+=Math.max(2,t.rows.length+1)*t.head.length;existing.push({t,match:[]});
+    }
+    planRows+=t.rows.length;totalPlanBytes+=JSON.stringify(t.rows).length+t.rows.length*t.head.length*42;
+  }
+  if(anySnapshot){
+    need(newTabs===0,'PARTIAL_SNAPSHOT');
+    for(let x of existing){
+      need(x.match.length===x.t.rows.length,'SNAPSHOT_COUNT');
+      for(let i=0;i<x.match.length;i++)for(let j=0;j<x.t.head.length;j++)if(j!==x.t.stamp)need(value(x.match[i][j])===value(x.t.rows[i][j]),'SNAPSHOT_MISMATCH');
+    }
+    return Object.assign(validated,{idempotent:true,existing_readback_verified:true,new_rows:0,planned_grid_cells_delta:0,new_tabs:0,native_writes:0});
+  }
+  need(stamp>=latest,'STALE_PLAN');
+  need(grid+planCells<=9900000&&totalPlanBytes<=5*1024*1024&&planRows<=72031,'NATIVE_PLAN_LIMIT');
+  return Object.assign(validated,{idempotent:false,existing_readback_verified:false,new_rows:planRows,planned_grid_cells_delta:planCells,new_tabs:newTabs,native_writes:0,planned_only:true,readback:false});
+}
+// END OZON_SKU_ACCRUAL_PRIVATE_PROBE_V1
 

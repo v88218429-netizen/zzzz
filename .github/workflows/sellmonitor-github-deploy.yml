@@ -772,7 +772,7 @@ jobs:
           PY
 
       - name: Seed client WB tokens from GitHub Secrets
-        if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[seed-tokens]') }}
+        if: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[seed-tokens]')) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]'))) }}
         shell: bash
         run: |
           set -euo pipefail
@@ -819,7 +819,7 @@ jobs:
           PY
 
       - name: Verify finance tick for each WB store
-        if: github.event_name != 'push' || contains(github.event.head_commit.message, '[inner-finance-tick]')
+        if: ${{ (github.event_name != 'push' || contains(github.event.head_commit.message, '[inner-finance-tick]')) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]'))) }}
         shell: bash
         run: |
           set -euo pipefail
@@ -877,7 +877,7 @@ jobs:
           PY
 
       - name: Run one authenticated worker tick
-        if: github.event_name != 'push' || contains(github.event.head_commit.message, '[inner-finance-tick]') # Recovery push also verifies both minute triggers.
+        if: ${{ (github.event_name != 'push' || contains(github.event.head_commit.message, '[inner-finance-tick]')) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]'))) }} # Recovery push also verifies both minute triggers.
         id: operational_tick
         continue-on-error: true
         shell: bash

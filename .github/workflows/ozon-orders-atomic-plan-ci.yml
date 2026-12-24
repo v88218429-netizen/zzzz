@@ -1,0 +1,25 @@
+name: Ozon atomic native orders plan synthetic CI
+on:
+  pull_request:
+    paths:
+      - 'sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
+      - 'sellmonitor_github_worker/test_ozon_orders_atomic_plan.cjs'
+      - '.github/workflows/ozon-orders-atomic-plan-ci.yml'
+      - '.github/workflows/ozon-summary-orders-sync.yml'
+      - 'wb_worker/test_ozon_atomic_plan_scope.py'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compile worker and test dry planner, atomic mock write and timeout replay
+        run: |
+          node -e "new (require('node:vm').Script)(require('node:fs').readFileSync('sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs','utf8'))"
+          node --test sellmonitor_github_worker/test_ozon_orders_atomic_plan.cjs
+          python3 wb_worker/test_ozon_atomic_plan_scope.py
