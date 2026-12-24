@@ -1,0 +1,21 @@
+name: Ozon freshness fallback synthetic CI
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ozon-summary-orders-sync.yml'
+      - '.github/workflows/ozon-native-freshness-fallback.yml'
+      - '.github/workflows/ozon-freshness-fallback-ci.yml'
+      - 'wb_worker/ozon_freshness_fallback_guard.py'
+      - 'wb_worker/test_ozon_freshness_fallback_guard.py'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Synthetic native/readback/queue/dispatch guard tests; no secrets
+        run: |
+          python3 -m py_compile wb_worker/ozon_freshness_fallback_guard.py
+          python3 wb_worker/test_ozon_freshness_fallback_guard.py
