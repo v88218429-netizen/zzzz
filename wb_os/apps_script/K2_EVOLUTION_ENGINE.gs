@@ -2922,7 +2922,7 @@ function k2ProjectionReadPlan_(normalized) {
   var ivanHealthy=String(automation.getRange('D3').getValue()||'').charAt(0)==='✅' &&
     k2ProjectionFreshStamp_(automation.getRange('B3').getValue(),120,now);
   var result=k2ProjectionPlan_({k2:normalized,ivanovo:ivRows,rows:rows,candidates:candidates,
-    activeCorrections:active,freeRows:freeRows,cachedCards:Object.keys(cachedKeys),k2Healthy:k2Healthy,ivanovoHealthy:ivanovoHealthy});
+    activeCorrections:active,freeRows:freeRows,cachedCards:Object.keys(cachedKeys),k2Healthy:k2Healthy,ivanovoHealthy:ivanHealthy});
   result.correctionState=correctionState;
   // Proposal only. Dynamic native correction guard was tested on synthetic data.
   // Caller must still independently approve/revalidate actual native source before apply.
