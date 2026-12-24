@@ -34,8 +34,22 @@ jobs:
           currency_keys=("currency_code","customer_currency_code","buyer_currency_code","seller_currency_code","currency")
           allowed_currencies={"RUB","RUR","USD","EUR","CNY","KZT","BYN","KGS","AMD","TRY","UZS"}
           type_name=lambda x:type(x).__name__
+          def shape(obj, key, counter):
+              if isinstance(obj,dict):
+                  for k,v in obj.items():
+                      if not isinstance(k,str) or not re.fullmatch(r"[a-zA-Z_]{1,40}",k):continue
+                      counter["nested_field:"+key+"."+k+":"+type_name(v)]+=1
+                      if k in currency_keys or k=="currencyCode":
+                          counter["nested_currency:"+key+"."+k+":"+(v if isinstance(v,str) and v in allowed_currencies else ("MISSING" if v is None or v=="" else "OTHER"))]+=1
           def dec(value):
               try:
+                  if isinstance(value,dict):
+                      if "units" in value and "nanos" in value:
+                          value=Decimal(str(value["units"]))+Decimal(str(value["nanos"]))/Decimal(1000000000)
+                      else:
+                          found=[value[k] for k in ("value","amount","price","amount_minor","decimal") if k in value]
+                          if len(found)!=1:return None
+                          value=found[0]
                   if value is None or isinstance(value,bool): return None
                   n=Decimal(str(value))
                   if not n.is_finite() or n<0:return None
@@ -85,6 +99,7 @@ jobs:
                               for k in fields(item):stats["present:"+k]+=1
                               price=item.get("price")
                               stats["price_type:"+type_name(price)]+=1
+                              shape(price,"price",stats)
                               price=dec(price);qty=dec(item.get("quantity"))
                               if price is None:stats["price_invalid_or_missing"]+=1
                               else:
@@ -120,7 +135,10 @@ jobs:
                           for item in fin.get("products",[]) or []:
                               if not isinstance(item,dict):continue
                               fs["financial_lines"]+=1
-                              for k in fields(item):fs["present:"+k]+=1
+                              for k in fields(item):
+                                  fs["present:"+k]+=1
+                                  shape(item.get(k),k,fs)
+                                  fs["field_type:"+k+":"+type_name(item.get(k))]+=1
                               for k in currency_keys:
                                   code=item.get(k)
                                   fs["currency:"+k+":"+(code if isinstance(code,str) and code in allowed_currencies else ("MISSING" if code is None or code=="" else "OTHER"))]+=1
