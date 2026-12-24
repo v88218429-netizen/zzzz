@@ -5,6 +5,7 @@ on:
     paths:
       - 'sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs'
       - 'sellmonitor_github_worker/ozon_light_route.test.cjs'
+      - 'sellmonitor_github_worker/ozon_archive_fence.test.cjs'
       - 'ozon_performance_radar/test_light_ads.cjs'
       - 'ozon_performance_radar/worker.py'
       - 'ozon_performance_radar/deploy_guard.py'
@@ -30,7 +31,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test sellmonitor_github_worker/ozon_light_route.test.cjs ozon_performance_radar/test_light_ads.cjs
+      - run: node --test sellmonitor_github_worker/ozon_light_route.test.cjs sellmonitor_github_worker/ozon_archive_fence.test.cjs ozon_performance_radar/test_light_ads.cjs
       - run: python3 -m py_compile ozon_performance_radar/worker.py
       - run: python3 ozon_performance_radar/test_lock_retry.py
       - run: python3 ozon_performance_radar/test_deploy_guard.py
@@ -53,6 +54,7 @@ jobs:
           python3 sellmonitor_github_worker/patch_ozon_article_append.py "$temp"
           cp "$temp/SELLMONITOR_GITHUB_WORKER.gs" "$temp/worker.js"
           node --check "$temp/worker.js"
+          OZON_FENCE_WORKER="$temp/worker.js" node --test sellmonitor_github_worker/ozon_archive_fence.test.cjs
           python3 - "$temp/worker.js" <<'PY'
           from pathlib import Path
           import sys
