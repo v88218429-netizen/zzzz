@@ -1,0 +1,72 @@
+name: WB current stale-only watchdog admin
+
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
+      - "sellmonitor_github_worker/wb_current_watchdog.test.cjs"
+      - "wb_worker/wb_current_watchdog_admin.py"
+      - ".github/workflows/wb-current-watchdog-admin.yml"
+  workflow_run:
+    workflows: ["Sellmonitor GitHub worker deploy"]
+    types: [completed]
+    branches: [mainggg]
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        description: "Read-only proof / explicitly install after proof / private status"
+        options: [probe, probe_install, status]
+        default: probe
+        required: true
+      scope:
+        type: choice
+        description: "Exact own account; all independently by default"
+        options: [all, ap, aa, yv]
+        default: all
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wb-current-watchdog-admin-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - run: node --test sellmonitor_github_worker/wb_current_watchdog.test.cjs
+      - run: python -m py_compile wb_worker/wb_current_watchdog_admin.py
+  admin:
+    if: >-
+      github.repository == 'v88218429-netizen/zzzz' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      contains(github.event.workflow_run.head_commit.message, '[wb-current-watchdog-probe]')))
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - name: Private read-only source proof; install only when explicitly selected and proven
+        env:
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          MODE: ${{ github.event_name == 'workflow_run' && 'probe' || inputs.mode }}
+          SCOPE: ${{ github.event_name == 'workflow_run' && 'all' || inputs.scope }}
+        run: python wb_worker/wb_current_watchdog_admin.py --mode "$MODE" --scope "$SCOPE"
