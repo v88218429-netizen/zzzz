@@ -10294,6 +10294,6 @@ function sellmonitorGithubPublishWbCurrentOps_(body) {
     }
     return {ok:true,action:'publish_wb_current_ops',alias:state.alias,day:state.day,observed_at:state.stamp,probe:state.probe,
       source_rows:state.count,requested:state.requested,matched:plan.matched,raw_rows:rawWrites.length,full:state.full,readback:!state.probe};
-  } finally {wbCurrentOpsRelease_(lease);}
+  } finally {try{wbCurrentOpsRelease_(lease);}catch(ignored){}}
 }
 // WB_CURRENT_OPS_V1_END
