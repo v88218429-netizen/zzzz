@@ -92,12 +92,13 @@ const liteBooks = new Map();
 const liteIds = [
   '1kdeQ-N80Ul0WvekuPxM1QS8FRz0I3g5eOpsgcK0g9Ls',
   '1H_UpoQa0ZsY3hnnS6R4cM2xXiqezFRYa0ZDLhVYfZbQ',
-  '1fc6fYdNojj02T597-T0pyCjpiWmhvAr45r1_jiyabIk'
+  '1-j79hqo5cKfz72SVqWzgFTV4eJeaNH2W5RsPr1P4rNg'
 ];
 liteIds.forEach(id => {
-  const traffic = makeSheet([]);
+  const airHeader=['Дата','Показы рекламы','Клики рекламы','Расход рекламы, ₽','Заказы рекламы','Переходы в карточку','Добавления в корзину','Заказы воронки','Сумма заказов воронки, ₽','Клики рекламы для сверки','Органические клики (расчёт)','Статус расчёта органики','Строк рекламы','Строк воронки','Строк расчёта органики','Идентификатор сбора','Источники','Состояние дня'];
+  const traffic = makeSheet(id===liteIds[2]?airHeader:[]);
   const localSheets = {'04_Трафик':traffic};
-  liteBooks.set(id,{getSheetByName:name=>localSheets[name]||null,insertSheet(name){const sheet=makeSheet([]);localSheets[name]=sheet;return sheet;},traffic});
+  liteBooks.set(id,{getId:()=>id,getSheetByName:name=>localSheets[name]||null,insertSheet(name){const sheet=makeSheet([]);localSheets[name]=sheet;return sheet;},traffic});
 });
 const dashboardBooks = new Map();
 const dashboardIds = [
@@ -248,11 +249,11 @@ assert.equal(liteBooks.get(liteIds[0]).traffic.values[1][0], '2026-10-09');
 assert.equal(liteBooks.get(liteIds[0]).traffic.values[1][10], 0, 'valid organic zero remains zero in lightweight table');
 assert.equal(liteBooks.get(liteIds[1]).traffic.values.length, 1, 'missing Hozy facts do not become zero rows');
 assert.equal(liteBooks.get(liteIds[2]).traffic.values[1][10], '', 'incomplete AIR organic remains blank in lightweight table');
-assert.equal(result.partitions.datasets.daily_view.dashboard.written, 3, 'traffic tiles update all store dashboards');
+assert.equal(result.partitions.datasets.daily_view.dashboard.written, 2, 'old AIR dashboard is archive-only');
 assert.equal(result.partitions.datasets.daily_view.dashboard.date, '2026-10-09');
 assert.equal(dashboardBooks.get(dashboardIds[0]).dashboard.values[6][9], 10, 'Sanych tile gets funnel visits');
 assert.equal(dashboardBooks.get(dashboardIds[0]).dashboard.values[7][9], 0, 'valid zero organic stays zero');
-assert.equal(dashboardBooks.get(dashboardIds[1]).dashboard.values[7][9], '—', 'incomplete AIR organic stays unavailable');
+assert.equal(dashboardBooks.get(dashboardIds[1]).dashboard.values[7][9], undefined, 'old AIR dashboard remains untouched');
 assert.equal(dashboardBooks.get(dashboardIds[2]).dashboard.values[6][9], '—', 'missing Hozy traffic stays unavailable');
 
 const compactStoreResult = publish({
