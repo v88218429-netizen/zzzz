@@ -88,11 +88,13 @@ def collect_pages(get_page,alias,start,end,identity,limit=LIMIT,page_observed=No
     need(start.time()==dt.time(),"WINDOW_START")
     snapshot=None; seen=set(); cube=Counter(); source_days=Counter(); receipt_days=Counter()
     source_rows=0; unlinked_defects=0; unknown_receipts=0; last_updated=None
-    excluded=Counter()
+    excluded=Counter();offset=0;requests=0
     for index in range(100):
-        pagination={"offset":index*limit,"limit":limit}
+        pagination={"offset":offset,"limit":limit}
         if snapshot is not None: pagination["snapshotTime"]=snapshot
-        response=get_page({"selectedPeriod":{"start":start.isoformat(),"end":end.isoformat()},"pagination":pagination})
+        period={"start":start.isoformat(),"end":end.isoformat()}
+        requests+=1
+        response=get_page({"selectedPeriod":period,"pagination":pagination})
         data=response.get("data") if isinstance(response,dict) else None
         need(isinstance(data,dict) and data.get("currency")=="RUB","SOURCE_SCHEMA")
         records=data.get("orders")
@@ -107,13 +109,30 @@ def collect_pages(get_page,alias,start,end,identity,limit=LIMIT,page_observed=No
         # Missing first or nonempty echo, or any changed nonempty echo, fails.
         echo=data.get("snapshotTime")
         if not records and snapshot is not None and echo in (None,""):
-            pages=index+1
+            pages=requests
             break
+        if records and snapshot is not None and echo in (None,"") and len(records)<limit:
+            # Known service defect: short final nonempty page omits echo.
+            # Do not accept it; re-request identical offset and established
+            # snapshot with the exact returned count as limit, then require
+            # identical complete record array and an actual matching echo.
+            requests+=1
+            reproof=get_page({"selectedPeriod":period,"pagination":{"offset":offset,"limit":len(records),"snapshotTime":snapshot}})
+            check=reproof.get("data") if isinstance(reproof,dict) else None
+            need(isinstance(check,dict) and check.get("currency")=="RUB","SHORT_PAGE_REPROOF_SCHEMA")
+            same_rows=isinstance(check.get("orders"),list) and check["orders"]==records
+            proof_echo=check.get("snapshotTime")
+            if page_observed is not None:page_observed({"page_index":index+1,"short_page_reproof":True,"rows":len(records),
+                "identical_rows":same_rows,"snapshot_echo_present":proof_echo is not None and proof_echo!="","same_echo":proof_echo==snapshot})
+            need(same_rows,"SHORT_PAGE_REPROOF_CHANGED_ROWS")
+            echo=opaque(proof_echo,"SHORT_PAGE_REPROOF_MISSING_ECHO")
+            need(echo==snapshot,"SHORT_PAGE_REPROOF_CHANGED_ECHO")
+            records=check["orders"]
         current_snapshot=opaque(echo,"SNAPSHOT_SCHEMA")
         need(snapshot is None or snapshot==current_snapshot,"SNAPSHOT_CHANGED")
         snapshot=current_snapshot
         if not records:
-            pages=index+1
+            pages=requests
             break
         for row in records:
             need(isinstance(row,dict),"ROW_SCHEMA")
@@ -146,6 +165,7 @@ def collect_pages(get_page,alias,start,end,identity,limit=LIMIT,page_observed=No
             if nm not in identity["known"]: unknown_receipts+=1
             cube[(event_day,order_day,nm)]+=1
             receipt_days[event_day]+=1
+        offset+=len(records)
     else: raise RuntimeError("WB_RECEIPT_PAGE_LIMIT")
     digest=hashlib.sha256(snapshot.encode()).hexdigest()
     rows=[{"account":alias,"event_date":e,"order_date":o,"nmId":nm,"receipt_count":n} for (e,o,nm),n in sorted(cube.items())]
