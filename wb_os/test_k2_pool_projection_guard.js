@@ -304,7 +304,7 @@ test('stale source blocks formula proposal',()=>{let x=copy();x.ivanovoHealthy=f
 test('unmapped positive source not silently dropped',()=>{let x=copy();x.k2.push({sku:'000777',stock:1});let r=plan(x);assert.ok(!r.stockReady);assert.equal(r.missingK2.length,1);});
 test('legacy catalog fails before any spreadsheet access',()=>{assert.throws(()=>context.k2EvolutionReconcileCatalogLegacyReviewed_([]),/REQUIRES_REVIEW/);});
 test('legacy row exclusions cannot parse old O10',()=>{assert.throws(()=>context.k2EvolutionExcludedSummaryRows_({}),/STABLE_ROLES/);});
-test('dynamic formula criterion and native totals proposal only',()=>{assert.match(context.k2EvolutionStableK2Formula_('C',13,{column:80}),/\$CB13/);assert.throws(()=>context.k2EvolutionStableK2Formula_('C',13),/REVIEW_REQUIRED/);assert.throws(()=>context.k2EvolutionRepairSummaryTotalFormula_({}),/REVIEW_REQUIRED/);let r=plan(copy());assert.throws(()=>context.k2EvolutionRepairSummaryTotalFormula_({},r),/REVIEW_REQUIRED/);});
+test('dynamic formula criterion and native totals proposal only',()=>{assert.match(context.k2EvolutionStableK2Formula_('C',13,{column:80}),/\$CB13/);assert.throws(()=>context.k2EvolutionStableK2Formula_('C',13),/REVIEW_REQUIRED/);assert.throws(()=>context.k2EvolutionRepairSummaryTotalFormula_({}),/REVIEW_REQUIRED/);let r=plan(copy());assert.equal(context.k2EvolutionRepairSummaryTotalFormula_({},r).N,r.formulas.N);assert.match(r.formulas.N,/MAP\(/);assert.match(r.formulas.O,/\$A\$258:\$A/);assert.match(r.formulas.P,/\$K\$66:\$K/);});
 test('effective corrections: superseded, pending and unknown are distinct',()=>{
  const source=[{sku:'000101',name:'A',sourceDate:46001},{sku:'000102',name:'B',sourceDate:46003}];
  const rows=[{date:46000,name:'A',kind:'receipt',quantity:7,origin:'test',flag:true,created:'a',contour:'K2'},
@@ -326,5 +326,28 @@ test('compact published snapshot rejects stale/changed source and correction fin
  }
  assert.equal(context.k2ProjectionSnapshotRecord_({...input,checkedAt:input.checkedAt+1800001}).state,'UNVERIFIED');
  p.correctionState.pending=1;assert.equal(context.k2ProjectionSnapshotRecord_(input).state,'UNVERIFIED');
+});
+test('cached topology not a source failure, current stock comparison and last checked timestamp',()=>{
+ const old={checkedAt:1000000,mapped:6,cards:8,cardsInSummary:7,status:'one unresolved'};
+ let r=context.k2ProjectionCachedView_(old,{total:250,count:6},250,1000100,true);
+ assert.equal(r.stockOk,true);assert.equal(r.stockDelta,0);assert.equal(r.sourceCurrent,true);assert.equal(r.ok,false);
+ assert.equal(r.topologyStatus,'CACHED_PENDING_RECHECK');assert.equal(r.lastTopologyCheckedAt,old.checkedAt);
+ r=context.k2ProjectionCachedView_(old,{total:242,count:6},250,1000200,true);
+ assert.equal(r.stockOk,false);assert.equal(r.stockDelta,8);
+ r=context.k2ProjectionCachedView_(old,{total:0,count:6},'',1000200,true);
+ assert.equal(r.stockOk,null);assert.equal(r.stockDelta,null);assert.equal(r.summaryStockTotal,null);
+ r=context.k2ProjectionCachedView_(old,{total:250,count:6},250,1000200,false);
+ assert.equal(r.stockOk,null);assert.equal(r.sourceCurrent,false);
+ assert.equal(context.k2ProjectionCachedView_(old,{total:250,count:6},250,2800001,true),null);
+});
+test('cached diagnostics stable, current discrepancy changes only material row, no fake zero',()=>{
+ const old={checkedAt:1000000,mapped:6,cards:8,cardsInSummary:7,status:'one unresolved'};
+ let r=context.k2ProjectionCachedView_(old,{total:250,count:6},250,1000100,true);
+ let a=context.k2ProjectionDiagnosticsRows_(r),b=context.k2ProjectionDiagnosticsRows_(context.k2ProjectionCachedView_(old,{total:250,count:6},250,1000200,true));
+ assert.ok(context.k2ProjectionDiagnosticsEqual_(a,b));assert.match(a[1][1],/250 \/ 250/);
+ let changed=context.k2ProjectionDiagnosticsRows_(context.k2ProjectionCachedView_(old,{total:242,count:6},250,1000200,true));
+ assert.ok(!context.k2ProjectionDiagnosticsEqual_(a,changed));assert.match(changed[1][1],/242 \/ 250/);
+ let unknown=context.k2ProjectionDiagnosticsRows_(context.k2ProjectionCachedView_(old,{total:0,count:6},'',1000200,true));
+ assert.match(unknown[1][1],/0 \/ —/);
 });
 console.log(n+' tests passed');
