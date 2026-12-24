@@ -45,9 +45,9 @@ jobs:
             const candidates=new Map(), rows=new Map(), nmIds=new Set();
             function key(n,s){return n+'|'+s;}
             for(const a of m.rows){
-              const [row,id,nm,report,rid,uid]=a, k=id+'|'+nm;
+              const [row,id,nm,report,rid,uid,nativeCreated]=a, k=id+'|'+nm;
               if(!/^\d+$/.test(id)||!/^\d+$/.test(nm)||rows.has(k))err('MANIFEST_KEY');
-              rows.set(k,{id,nmId:nm,found:[]});nmIds.add(Number(nm));
+              rows.set(k,{id,nmId:nm,nativeCreated,found:[]});nmIds.add(Number(nm));
               for(const [srid,path] of [[report,'REPORT_SRID'],[rid,'NATIVE_RID'],[uid,'NATIVE_UID']]){
                 if(!srid)continue;
                 const c=key(nm,srid),existing=candidates.get(c)||[];
@@ -58,7 +58,7 @@ jobs:
             if(nmIds.size<1||nmIds.size>1000)err('MANIFEST_NM_SCOPE');
             const end=new Date(),start=new Date(end.getTime()-31*86400000+1000);
             let pag=0,offset=0,total=0,snapshot='',done=false;
-            const limit=10000,seen=new Set();
+            const limit=5000,seen=new Set();
             for(let attempt=0;attempt<8;attempt++){
               if(attempt)await sleep(61000);
               const pagination={offset,limit,...(snapshot?{snapshotTime:snapshot}:{})};
@@ -80,6 +80,7 @@ jobs:
               }
               console.log(JSON.stringify({page:pag,seen_rows:total,matched_candidate_keys:seen.size}));
               if(data.orders.length===0||data.orders.length<limit){done=true;break;}
+              if(!data.snapshotTime||!Number.isFinite(Date.parse(data.snapshotTime)))err('ORDER_FEED_NONTERMINAL_SNAPSHOT');
               offset+=data.orders.length;
             }
             if(!done)err('ORDER_FEED_INCOMPLETE_NO_WRITE');
@@ -89,7 +90,11 @@ jobs:
               if(f.length===1&&!f[0].duplicate&&f[0].isMp===true){let {duplicate,...v}=f[0];output.push({id:x.id,nmId:x.nmId,...v});}
               else output.push({id:x.id,nmId:x.nmId,path:f.length===0?'NOT_RETURNED_IN_WINDOW':f.length===1&&!f[0].duplicate&&f[0].isMp!==true?'SCHEME_MISMATCH':'AMBIGUOUS_EXACT'});
             }
-            const result=await relay({mode:'publish',manifest_sha256:m.manifest_sha256,complete:true,period_from:start.toISOString(),period_to:end.toISOString(),snapshot_time:snapshot,rows:output,facts_sha256:crypto.createHash('sha256').update(JSON.stringify(output)).digest('hex')});
+            const counts={matched:0,receipt:0,receipt_created_matches_native:0,other:0,unmatched:0,ambiguous:0};
+            const zone=x=>String(x).match(/(Z|[+-]\d{2}:\d{2})$/i)?.[1];
+            for(const x of output){if(x.path==='NOT_RETURNED_IN_WINDOW'){counts.unmatched++;continue;}if(['AMBIGUOUS_EXACT','SCHEME_MISMATCH'].includes(x.path)){counts.ambiguous++;continue;}counts.matched++;if(x.status==='cancel'&&x.cancelType==='receipt'){counts.receipt++;const n=rows.get(x.id+'|'+x.nmId).nativeCreated;if(n&&Math.abs(Date.parse(n)-Date.parse(x.createdAt))<=2000&&zone(x.createdAt)===zone(x.updatedAt)&&Date.parse(x.updatedAt)>=start.getTime()&&Date.parse(x.updatedAt)<=end.getTime())counts.receipt_created_matches_native++;}else counts.other++;}
+            console.log(JSON.stringify({source_complete:true,source_rows:total,pages:pag,counts,snapshot_token_offset_seconds:Math.round((Date.parse(snapshot)-end.getTime())/1000)}));
+            const result=await relay({mode:'publish',manifest_sha256:m.manifest_sha256,complete:true,period_from:start.toISOString(),period_to:end.toISOString(),snapshot_token:snapshot,snapshot_consistent:true,collected_at:new Date().toISOString(),rows:output,facts_sha256:crypto.createHash('sha256').update(JSON.stringify(output)).digest('hex')});
             if(result.readback!==true||result.rows!==411)err('PRIVATE_READBACK_NOT_VERIFIED');
             console.log(JSON.stringify({result:'VERIFIED',rows:result.rows,stats:result.stats,source_rows:total,pages:pag}));
           })().catch(e=>{let s=String(e?.message||'');console.log('HZOF_STOP='+(/^[A-Z_0-9]+$/.test(s)?s:'IO_OR_SCHEMA'));process.exitCode=1;});
