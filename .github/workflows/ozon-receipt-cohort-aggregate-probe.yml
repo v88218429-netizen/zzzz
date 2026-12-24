@@ -1,0 +1,36 @@
+name: Ozon private receipt/cohort aggregate PROBE
+on:
+  workflow_run:
+    workflows: ["Sellmonitor GitHub worker deploy"]
+    types: [completed]
+    branches: [mainggg]
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[ozon-receipt-cohort-aggregate-probe]') }}
+    name: "Private aggregate PROBE ${{ matrix.store }}"
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        store: [DOM, HOZYAYUSHKA]
+    concurrency:
+      group: ozon-receipt-cohort-probe-${{ matrix.store }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OZON_STORE: ${{ matrix.store }}
+      OZON_DOM_CLIENT_ID: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_CLIENT_ID || '' }}
+      OZON_DOM_API_KEY: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_API_KEY || '' }}
+      OZON_HOZYAYUSHKA_CLIENT_ID: ${{ matrix.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID || '' }}
+      OZON_HOZYAYUSHKA_API_KEY: ${{ matrix.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY || '' }}
+      GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Validate source, exact owner book schema and append limits without writes
+        run: python3 wb_worker/ozon_receipt_cohort_aggregate_probe.py
