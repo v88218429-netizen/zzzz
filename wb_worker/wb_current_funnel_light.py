@@ -3,7 +3,7 @@ No business figures, credentials, spreadsheet IDs or HTTP bodies in logs.
 Manual dry run default: an explicit --apply is required for a native write.
 """
 from __future__ import annotations
-import argparse, asyncio, json, os, re, sys, urllib.parse, urllib.error
+import argparse, asyncio, json, os, re, sys, urllib.parse, urllib.error, urllib.request
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from traffic_sync import _catalog_nm_ids, _request, ANALYTICS, FUNNEL_BATCH_SIZE
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"sellmonitor_github_worker"))
-from sanych_rnp_owner_auth import oauth, call
+from wb_closed_traffic_private_sender import GoogleResponseRedirect
 
 MOS=ZoneInfo("Europe/Moscow")
 SHOPS={"ap":("Саныч","WB_API_TOKEN_AP"),"aa":("AIR","WB_API_TOKEN_AA"),"yv":("Хозяюшка","WB_API_TOKEN_YV")}
@@ -118,9 +118,6 @@ def known_items(rows):
         out[n]=str(row_get(row,1) or row_get(row,2) or n)
     need(bool(out),"RNP_SCOPE_EMPTY")
     return out
-def get_range(token, book, sheet, area):
-    rng=urllib.parse.quote("'"+sheet+"'!"+area,safe="")
-    return call(API+book+"/values/"+rng+"?valueRenderOption=FORMATTED_VALUE",token=token).get("values",[])
 def route_gate(catalog, own, other):
     matched=set(catalog)&set(own)
     need(len(matched)>=0.65*len(own) and len(matched)>=0.65*len(catalog),"SHOP_CATALOG_SCOPE_MISMATCH")
@@ -170,21 +167,6 @@ def build_plan(view, items, source, now):
             put(f"A{last}:G{last}",[day, n if n else "",items.get(n,"Весь магазин"),*vals])
             put(f"S{last}",[status_text("",stamp,coverage)])
     return changes,len(eligible),count,requested
-def same_value(a,b):
-    if isinstance(a,(int,float)) and isinstance(b,(int,float)): return abs(a-b)<1e-8
-    return a==b
-def publish(token,book,changes):
-    call(API+book+"/values:batchUpdate","POST",token=token,payload={"valueInputOption":"RAW","data":changes})
-    # Read back every submitted range, no payload printed.
-    for i in range(0,len(changes),50):
-        batch=changes[i:i+50]
-        query=urllib.parse.urlencode([("ranges",x["range"]) for x in batch]+[("valueRenderOption","UNFORMATTED_VALUE")])
-        data=call(API+book+"/values:batchGet?"+query,token=token)
-        got=data.get("valueRanges") or []
-        need(len(got)==len(batch),"READBACK_RANGE_COUNT")
-        for a,b in zip(batch,got):
-            exp=a["values"][0]; actual=(b.get("values") or [[]])[0]
-            need(len(exp)==len(actual) and all(same_value(x,y) for x,y in zip(exp,actual)),"READBACK_MISMATCH")
 def safe_error(exc):
     if isinstance(exc,urllib.error.HTTPError):
         reason=""
@@ -199,34 +181,47 @@ def safe_error(exc):
     if isinstance(exc,ValueError) and re.fullmatch(r"[A-Z_]{1,60}",str(exc)): return str(exc)
     return type(exc).__name__
 
+def bridge(alias,source,probe):
+    deployment=os.environ.get("WEBAPP_DEPLOYMENT_ID","")
+    secret=os.environ.get("WEBHOOK_SECRET","")
+    need(re.fullmatch(r"[A-Za-z0-9_-]+",deployment) and bool(secret),"BRIDGE_CONFIGURATION")
+    payload={"token":secret,"action":"publish_wb_current_ops","alias":alias,
+             "source":"WB_ANALYTICS_PRODUCTS_PERIOD_V1","day":source["day"],
+             "observed_at":source["observed"],"probe":probe,
+             "catalog":sorted(source["catalog"]),"observed_catalog":sorted(source["observed_catalog"]),
+             "rows":[[n,*v] for n,v in sorted(source["rows"].items())]}
+    request=urllib.request.Request("https://script.google.com/macros/s/"+deployment+"/exec",
+        data=json.dumps(payload,separators=(",",":")).encode(),
+        headers={"Content-Type":"application/json","Accept":"application/json"},method="POST")
+    with urllib.request.build_opener(GoogleResponseRedirect()).open(request,timeout=420) as response:
+        raw=response.read(32769); need(len(raw)<=32768,"BRIDGE_RESPONSE_TOO_LARGE")
+        result=json.loads(raw)
+    if not (result.get("ok") is True and result.get("action")=="publish_wb_current_ops"):
+        error=str(result.get("error","BRIDGE_REJECTED"))
+        raise ValueError(error if re.fullmatch(r"WB_CURRENT_[A-Z_]{1,60}",error) else "BRIDGE_REJECTED")
+    need(result.get("alias")==alias and result.get("day")==source["day"] and
+         result.get("observed_at")==source["observed"] and result.get("probe") is probe and
+         result.get("source_rows")==len(source["rows"]) and isinstance(result.get("matched"),int) and
+         result["matched"]>0 and result.get("readback") is (not probe),"BRIDGE_READBACK_MISMATCH")
+    return result
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--source-only", action="store_true")
     args=parser.parse_args()
-    books=targets(); token=None; scope={}; failed=False
-    try:
-        token=oauth(json.loads(os.environ["CLASPRC_JSON"]))
-        scope={a:known_items(get_range(token,b,RNP,"F3:I")) for a,b in books.items()}
-    except Exception as exc:
-        print("WB_CURRENT_SHEETS_SCOPE_BLOCKED="+safe_error(exc))
-        failed=True
-        # A read-only upstream diagnostic can still confirm source availability
-        # without writing, printing records, or claiming the destination verified.
-        if args.apply: return 1
-        scope={}
+    need(not(args.apply and args.source_only),"CURRENT_MODE_CONFLICT")
+    failed=False
     for alias,(_,env) in SHOPS.items():
         try:
             source=asyncio.run(collect(alias,os.environ.get(env,"")))
-            if not scope:
-                print(f"WB_CURRENT_{alias.upper()}_SOURCE_ONLY=PASS coverage={len(source['rows'])}/{len(source['catalog'])}")
-                continue
-            route_gate(source["observed_catalog"],scope[alias],[p for a,p in scope.items() if a!=alias])
-            view=get_range(token,books[alias],VIEW,"A1:S400")
-            changes,eligible,count,requested=build_plan(view,scope[alias],source,datetime.now(MOS))
-            if args.apply: publish(token,books[alias],changes)
-            print(f"WB_CURRENT_{alias.upper()}_{'READBACK' if args.apply else 'PROBE'}=PASS scope={eligible} coverage={count}/{requested}")
+            # Read-only source verification never returns or logs business rows.
+            print(f"WB_CURRENT_{alias.upper()}_SOURCE_ONLY=PASS coverage={len(source['rows'])}/{len(source['catalog'])}",flush=True)
+            if args.source_only: continue
+            result=bridge(alias,source,probe=not args.apply)
+            print(f"WB_CURRENT_{alias.upper()}_{'READBACK' if args.apply else 'PROBE'}=PASS scope={result['matched']} coverage={result['source_rows']}/{result['requested']}",flush=True)
         except Exception as exc:
-            print(f"WB_CURRENT_{alias.upper()}_BLOCKED={safe_error(exc)}")
+            print(f"WB_CURRENT_{alias.upper()}_BLOCKED={safe_error(exc)}",flush=True)
             failed=True
             continue
     return int(failed)
