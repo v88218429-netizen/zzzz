@@ -1,0 +1,16 @@
+name: Private seller price source synthetic validation only
+on:
+  push:
+    branches: [codex/wb-private-seller-price-source]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Synthetic no-network seller price writer tests
+        run: python3 -B wb_os/tools/test_wb_private_seller_price_writer.py
