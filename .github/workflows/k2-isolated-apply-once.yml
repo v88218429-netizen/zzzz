@@ -1,11 +1,11 @@
 name: K2 one-time isolated apply (held until reviewed marker)
 on:
   push:
-    branches: [codex/k2-isolated-apply-v2]
+    branches: [codex/k2-runtime-hotfix-apply]
 permissions:
   contents: read
 concurrency:
-  group: wb-os-k2-live-deploy
+  group: sellmonitor-github-worker-deploy
   cancel-in-progress: false
 jobs:
   synthetic:
@@ -25,7 +25,7 @@ jobs:
           node wb_os/test_k2_pool_projection_guard.js
   apply:
     needs: synthetic
-    if: github.event.head_commit.message == 'K2_ISOLATED_APPLY_V2_ONCE'
+    if: github.event.head_commit.message == 'K2_RUNTIME_HOTFIX_APPLY_ONCE'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
