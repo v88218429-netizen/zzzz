@@ -8515,6 +8515,15 @@ function doPost(e) {
     var action = String(body.action || 'tick');
 
     sellmonitorGithubWebAuth_(body.token || body.key, action);
+    // Existing authenticated source payload; DOM only. HZ legacy source continues until Light proof.
+    if (String(body.target_cabinet||'') === '1' && (action === 'publish_ozon_api_orders' || action === 'publish_ozon_api_finance')) {
+      body.mode='COMPACT_LIVE';
+      return sellmonitorGithubWebJson_(ozLightPublish_(body,action==='publish_ozon_api_orders'?'orders':'finance',action));
+    }
+    if(action==='publish_ozon_light_orders'||action==='publish_ozon_light_finance'){
+      body.mode='DRY_RUN';
+      return sellmonitorGithubWebJson_(ozLightPublish_(body,action==='publish_ozon_light_orders'?'orders':'finance',action));
+    }
 
     if (action === 'seed_wb_tokens') {
       var seeded = sellmonitorGithubSeedWbTokens_(body);
@@ -9813,3 +9822,130 @@ function sellmonitorGithubFbsIngestBatchV1Core_(body, mark) {
       latestWorkbookOrderRows:last-1+insert.length,checkedAt:n.toISOString()};
 }
 // Version capacity cleanup trigger 2026-12-14
+
+
+/** Ozon Light independent store-specific publisher; DOM first, HZ explicit dry only until verified. */
+var SMC_OZON_LIGHT_V1=Object.freeze({'1':{name:'ДОМ',id:'13hpXsVJjuTsjx7aseCHBgcgmglI1UWdhTT0j6Ce-pIc'},'2':{name:'Хозяюшка',id:'1ccLKvHf6mqdwFQVAGPjfash7QNAA3cszW-oHKw2eWTc'}});
+function ozLightParse_(b,kind){
+  var c=String(b.target_cabinet||''),cfg=SMC_OZON_LIGHT_V1[c];
+  if(!cfg||b.complete!==true||JSON.stringify((b.completed_accounts||[]).map(String))!==JSON.stringify([c]))throw Error('OZON_LIGHT_SCOPE');
+  var valid=x=>/^\d{4}-\d{2}-\d{2}$/.test(x)&&isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x,from=String(b.coverage_from||''),to=String(b.coverage_to||''),ts=String(b.exported_at||'');
+  if(!valid(from)||!valid(to)||from>to||!isFinite(Date.parse(ts)))throw Error('OZON_LIGHT_WINDOW');
+  var today=Utilities.formatDate(new Date(),'Europe/Moscow','yyyy-MM-dd');
+  if(to>today)throw Error('OZON_LIGHT_FUTURE');
+  var num=v=>{if(v===null||v===''||!isFinite(Number(v)))throw Error('OZON_LIGHT_NUMBER');return Number(v);};
+  var canonical=[],tables=[];
+  if(kind==='orders'){
+    if(b.source!=='ozon_seller_api'||!Array.isArray(b.records)||!b.records.length)throw Error('OZON_LIGHT_EMPTY');
+    var seen=new Set(),products=new Map(),days=new Map(),fields=['cabinet','day','posting','order','offer','sku','title','qty'];
+    b.records.forEach(r=>{
+      var x=fields.map(k=>String(r[k]==null?'':r[k])),d=x[1],q=num(x[7]);
+      if(x[0]!==c||!valid(d)||d<from||d>to||!x[2]||!x[3]||!x[4]||!x[5]||!Number.isInteger(q)||q<=0||x.slice(2,7).some(z=>z.startsWith('=')))throw Error('OZON_LIGHT_RECORD');
+      var key=JSON.stringify(x.slice(0,6));if(seen.has(key))throw Error('OZON_LIGHT_DUPLICATE');seen.add(key);canonical.push(x);
+      function add(map,k,p){var v=map.get(k)||{day:d,sku:p?x[5]:'',offer:p?x[4]:'',title:p?x[6]:'',orders:new Set(),posts:new Set(),skuSet:new Set(),qty:0,lines:0};
+        if(p&&v.offer!==x[4])throw Error('OZON_LIGHT_SKU_OFFER_DRIFT');v.orders.add(x[3]);v.posts.add(x[2]);v.skuSet.add(x[5]);v.qty+=q;v.lines++;map.set(k,v);}
+      add(products,d+'|'+x[5],true);add(days,d,false);
+    });
+    canonical.sort((x,y)=>{for(var i=0;i<6;i++)if(x[i]!==y[i])return x[i]<y[i]?-1:1;return 0;});
+    var sk=Array.from(products.values()).sort((a,b)=>(a.day+'|'+a.sku).localeCompare(b.day+'|'+b.sku)).map(x=>[x.day,x.sku,x.offer,x.title,x.orders.size,x.posts.size,x.qty,x.lines,x.day===today?'CURRENT':'CLOSED',ts]);
+    var ds=Array.from(days.values()).sort((a,b)=>a.day.localeCompare(b.day)).map(x=>[x.day,x.orders.size,x.posts.size,x.qty,x.skuSet.size,x.lines,x.day===today?'CURRENT':'CLOSED',ts]);
+    tables=[['API_Заказы_SKU',['Дата','SKU','Артикул','Товар','Заказы','Отправления','Штук','Строки','Статус','Срез UTC'],sk,2,8],['API_Заказы_магазин',['Дата','Заказы','Отправления','Штук','SKU','Строки','Статус','Срез UTC'],ds,1,6]];
+  }else if(kind==='finance'){
+    if(b.source!=='ozon_seller_api_accrual'||!Array.isArray(b.daily)||!b.daily.length)throw Error('OZON_LIGHT_EMPTY_FINANCE');
+    var fields=['cabinet','day','rows','total','item','posting','non_item','other','unknown_categories'],seen=new Set();
+    var ar=b.daily.map(r=>{var x=fields.map(k=>String(r[k]==null?'':r[k])),d=x[1];
+      if(x[0]!==c||!valid(d)||d<from||d>to||seen.has(d))throw Error('OZON_LIGHT_FINANCE_SCOPE');
+      seen.add(d);canonical.push(x);var n=x.slice(2).map(num);
+      if(Math.abs(n[1]-n.slice(2,6).reduce((a,b)=>a+b,0))>.011||!Number.isInteger(n[0])||n[0]<0)throw Error('OZON_LIGHT_FINANCE_SUM');
+      return[d,n[1],n[2],n[3],n[4],n[5],n[0],n[6],d===today?'CURRENT':'CLOSED',ts];
+    });
+    if(ar.length!==Math.round((Date.parse(to)-Date.parse(from))/86400000)+1)throw Error('OZON_LIGHT_FINANCE_GAP');
+    canonical.sort((a,b)=>a[1].localeCompare(b[1]));ar.sort((a,b)=>a[0].localeCompare(b[0]));
+    tables=[['API_Начисления',['Дата','Начислено (не прибыль)','ITEM','POSTING','NON_ITEM','OTHER','Строки','Прочие категории','Статус','Срез UTC'],ar,1,8]];
+  }else throw Error('OZON_LIGHT_KIND');
+  var digest=sellmonitorGithubSha256Hex_(JSON.stringify(canonical)),source=(kind==='orders'?'ozon-orders-v2':'ozon-finance-v2')+'|cabinet='+c+'|period='+from+'..'+to+'|sha256='+digest;
+  if(String(b.source_key||'')!==source||(kind==='orders'&&String(b.source_data_sha256||'')!==digest))throw Error('OZON_LIGHT_DIGEST');
+  return{cfg,c,kind,from,to,ts,tables,digest,n:canonical.length,source};
+}
+function ozLightProject_(ss,p){
+  if(ss.getId()!==p.cfg.id)throw Error('OZP_TARGET');
+  const boundary='2026-12-23',today=Utilities.formatDate(new Date(),'Europe/Moscow','yyyy-MM-dd');
+  const header=['Период','Уровень','SKU','Артикул продавца','Категория','Товар','Покрытие','Сумма заказов, ₽','Заказано, шт.','Заказы уник.','Выручка, ₽','Выкупы, шт.','Возвраты, шт.','Себестоимость, ₽','Комиссия, ₽','Логистика, ₽','Налог, ₽','Расходы SKU, ₽','Прибыль SKU до общих, ₽','Реклама магазина, ₽ (~)','Прочие неразнесённые, ₽ (~)','Прибыль магазина, ₽ (~)','Маржа магазина','К выплате SKU, ₽','На складе (снимок)','В доставке (снимок)','Статус','Начисления Ozon ₽ (не прибыль)','Отправления, шт.'];
+  const eq=(a,b)=>String(a)===String(b)||(typeof a==='number'&&typeof b==='number'&&Math.abs(a-b)<1e-7);
+  const k=(d,l,s)=>[d,l,s||''].join('|'),key=r=>k(String(r[0]),String(r[1]),String(r[2]));
+  const mark=(old,tag)=>String(old||'').replace(/\s*\|\s*\[API_AUTO\].*$/,'')+' | [API_AUTO] '+tag;
+  function table(name){
+    const sh=ss.getSheetByName(name);if(!sh||JSON.stringify(sh.getRange(3,1,1,29).getValues()[0])!==JSON.stringify(header))throw Error('OZP_SCHEMA '+name);
+    let n=Math.max(0,sh.getLastRow()-3),rows=n?sh.getRange(4,1,n,29).getValues():[],fm=n?sh.getRange(4,1,n,29).getFormulas():[],ix=new Map(),orig=[];
+    rows.forEach((r,i)=>{orig.push(r.slice());if(!r[0]&&!r[1])return;if(!['SKU','МАГАЗИН'].includes(r[1])||!r[0]||(r[1]==='SKU'&&!r[2]))throw Error('OZP_BAD_KEY '+name);if(ix.has(key(r)))throw Error('OZP_DUP '+name);ix.set(key(r),i);});return {sh,rows,fm,orig,ix};
+  }
+  const day=table('Дни'),week=table('Недели'),month=table('Месяцы'),cat=new Map();day.rows.forEach(r=>{if(r[1]==='SKU'&&r[4])cat.set(String(r[2]),r[4]);});
+  function up(t,d,l,s,offer,title){
+    let kk=k(d,l,s),i=t.ix.get(kk);if(i===undefined){i=t.rows.length;let r=Array(29).fill('');r[0]=d;r[1]=l;r[2]=s||'';r[3]=offer||'';r[4]=cat.get(String(s))||'';r[5]=title||p.cfg.name;t.rows.push(r);t.fm.push(Array(29).fill(''));t.ix.set(kk,i);}
+    let r=t.rows[i];if(l==='SKU'&&offer&&r[3]&&String(r[3])!==String(offer))throw Error('OZP_OFFER_DRIFT');return r;
+  }
+  const touched=new Set(),stamp=p.ts;
+  if(p.kind==='orders'){
+    let sku=p.tables.find(t=>t[0]==='API_Заказы_SKU')[2],stores=p.tables.find(t=>t[0]==='API_Заказы_магазин')[2];let incoming=new Set(sku.map(r=>k(r[0],'SKU',r[1])).concat(stores.map(r=>k(r[0],'МАГАЗИН',''))));
+    day.rows.forEach(r=>{let d=String(r[0]);if(d>=boundary&&d>=p.from&&d<=p.to&&Number(r[8])>0&&!incoming.has(key(r)))throw Error('OZP_ABSENT_RECONCILE '+d+' '+r[2]);});
+    sku.forEach(x=>{if(x[0]<boundary)return;let r=up(day,x[0],'SKU',String(x[1]),x[2],x[3]);r[6]='1/1 API';r[8]=x[6];r[9]=x[4];r[28]=x[5];r[26]=mark(r[26],(x[0]===today?'Текущий':'Закрытый')+' · количества '+stamp+'; ₽ и прибыль отдельно');touched.add(x[0]);});
+    stores.forEach(x=>{if(x[0]<boundary)return;let r=up(day,x[0],'МАГАЗИН','','',p.cfg.name);r[6]=x[4];r[8]=x[3];r[9]=x[1];r[28]=x[2];r[26]=mark(r[26],(x[0]===today?'Текущий':'Закрытый')+' · количества '+stamp+'; ₽ и прибыль отдельно');touched.add(x[0]);});
+  }else p.tables.find(t=>t[0]==='API_Начисления')[2].forEach(x=>{if(x[0]<boundary)return;let r=up(day,x[0],'МАГАЗИН','','',p.cfg.name);r[27]=x[1];r[26]=mark(r[26],(x[0]===today?'Текущий':'Закрытый')+' · начисления '+stamp+' (не прибыль); количества отдельно');touched.add(x[0]);});
+  function range(d,weekly){let a=new Date(d+'T00:00:00Z');if(weekly)a.setUTCDate(a.getUTCDate()-((a.getUTCDay()+6)%7));else a.setUTCDate(1);let b=new Date(a);if(weekly)b.setUTCDate(b.getUTCDate()+6);else{b.setUTCMonth(b.getUTCMonth()+1);b.setUTCDate(0);}return [a.toISOString().slice(0,10),b.toISOString().slice(0,10)];}
+  function roll(t,weekly){
+    let periods=new Map();touched.forEach(d=>{if(d>=today)return;let q=range(d,weekly);periods.set(q.join(' — '),q);});
+    periods.forEach(([from,to],period)=>{
+      const m=new Map();day.rows.forEach(r=>{let d=String(r[0]);if(d<from||d>to||d>=today)return;let id=r[1]+'|'+r[2],v=m.get(id)||{r,cols:{8:[],9:[],27:[],28:[]},dates:new Set()};
+        if(typeof r[8]==='number')v.dates.add(d);[8,9,27,28].forEach(c=>{if(typeof r[c]==='number')v.cols[c].push(r[c]);});m.set(id,v);});
+      m.forEach(v=>{let s=v.r,r=up(t,period,s[1],String(s[2]),s[3],s[5]);
+        if(p.kind==='orders'){[8,9,28].forEach(c=>{if(v.cols[c].length)r[c]=v.cols[c].reduce((a,b)=>a+b,0);});let len=Math.round((Date.parse(to)-Date.parse(from))/86400000)+1;r[6]=v.dates.size+'/'+len+' количества';}
+        else if(s[1]==='МАГАЗИН'&&v.cols[27].length)r[27]=Math.round(v.cols[27].reduce((a,b)=>a+b,0)*100)/100;
+        r[26]=mark(r[26],'закрытые дни; '+(p.kind==='orders'?'количества, уник. заказы '+v.cols[9].length+' наблюд. дней':'начисления')+' пересчитаны '+stamp+'; рубли и SM финансы отдельного покрытия');
+      });
+    });
+  }
+  roll(week,true);roll(month,false);
+  const blocks=[];[day,week,month].forEach(t=>{
+    const allowed=new Set([6,8,9,26,27,28]);
+    t.rows.forEach((r,i)=>{if(i>=t.orig.length){if(/^[=]/.test(String(r[3]))||/^[=]/.test(String(r[5])))throw Error('OZP_FORMULA_INJECTION');return;}r.forEach((v,c)=>{if(!eq(t.orig[i][c],v)&&(!allowed.has(c)||t.fm[i][c]))throw Error('OZP_PROTECTED '+t.sh.getName()+' '+(i+4)+':'+(c+1));});});
+    const a=t.orig.length,b=t.rows.length;
+    if(b>a)blocks.push({t,row:a+4,col:1,values:t.rows.slice(a)});
+    allowed.forEach(c=>{let start=-1,vals=[];function end(){if(start!==-1)blocks.push({t,row:start+4,col:c+1,values:vals});start=-1;vals=[];}for(let i=0;i<a;i++){if(!eq(t.orig[i][c],t.rows[i][c])){if(start===-1)start=i;vals.push([t.rows[i][c]]);}else end();}end();});
+  });
+  [day,week,month].forEach(t=>{let n=t.rows.length+3;if(n>t.sh.getMaxRows())t.sh.insertRowsAfter(t.sh.getMaxRows(),n-t.sh.getMaxRows());});
+  blocks.forEach(x=>x.t.sh.getRange(x.row,x.col,x.values.length,x.values[0].length).setValues(x.values));SpreadsheetApp.flush();
+  blocks.forEach(x=>{let actual=x.t.sh.getRange(x.row,x.col,x.values.length,x.values[0].length).getValues();if(!actual.every((r,i)=>r.every((v,j)=>eq(v,x.values[i][j]))))throw Error('OZP_READBACK '+x.t.sh.getName());});
+  return {ok:true,closed_days:[...touched].filter(x=>x<today),current_day:touched.has(today),blocks:blocks.length,verified:true};
+}
+function ozLightPublish_(b,kind,action){
+  var p=ozLightParse_(b,kind),ss=SpreadsheetApp.openById(p.cfg.id);
+  if(ss.getId()!==p.cfg.id)throw Error('OZON_LIGHT_TARGET');
+  if(b.mode==='DRY_RUN')return{ok:true,action,mode:'DRY_RUN',store:p.cfg.name,target_id:p.cfg.id,source_rows:p.n,readback:false,sha256:p.digest};
+  if(b.mode!=='COMPACT_LIVE'||p.c!=='1')throw Error('OZON_LIGHT_MODE_REQUIRED');
+  return sellmonitorGithubWithOzonSummaryLock_(p.c,action,function(){
+    var readback=0;
+    p.tables.forEach(t=>{
+      var[name,head,incoming,keyWidth,statusCol]=t,sh=ss.getSheetByName(name);
+      if(!sh)sh=ss.insertSheet(name);
+      var key=r=>JSON.stringify(r.slice(0,keyWidth).map(String)),map=new Map();
+      if(sh.getLastRow()>0){
+        if(JSON.stringify(sh.getRange(1,1,1,head.length).getValues()[0])!==JSON.stringify(head))throw Error('OZON_LIGHT_SCHEMA');
+        if(sh.getLastRow()>1)sh.getRange(2,1,sh.getLastRow()-1,head.length).getValues().forEach(r=>{var k=key(r);if(map.has(k))throw Error('OZON_LIGHT_EXISTING_DUPLICATE');map.set(k,r);});
+      }
+      var incomingKeys=new Set(incoming.map(key));
+      map.forEach((r,k)=>{if(String(r[0])>=p.from&&String(r[0])<=p.to){if(Date.parse(r[r.length-1])>Date.parse(p.ts))throw Error('OZON_LIGHT_STALE');if(!incomingKeys.has(k)){r[statusCol]='ABSENT_IN_COMPLETE_EXPORT';r[r.length-1]=p.ts;}}});
+      incoming.forEach(r=>map.set(key(r),r));
+      var out=[head,...Array.from(map.values()).sort((a,b)=>key(a).localeCompare(key(b)))];
+      if(out.length>sh.getMaxRows())sh.insertRowsAfter(sh.getMaxRows(),out.length-sh.getMaxRows());
+      if(head.length>sh.getMaxColumns())sh.insertColumnsAfter(sh.getMaxColumns(),head.length-sh.getMaxColumns());
+      sh.getRange(1,1,out.length,head.length).setNumberFormat('@').setValues(out);SpreadsheetApp.flush();
+      var actual=sh.getRange(1,1,out.length,head.length).getValues();
+      if(JSON.stringify(actual.map(r=>r.map(String)))!==JSON.stringify(out.map(r=>r.map(String))))throw Error('OZON_LIGHT_READBACK');
+      readback+=out.length-1;
+    });
+    var projection=ozLightProject_(ss,p);
+    if(!projection||projection.verified!==true)throw Error('OZP_NOT_VERIFIED');
+    var item={store:p.cfg.name,target_id:p.cfg.id,ok:true,readback:true,sha256:p.digest,source_key:p.source,source_rows:p.n,source_min:p.from,source_max:p.to,daily_rows:p.tables[p.tables.length-1][2].length,sku_rows:kind==='orders'?p.tables[0][2].length:0,days:kind==='finance'?p.tables[0][2].length:0,accrual_rows:kind==='finance'?p.tables[0][2].reduce((s,r)=>s+r[6],0):0,archived_rows:0,daily_sha256:p.digest,readback_rows:readback,projection:projection};
+    return{ok:true,action,source_fallback_used:false,stores:[item]};
+  });
+}
