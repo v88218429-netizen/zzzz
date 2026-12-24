@@ -92,16 +92,16 @@ def test_runtime_continues_only_when_incomplete_sweep_makes_progress():
     runtime = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(runtime)
     previous = {"optimizer_sweep_progress": {
-        "ap": {"sweep_id": 4, "campaigns_seen": 8, "campaign_product_pairs_seen": 20, "complete": False},
+        "ap": {"sweep_id": 4, "campaigns_seen": 8, "campaign_product_pairs_seen": 20, "campaign_product_pairs_total": 24, "complete": False},
     }}
     advanced = {"optimizer_sweep_progress": {
-        "ap": {"sweep_id": 4, "campaigns_seen": 9, "campaign_product_pairs_seen": 24, "complete": False},
+        "ap": {"sweep_id": 4, "campaigns_seen": 9, "campaign_product_pairs_seen": 24, "campaign_product_pairs_total": 24, "complete": False},
     }}
     stalled = {"optimizer_sweep_progress": {
-        "ap": {"sweep_id": 4, "campaigns_seen": 8, "campaign_product_pairs_seen": 20, "complete": False},
+        "ap": {"sweep_id": 4, "campaigns_seen": 8, "campaign_product_pairs_seen": 20, "campaign_product_pairs_total": 24, "complete": False},
     }}
     complete = {"optimizer_sweep_progress": {
-        "ap": {"sweep_id": 4, "campaigns_seen": 9, "campaign_product_pairs_seen": 24, "complete": True},
+        "ap": {"sweep_id": 4, "campaigns_seen": 9, "campaign_product_pairs_seen": 24, "campaign_product_pairs_total": 24, "complete": True},
     }}
     assert runtime.should_continue_optimizer_sweep(previous, advanced)
     assert not runtime.should_continue_optimizer_sweep(previous, stalled)

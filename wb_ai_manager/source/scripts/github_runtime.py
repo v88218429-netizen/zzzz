@@ -75,6 +75,8 @@ def optimizer_sweep_progress(optimizer_state: dict[str, Any]) -> dict[str, dict[
         sweep = sweep if isinstance(sweep, dict) else {}
         progress[str(code)] = {
             "sweep_id": sweep.get("sweep_id"),
+            "catalog_complete": sweep.get("catalog_complete"),
+            "catalog_changed": sweep.get("catalog_changed"),
             "campaigns_seen": sweep.get("sweep_campaigns_seen", 0),
             "campaigns_total": sweep.get("sweep_campaigns_total", 0),
             "products_seen": sweep.get("sweep_products_seen", 0),
@@ -148,17 +150,25 @@ def should_continue_optimizer_sweep(
     current_health: dict[str, Any],
     continuation_depth: int = 0,
 ) -> bool:
-    """Continue an incomplete sweep on measurable cursor or coverage progress, within its budget."""
+    """Accelerate only a needed sweep with genuine pair coverage or new completion.
+
+    Economics/source acceptance remains separately blocked; no cursor motion or
+    new sweep ID is evidence of progress by itself. A catalog change waits for a
+    scheduled baseline unless another cabinet genuinely advances independently.
+    """
     current = current_health.get("optimizer_sweep_progress")
     if not isinstance(current, dict) or not current:
         return False
     previous = previous_health.get("optimizer_sweep_progress")
     previous = previous if isinstance(previous, dict) else {}
-    incomplete = any(
-        isinstance(row, dict) and row.get("complete") is not True
-        for row in current.values()
-    )
-    if not incomplete:
+    phase = current_health.get("acceptance_phase_checkpoint")
+    phase = phase if isinstance(phase, dict) and "sweep_pending_shops" in phase else None
+    pending = set(phase["sweep_pending_shops"]) if phase is not None else {
+        code for code, row in current.items()
+        if isinstance(row, dict) and row.get("complete") is not True
+    }
+    source_blocked = set(phase.get("source_blocked_shops") or []) if phase is not None else set()
+    if not pending or pending <= source_blocked:
         return False
     try:
         depth = max(0, int(continuation_depth))
@@ -167,27 +177,49 @@ def should_continue_optimizer_sweep(
     if depth >= optimizer_sweep_continuation_limit(current, continuation_depth=depth):
         return False
 
+    def coverage(row: dict[str, Any]) -> tuple[int, int] | None:
+        try:
+            seen = int(row["campaign_product_pairs_seen"])
+            total = int(row["campaign_product_pairs_total"])
+            return (seen, total) if 0 <= seen <= total else None
+        except (KeyError, TypeError, ValueError):
+            return None
+
     for code, row in current.items():
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or code in source_blocked:
+            continue
+        if (phase is not None and row.get("catalog_complete") is not True) or row.get("catalog_complete") is False or row.get("scan_error_count"):
             continue
         old = previous.get(code) if isinstance(previous.get(code), dict) else {}
+        new_pairs = coverage(row)
+        old_pairs = coverage(old)
+        if new_pairs is None:
+            continue
         if row.get("complete") is True:
-            if old.get("complete") is not True:
+            # Empty catalog may be a valid complete pass, but don't treat a
+            # previously complete checkpoint as a fresh completion repeatedly.
+            new_at, old_at = row.get("last_completed_at"), old.get("last_completed_at")
+            if new_pairs[0] == new_pairs[1] and row.get("catalog_complete") is True and (
+                (bool(new_at) and bool(old_at) and str(new_at) > str(old_at))
+                or (old.get("complete") is not True and bool(new_at) and new_at != old_at)
+            ):
                 return True
             continue
-        if not old and any(int(row.get(key) or 0) > 0 for key in (
-            "campaigns_seen", "products_seen", "campaign_product_pairs_seen"
-        )):
-            return True
-        if row.get("sweep_id") is not None and row.get("sweep_id") != old.get("sweep_id"):
-            return True
-        before = row.get("cursor_before")
-        after = row.get("cursor_after")
-        if after is not None and after != before and after != old.get("cursor_after"):
-            return True
-        for key in ("campaigns_seen", "products_seen", "campaign_product_pairs_seen"):
-            if int(row.get(key) or 0) > int(old.get(key) or 0):
+        if code not in pending or row.get("catalog_changed") is True:
+            continue
+        if not old:
+            if depth == 0 and row.get("catalog_complete") is True and new_pairs[0] > 0:
                 return True
+            continue
+        if old_pairs is None or new_pairs[1] != old_pairs[1]:
+            continue
+        # Older health snapshots did not carry catalog_complete/changed. In
+        # that case require the same sweep ID in addition to pair coverage.
+        known_unchanged = row.get("catalog_complete") is True and row.get("catalog_changed") is False
+        if not known_unchanged and row.get("sweep_id") != old.get("sweep_id"):
+            continue
+        if new_pairs[0] > old_pairs[0]:
+            return True
     return False
 
 
@@ -533,6 +565,8 @@ async def run() -> int:
             "decisions": decisions,
             "sweep": {
                 **cache["sweep"],
+                "catalog_complete": deep_scan.get("catalog_complete"),
+                "catalog_changed": deep_scan.get("catalog_changed"),
                 "sweep_complete": cache["sweep_complete"],
                 "last_completed_sweep": cache.get("last_completed_sweep"),
                 "sweep_campaigns_seen": deep_scan.get("sweep_campaigns_seen", 0),
@@ -692,6 +726,7 @@ async def run() -> int:
         "acceptance_ready": bool(acceptance.get("ready")),
         "acceptance_status": acceptance.get("status"),
         "acceptance_blockers": acceptance.get("blockers") or [],
+        "acceptance_phase_checkpoint": acceptance.get("phase_checkpoint") or {},
         "optional_data_warnings": acceptance.get("warnings") or [],
         "acceptance_economics": acceptance.get("economics") or {},
         "acceptance_query_facts": acceptance.get("query_facts") or {},
