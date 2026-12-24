@@ -1,0 +1,19 @@
+name: Sanych FBS tracked code registry inventory
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/fbs_sanych_registry_audit.py"
+      - ".github/workflows/fbs-sanych-registry-audit-ci.yml"
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 wb_worker/fbs_sanych_registry_audit.py --check
+      - run: python3 wb_worker/fbs_sanych_registry_audit.py
