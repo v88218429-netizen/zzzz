@@ -4169,11 +4169,33 @@ function sellmonitorGithubWriteWbTrafficDailyView_(prepared, runId, options) {
     reconciled:freshRows.filter(function(row){return row[12]==='ПОЛНЫЙ РАСЧЁТ';}).length,lite_tables:liteTables,dashboard:dashboard};
 }
 
+// AIR Light route: append new observed days only; never rewrite a historical date or old workbook.
+// Existing dates are corrected through the separately audited native publisher.
+function sellmonitorGithubAirLightTrafficAppend_(book,sheet,headers,rows,dayValue) {
+  if(book.getId()!=='1-j79hqo5cKfz72SVqWzgFTV4eJeaNH2W5RsPr1P4rNg')throw Error('WB_AIR_LIGHT_DESTINATION_MISMATCH');
+  var expected=headers.concat(['Состояние дня']), last=sheet.getLastRow();
+  if(last<1)throw Error('WB_AIR_LIGHT_HEADER_MISSING');
+  var actual=sheet.getRange(1,1,1,expected.length).getDisplayValues()[0];
+  if(JSON.stringify(actual.map(String))!==JSON.stringify(expected))throw Error('WB_AIR_LIGHT_HEADER_MISMATCH');
+  var prior=last>1?sheet.getRange(2,1,last-1,1).getValues():[],seen=Object.create(null),pending=[];
+  prior.forEach(function(r){var d=dayValue(r[0]);if(!d)return;if(seen[d])throw Error('WB_AIR_LIGHT_EXISTING_DUPLICATE');seen[d]=true;});
+  rows.forEach(function(r){var d=dayValue(r[0]);if(!/^\d{4}-\d{2}-\d{2}$/.test(d))throw Error('WB_AIR_LIGHT_DATE_INVALID');if(seen[d])return;seen[d]=true;
+    pending.push(r.concat(['Предварительно · покрытие проверить']));
+  });
+  if(!pending.length)return {ok:true,inserted:0,readback:true};
+  var first=last+1,need=last+pending.length;
+  if(need>sheet.getMaxRows())throw Error('WB_AIR_LIGHT_RESERVED_ROWS_EXHAUSTED');
+  sheet.getRange(first,1,pending.length,expected.length).setValues(pending);
+  SpreadsheetApp.flush();
+  var back=sheet.getRange(first,1,pending.length,expected.length).getValues();
+  pending.forEach(function(r,k){if(dayValue(back[k][0])!==dayValue(r[0]))throw Error('WB_AIR_LIGHT_DATE_READBACK');for(var n=1;n<expected.length;n++){var a=r[n],b=back[k][n];if(a==null)a='';if(b==null)b='';if(typeof a==='number'&&typeof b==='number'){if(Math.abs(a-b)>1e-8)throw Error('WB_AIR_LIGHT_NUMBER_READBACK');}else if(String(a)!==String(b))throw Error('WB_AIR_LIGHT_CELL_READBACK');}});
+  return {ok:true,inserted:pending.length,readback:true};
+}
 function sellmonitorGithubWriteWbTrafficLiteTables_(dailyRows, onlyStore) {
   var stores = {
     'Саныч':'1kdeQ-N80Ul0WvekuPxM1QS8FRz0I3g5eOpsgcK0g9Ls',
     'Хозяюшка':'1H_UpoQa0ZsY3hnnS6R4cM2xXiqezFRYa0ZDLhVYfZbQ',
-    'AIR':'1fc6fYdNojj02T597-T0pyCjpiWmhvAr45r1_jiyabIk'
+    'AIR':'1-j79hqo5cKfz72SVqWzgFTV4eJeaNH2W5RsPr1P4rNg'
   };
   var headers = ['Дата','Показы рекламы','Клики рекламы','Расход рекламы, ₽','Заказы рекламы',
     'Переходы в карточку','Добавления в корзину','Заказы воронки','Сумма заказов воронки, ₽',
@@ -4207,6 +4229,10 @@ function sellmonitorGithubWriteWbTrafficLiteTables_(dailyRows, onlyStore) {
         if (seen[key]) throw new Error('WB_TRAFFIC_LITE_DUPLICATE:' + key);
         seen[key]=true;
       });
+      if(name==='AIR') {
+        sellmonitorGithubAirLightTrafficAppend_(book,sheet,headers,rows,dayValue);
+        written.push(name); return;
+      }
       var last=sheet.getLastRow();
       var currentRows=last>1?sheet.getRange(2,1,last-1,headers.length).getValues():[];
       var currentByDate={};
@@ -4306,6 +4332,7 @@ function sellmonitorGithubWriteWbTrafficDashboards_(dailyRows, runId, onlyStore)
   var written = 0, missing = [], failed = [];
   Object.keys(stores).forEach(function(name) {
     if (onlyStore && name !== onlyStore) return;
+    if (name==='AIR') return; // Old AIR dashboard is archive-only; Light uses operative view.
     try {
       var ss = SpreadsheetApp.openById(stores[name]);
       var sheet = ss.getSheetByName('00_Дашборд');
@@ -7431,7 +7458,7 @@ var SMC_WB_INNER_SUMMARY_V1 = Object.freeze({
   registryId:'1E7HSGJgamzKZkdNdDNyp0f1iI2mLhhbpfi04-sOytBs',
   registrySheet:'Части',
   stores:{
-    air_wb:{name:'AIR',id:'1fc6fYdNojj02T597-T0pyCjpiWmhvAr45r1_jiyabIk'},
+    air_wb:{name:'AIR',id:'1-j79hqo5cKfz72SVqWzgFTV4eJeaNH2W5RsPr1P4rNg'},
     hozyayushka_wb:{name:'Хозяюшка',id:'1H_UpoQa0ZsY3hnnS6R4cM2xXiqezFRYa0ZDLhVYfZbQ'},
     sanych_wb:{name:'Саныч',id:'1kdeQ-N80Ul0WvekuPxM1QS8FRz0I3g5eOpsgcK0g9Ls'}
   },
@@ -7691,6 +7718,8 @@ function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(onlyStore,requestedPhas
   if(onlyStore&&storeKeys.indexOf(onlyStore)<0)throw new Error('WB_INNER_UNKNOWN_STORE:'+onlyStore);
   storeKeys.filter(function(shop){return !onlyStore||shop===onlyStore;}).forEach(function(shop){
     var cfg=SMC_WB_INNER_SUMMARY_V1.stores[shop];
+    // Legacy matrix writer starts at day column O; Light uses N and separate observed layers.
+    if(shop==='air_wb'){results.push({store:cfg.name,ok:false,error:'AIR_LEGACY_MATRIX_FROZEN_USE_LIGHT_PUBLISHER',phase:phase});return;}
     try{
       if(phase==='dashboard'){
         var dashboardSs=SpreadsheetApp.openById(cfg.id);
