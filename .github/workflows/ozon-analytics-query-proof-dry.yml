@@ -1,0 +1,45 @@
+name: Ozon product query free metrics proof
+on:
+  push:
+    branches:
+      - codex/ozon-analytics-proof-20261224
+    paths:
+      - .github/workflows/ozon-analytics-query-proof-dry.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Syntax only
+        run: python3 -c "import ast; ast.parse(open('ozon_compact_source/ozon_analytics_query_probe.py').read())"
+      - name: Exact seller DOM read only
+        working-directory: ozon_compact_source
+        env:
+          TARGET_CABINET: "1"
+          SELECTED_OZON_CLIENT: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
+          SELECTED_OZON_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
+          EXPECTED_CLIENT_SHA256: ${{ secrets.OZON_COMPACT_DOM_CLIENT_SHA256 }}
+        run: python3 ozon_analytics_query_probe.py
+  hz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Syntax only
+        run: python3 -c "import ast; ast.parse(open('ozon_compact_source/ozon_analytics_query_probe.py').read())"
+      - name: Exact seller HZ read only
+        working-directory: ozon_compact_source
+        env:
+          TARGET_CABINET: "2"
+          SELECTED_OZON_CLIENT: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID }}
+          SELECTED_OZON_KEY: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY }}
+          EXPECTED_CLIENT_SHA256: ${{ secrets.OZON_COMPACT_HZ_CLIENT_SHA256 }}
+        run: python3 ozon_analytics_query_probe.py
