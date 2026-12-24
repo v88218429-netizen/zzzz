@@ -21,20 +21,33 @@ def run(alias):
     if alias not in current.SHOPS: raise RuntimeError("WB_RECEIPT_ACCOUNT_SCOPE")
     token=os.environ.get(current.SHOPS[alias][1],"")
     if not token: raise RuntimeError("WB_RECEIPT_TOKEN_MISSING")
-    workflow=(Path(__file__).resolve().parents[1]/".github/workflows/wb-current-funnel-light.yml").read_text()
-    deployments=re.findall(r"^\s+WEBAPP_DEPLOYMENT_ID:\s*([A-Za-z0-9_-]+)\s*$",workflow,re.MULTILINE)
-    if len(deployments)!=1: raise RuntimeError("WB_RECEIPT_BRIDGE_CONFIG")
-    os.environ["WEBAPP_DEPLOYMENT_ID"]=deployments[0]
-    source=asyncio.run(current.collect(alias,token))
-    account=current.bridge_retry(alias,source,probe=True)
-    if account.get("probe") is not True or account.get("readback") is not False or account.get("matched",0)<=0:
-        raise RuntimeError("WB_RECEIPT_ACCOUNT_PROBE")
-    catalog={str(n) for n in source["catalog"]}
-    # Scope is verified current catalog, not native RNP SKU manifest. This is
-    # a proof only; unknown RNP coverage remains unclaimed until private relay.
-    identity={"known":catalog,"catalog":catalog,"scope_kind":"VERIFIED_CATALOG_ONLY",
-        "manifest_sha256":hashlib.sha256(json.dumps(sorted(catalog),separators=(",",":")).encode()).hexdigest(),
-        "matched":account["matched"]}
+    mode=os.environ.get("WB_RECEIPT_PROOF_MODE","native")
+    if mode not in {"native","digest"}:raise RuntimeError("WB_RECEIPT_MODE")
+    print("WB_RECEIPT_READ_ONLY_STAGE="+json.dumps({"account":alias,"stage":"CATALOG_START","mode":mode}),flush=True)
+    if mode=="digest":
+        async def catalog_only():
+            async with current.httpx.AsyncClient(timeout=current.httpx.Timeout(45,connect=15)) as client:
+                return await current.catalog_scope(client,token)
+        catalog={str(n) for n in asyncio.run(catalog_only())}
+        if not catalog:raise RuntimeError("WB_RECEIPT_CATALOG_EMPTY")
+        matched=None
+    else:
+        workflow=(Path(__file__).resolve().parents[1]/".github/workflows/wb-current-funnel-light.yml").read_text()
+        deployments=re.findall(r"^\s+WEBAPP_DEPLOYMENT_ID:\s*([A-Za-z0-9_-]+)\s*$",workflow,re.MULTILINE)
+        if len(deployments)!=1: raise RuntimeError("WB_RECEIPT_BRIDGE_CONFIG")
+        os.environ["WEBAPP_DEPLOYMENT_ID"]=deployments[0]
+        source=asyncio.run(current.collect(alias,token))
+        print("WB_RECEIPT_READ_ONLY_STAGE="+json.dumps({"account":alias,"stage":"NATIVE_ACCOUNT_PROBE_START"}),flush=True)
+        account=current.bridge_retry(alias,source,probe=True)
+        if account.get("probe") is not True or account.get("readback") is not False or account.get("matched",0)<=0:
+            raise RuntimeError("WB_RECEIPT_ACCOUNT_PROBE")
+        catalog={str(n) for n in source["catalog"]};matched=account["matched"]
+    digest=hashlib.sha256(json.dumps(sorted(catalog),separators=(",",":")).encode()).hexdigest()
+    gate="PENDING_PRIVATE_CATALOG_DIGEST_MATCH" if mode=="digest" else "NATIVE_ACCOUNT_PROBE_PASS"
+    print("WB_RECEIPT_CATALOG_DIGEST="+json.dumps({"account":alias,"catalog_count":len(catalog),"catalog_sha256":digest,
+        "observed_at":dt.datetime.now(dt.timezone.utc).isoformat(),"identity_gate":gate}),flush=True)
+    identity={"known":catalog,"catalog":catalog,"scope_kind":"CATALOG_ONLY_PROOF","manifest_sha256":digest,"matched":matched}
+    print("WB_RECEIPT_READ_ONLY_STAGE="+json.dumps({"account":alias,"stage":"ORDER_FEED_START"}),flush=True)
     start,end=receipt.window(dt.datetime.now(dt.timezone.utc))
     n=0
     def page(body):
@@ -49,8 +62,8 @@ def run(alias):
             raise RuntimeError("WB_RECEIPT_HTTP_"+str(ex.code)) from None
         except (urllib.error.URLError,OSError,TimeoutError,ValueError):
             raise RuntimeError("WB_RECEIPT_NETWORK_OR_JSON") from None
-    data=receipt.collect_pages(page,alias,start,end,identity)
-    print("WB_RECEIPT_READ_ONLY_PROOF="+json.dumps({"account":alias,"native_account_match":account["matched"],
+    data=receipt.collect_pages(page,alias,start,end,identity,page_observed=lambda value:print("WB_RECEIPT_PAGE_SCHEMA="+json.dumps({"account":alias,**value}),flush=True))
+    print("WB_RECEIPT_READ_ONLY_PROOF="+json.dumps({"account":alias,"native_account_match":matched,"identity_gate":gate,"catalog_sha256":digest,
         "verified_catalog":len(catalog),"complete":data["complete"],"pages":data["pages"],
         "source_rows":data["source_rows"],"linked_unique":data["linked_unique"],
         "unlinked_defects":data["unlinked_defects"],"receipt_count":data["receipt_count"],
