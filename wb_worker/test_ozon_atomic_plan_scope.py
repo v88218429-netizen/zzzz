@@ -86,10 +86,47 @@ class Guard(unittest.TestCase):
 
     def test_push_recovery_and_finance_fences(self):
         self.assertIn("contains(github.event.head_commit.message, '[ozon-atomic-plan-only]')",WF)
-        self.assertIn("!(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[ozon-atomic-plan-only]'))",WF)
-        self.assertIn('for cabinet, label, client_var, key_var in (stores if schema_probe_requested and not atomic_plan_only else []):',WF)
+        self.assertIn("!(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-atomic-plan-only]') || contains(github.event.workflow_run.head_commit.message, '[ozon-dom-atomic-once]')))",WF)
+        self.assertIn('for cabinet, label, client_var, key_var in (stores if schema_probe_requested and not atomic_plan_only and not atomic_once else []):',WF)
         self.assertLess(WF.index("Never enter normal orders or accrual publication."),WF.index('published = {}'))
         self.assertIn('cron: "13 * * * *"',WF);self.assertIn('cron: "43 * * * *"',WF)
+
+class ExactOnce(unittest.TestCase):
+    def setUp(self):
+        self.once=compile_node(select_if(main,'OZA_ONCE_SOURCE_SCOPE'))
+    def test_once_marker_only_trusted_dom_and_no_combining(self):
+        m="[ozon-dom-atomic-once]"
+        self.assertEqual(run_scope("ДОМ",DEPLOY_MESSAGE=m),{"run":"true","atomic_marker":"true","atomic_plan":"false","atomic_once":"true"})
+        self.assertEqual(run_scope("Хозяюшка",DEPLOY_MESSAGE=m)["run"],"false")
+        self.assertEqual(run_scope("ДОМ",DEPLOY_MESSAGE=m+" [ozon-atomic-plan-only]")["run"],"false")
+        for key,v in [("DEPLOY_EVENT","workflow_dispatch"),("DEPLOY_BRANCH","other"),("DEPLOY_HEAD_REPOSITORY","other/repo"),("DEPLOY_CONCLUSION","failure")]:
+            self.assertEqual(run_scope("ДОМ",DEPLOY_MESSAGE=m,**{key:v})["run"],"false")
+        self.assertIn("contains(github.event.head_commit.message, '[ozon-dom-atomic-once]')",WF)
+
+    def test_exact_once_commit_then_verify_only_never_commit_replay(self):
+        ns=dry_namespace();ns["atomic_once"]=True;ns["atomic_plan_only"]=False;ns["active_store_jobs"]=(("1","ДОМ"),)
+        ns["order_source_keys"]={"1":"ozon-orders-v3|cabinet=1|period=2026-12-23..2026-12-24|sha256="+"a"*64}
+        ns["COVERAGE_FROM"]="2026-12-23";ns["coverage_to"]="2026-12-24"
+        action="ozon_light_orders_atomic_dom_pilot_20261224"
+        proof={"ok":True,"action":action,"pilot_id":"DOM-ORDERS-20261224-ONCE-V1","cabinet":"1","verified":True,"protected_readback":True,"exact_witness":True}
+        for responses,expected,success in [([dict(proof,native_write=True)],["COMMIT_ONCE"],True),([{},dict(proof,native_write=False)],["COMMIT_ONCE","VERIFY_ONLY"],True),([{},{}],["COMMIT_ONCE","VERIFY_ONLY"],False)]:
+            calls=[]
+            def request(req,timeout):
+                data=json.loads(req.data);calls.append(data)
+                return contextlib.nullcontext(io.StringIO(json.dumps(responses[len(calls)-1])))
+            with patch.dict(os.environ,{"WEBHOOK_SECRET":"synthetic"},clear=True),patch.object(urllib.request,"urlopen",side_effect=request):
+                with self.assertRaises(SystemExit) as ex:exec(self.once,ns.copy())
+            self.assertEqual(ex.exception.code,0 if success else "OZA_ONCE_COMMIT_UNVERIFIED_NO_RETRY")
+            self.assertEqual([x["mode"] for x in calls],expected)
+            self.assertTrue(all(x["target_cabinet"]=="1" and x["source_key"]==ns["order_source_keys"]["1"] for x in calls))
+            if len(calls)==2:self.assertEqual({k:v for k,v in calls[0].items() if k!="mode"},{k:v for k,v in calls[1].items() if k!="mode"})
+
+    def test_integrated_prefix_cannot_include_apply_branch(self):
+        once=select_if(main,'OZA_ONCE_SOURCE_SCOPE')
+        self.assertGreater(main.body.index(once),main.body.index(plan_branch))
+        wrapper=(ROOT/"wb_worker/ozon_dom_atomic_plan_integrated.py").read_text()
+        self.assertIn('ATOMIC_ONCE="false"',wrapper)
+        self.assertIn('body=tree.body[:i+1]',wrapper)
 
 class OptionalSchemaDiagnostics(unittest.TestCase):
     def setUp(self):
@@ -99,7 +136,7 @@ class OptionalSchemaDiagnostics(unittest.TestCase):
 
     def test_exact_environment_fence(self):
         for atomic, requested, attempt, expected in [(False,"","0",False),(False,"false","0",False),(False,"true","0",True),(False,"true","1",False),(True,"true","0",False)]:
-            ns={"os":os,"atomic_plan_only":atomic}
+            ns={"os":os,"atomic_plan_only":atomic,"atomic_once":False}
             with patch.dict(os.environ,{"SCHEMA_PROBE_REQUEST":requested,"RESUME_ATTEMPT":attempt},clear=True):
                 exec(self.guard,ns)
             self.assertEqual(ns["schema_probe_requested"],expected)
@@ -108,7 +145,7 @@ class OptionalSchemaDiagnostics(unittest.TestCase):
 
     def test_actual_diagnostic_loops_skip_every_source_call_by_default(self):
         # Deliberately omit credentials and source function; any loop entry fails.
-        ns={"stores":[("1","DOM","SYNTH_CID","SYNTH_KEY")],"target_cabinet":"1","atomic_plan_only":False,"schema_probe_requested":False}
+        ns={"stores":[("1","DOM","SYNTH_CID","SYNTH_KEY")],"target_cabinet":"1","atomic_plan_only":False,"atomic_once":False,"schema_probe_requested":False}
         for loop in self.loops:
             exec(loop,ns)
 
@@ -121,7 +158,7 @@ class OptionalSchemaDiagnostics(unittest.TestCase):
                 return {"result":{"accruals":[],"last_id":""}}
             return {"result":{"data":[]}}
         ns={"stores":[("1","DOM","SYNTH_CID","SYNTH_KEY"),("2","OTHER","NO_SUCH_ID","NO_SUCH_KEY")],"target_cabinet":"1",
-            "atomic_plan_only":False,"schema_probe_requested":True,"finance_probe_day":"2026-10-31","api_context":{},"analytics_day":"2026-12-22",
+            "atomic_plan_only":False,"atomic_once":False,"schema_probe_requested":True,"finance_probe_day":"2026-10-31","api_context":{},"analytics_day":"2026-12-22",
             "analytics_metrics":["revenue","ordered_units"],"os":os,"json":json,"api_post":api_post}
         with patch.dict(os.environ,{"SYNTH_CID":"fake","SYNTH_KEY":"fake"},clear=True):
             for loop in self.loops: exec(loop,ns)
@@ -133,5 +170,6 @@ class OptionalSchemaDiagnostics(unittest.TestCase):
         self.assertIn('while day <= last_day:',WF)
         self.assertIn('api_post("/v3/posting/fbo/list", {',WF)
         self.assertIn('checkpoint("complete", target_store_name, "VERIFIED"',WF)
+
 
 if __name__=="__main__":unittest.main()

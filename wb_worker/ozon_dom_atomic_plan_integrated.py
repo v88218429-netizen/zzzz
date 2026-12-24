@@ -6,7 +6,7 @@ import ast,hashlib,os,re,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 WF=ROOT/".github/workflows/ozon-summary-orders-sync.yml"
-DIGEST="7a2d21067bb711bc9e1b39f7e5d5497741bbf780e9d03f14407cbca4a9be9551"
+DIGEST="75bb10bd436af5623a63f68b5ca30247806acdc173c6479288b84f40aca73f0e"
 def load_plan():
     text=WF.read_text()
     step=text.index("      - name: Fetch Ozon Seller API pages, publish and verify this cabinet")
@@ -34,7 +34,7 @@ def main():
     if len(ids)!=1:raise RuntimeError("ATOMIC_BRIDGE_CONFIG")
     if not all(os.environ.get(k) for k in ("WEBHOOK_SECRET","OZON_DOM_CLIENT_ID","OZON_DOM_API_KEY","GITHUB_OUTPUT","GITHUB_STEP_SUMMARY")):
         raise RuntimeError("ATOMIC_PRIVATE_CONFIG")
-    os.environ.update(WEBAPP_DEPLOYMENT_ID=ids[0],ATOMIC_PLAN_ONLY="true",TARGET_CABINET="1",TARGET_STORE="ДОМ",
+    os.environ.update(WEBAPP_DEPLOYMENT_ID=ids[0],ATOMIC_PLAN_ONLY="true",ATOMIC_ONCE="false",TARGET_CABINET="1",TARGET_STORE="ДОМ",
                       RESUME_STORE="ДОМ",RESUME_PHASE="source",RESUME_ATTEMPT="0",RESUME_SOURCE_KEY="")
     os.environ["SCHEMA_PROBE_REQUEST"]="false"
     os.environ.pop("OZON_HOZYAYUSHKA_CLIENT_ID",None);os.environ.pop("OZON_HOZYAYUSHKA_API_KEY",None)

@@ -12,7 +12,7 @@ const header=['Период','Уровень','SKU','Артикул продав
 function row(date,level,s,amount,qty,finance){let r=Array(29).fill('');r[0]=date;r[1]=level;r[2]=s;r[3]=s?'offer-'+s:'';r[5]='Item';r[7]=amount;r[8]=qty;r[9]=qty;r[10]=finance;r[21]=finance;r[26]='prior';return r;}
 function setup(count=2){
  class FixedDate extends Date {constructor(...a){super(...(a.length?a:[now]));}static now(){return new Date(now).getTime();}}
- const tabs=new Map(),calls={get:0,reads:0,updates:0,readbacks:0},rawOverride=new Map(),fault={mode:''};let nextId=101;
+ const props=new Map();const tabs=new Map(),calls={get:0,reads:0,updates:0,readbacks:0},rawOverride=new Map(),fault={mode:''};let nextId=101;
  function add(name,data,id=nextId++,rows=1000,cols=29,hidden=false){tabs.set(name,{id,name,rows,cols,hidden,data:data.map(r=>Array.from(r))});}
  function coords(range){let m=range.match(/^'([^']+)'!A1:[A-Z]+(\d+)$/);assert(m);return tabs.get(m[1]);}
  function byId(id){return Array.from(tabs.values()).find(t=>t.id===id);}
@@ -34,7 +34,7 @@ function setup(count=2){
   }
  };
  const context=vm.createContext({Date:FixedDate,Utilities:{formatDate:()=>to,newBlob:s=>({getBytes:()=>Buffer.from(s)})},sellmonitorGithubSha256Hex_:sha,
-  Sheets:{Spreadsheets:Native},sellmonitorGithubWithOzonSummaryLock_:(_c,_a,fn)=>fn()});
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v)})},Sheets:{Spreadsheets:Native},sellmonitorGithubWithOzonSummaryLock_:(_c,_a,fn)=>fn()});
  vm.runInContext(core+fast,context);
  let oldRec=[],newRec=[];
  for(let i=1;i<=count;i++){let id=1000+i;oldRec.push(sku(from,id,1,100),sku(to,id,1,100));newRec.push(sku(from,id,2,200),sku(to,id,2,250));}
@@ -46,7 +46,7 @@ function setup(count=2){
  add('Дни',ds);add('Недели',[[],[],header]);add('Месяцы',[[],[],header]);
  let current=payload(newRec);let pilot=b=>({...b,mode:'ATOMIC_PILOT',pilot_cabinet:'1'});
  const snapshot=()=>JSON.stringify(Array.from(tabs.values()).map(t=>[t.name,t.data]));
- return {context,tabs,calls,rawOverride,fault,current,pilot,snapshot,old21,old22};
+ return {context,tabs,calls,rawOverride,fault,current,pilot,snapshot,old21,old22,props};
 }
 test('dry planner has no write, bounded changed blocks, exact own scope',()=>{
  const x=setup(23),before=x.snapshot(),v=x.context.ozLightOrdersAtomicDry_(x.current);
@@ -102,4 +102,44 @@ test('existing source tag whitespace/order canonical, real unrelated flags retai
 });
 test('external change after plan is rejected before atomic write',()=>{
  let x=setup(2);x.fault.mode='external';assert.throws(()=>x.context.ozLightOrdersAtomicPilotCommit_(x.pilot(x.current)),/OZA_PREWRITE_CHANGED_VALUE/);assert.equal(x.calls.updates,0);assert.equal(x.tabs.get('Дни').data[6][8],1234);
+});
+
+const onceKey='OZA_DOM_ORDERS_ATOMIC_ONCE_20261224',onceAction='ozon_light_orders_atomic_dom_pilot_20261224',onceId='DOM-ORDERS-20261224-ONCE-V1';
+function arm(x,patch={}){x.props.set(onceKey,JSON.stringify({id:onceId,cabinet:'1',from,to,enabled:true,state:'ARMED',expected_prior_stamp:'2026-12-24T10:00:00Z',not_before:'2026-12-24T10:58:00Z',expires_at:'2026-12-24T11:10:00Z',...patch}));}
+function once(x,mode='COMMIT_ONCE',patch={}){return x.context.ozLightOrdersAtomicDomOnce_({...x.current,action:onceAction,pilot_id:onceId,mode,...patch});}
+test('exact once route absent disabled wrong cabinet date expiry or stale grant, no native write',()=>{
+ for(const g of [null,{enabled:false},{not_before:'2026-12-24T11:01:00Z'},{expires_at:'2026-12-24T10:59:00Z'},{cabinet:'2'},{from:'2026-12-22'}]){
+  const x=setup(2);if(g)arm(x,g);assert.equal(once(x).ok,false);assert.equal(x.calls.updates,0);assert.equal(x.calls.get,0);
+ }
+ const x=setup(2);arm(x);assert.equal(once(x,'COMMIT_ONCE',{target_cabinet:'2'}).error,'OZA_PILOT_SCOPE');assert.equal(x.calls.updates,0);
+});
+test('exact owner grant bound consumed before single atomic issue; protected literal/formula and readback proof',()=>{
+ const x=setup(2);arm(x);x.rawOverride.set('Дни|6|10','=1+1');let v=once(x);
+ assert.equal(v.ok,true);assert.equal(v.native_write,true);assert.equal(v.protected_readback,true);assert.equal(v.exact_witness,true);assert.equal(x.calls.updates,1);
+ let g=JSON.parse(x.props.get(onceKey));assert.equal(g.state,'VERIFIED');assert.equal(g.stamp,now);assert.equal(g.source,x.current.source_key);assert.equal(g.baseline.digest.length,64);assert(!JSON.stringify(g).includes('Item '));
+ assert.equal(once(x).ok,false);assert.equal(x.calls.updates,1);
+ let z=once(x,'VERIFY_ONLY');assert.equal(z.verified,true);assert.equal(z.native_write,false);assert.equal(x.calls.updates,1);
+});
+test('ambiguous atomic before issue consumes grant forever, verify-only cannot issue or claim',()=>{
+ const x=setup(2);arm(x);let before=x.snapshot();x.fault.mode='before';let v=once(x);assert.equal(v.ok,false);assert.equal(v.retry_write,false);
+ assert.equal(x.snapshot(),before);assert.equal(JSON.parse(x.props.get(onceKey)).state,'IN_FLIGHT');assert.equal(once(x).ok,false);
+ assert.equal(once(x,'VERIFY_ONLY').ok,false);assert.equal(x.calls.updates,1);
+});
+test('ambiguous after commit exact verify-only succeeds without second source or native write',()=>{
+ const x=setup(2);arm(x);x.fault.mode='after';assert.equal(once(x).ok,false);assert.equal(JSON.parse(x.props.get(onceKey)).state,'IN_FLIGHT');
+ let updated=x.snapshot();assert.equal(once(x).ok,false);let v=once(x,'VERIFY_ONLY');assert.equal(v.ok,true);assert.equal(v.native_write,false);assert.equal(v.protected_readback,true);assert.equal(x.snapshot(),updated);assert.equal(x.calls.updates,1);
+});
+test('protected historical or finance edit after ambiguous issue cannot be hidden by verified witness',()=>{
+ const x=setup(2);arm(x);x.fault.mode='after';assert.equal(once(x).ok,false);x.tabs.get('Дни').data[3][10]=123;
+ assert.equal(once(x,'VERIFY_ONLY').error,'OZA_PILOT_PROTECTED_MISMATCH');assert.equal(x.calls.updates,1);
+});
+test('ambiguous verify requires exact bound source stamp and key, private grant cannot rearm automatically',()=>{
+ const x=setup(2);arm(x);x.fault.mode='after';once(x);
+ let r=x.current.records.map(v=>({...v}));r[0].order_amount_minor+=1;
+ assert.equal(once(x,'VERIFY_ONLY',{...payload(r),action:onceAction,pilot_id:onceId,mode:'VERIFY_ONLY'}).error,'OZA_PILOT_GRANT');
+ assert.equal(once(x,'VERIFY_ONLY',{exported_at:'2026-12-24T11:00:01Z'}).error,'OZA_PILOT_GRANT');assert.equal(x.calls.updates,1);
+});
+
+test('grant prior current-day native stamp must exactly match prior verified snapshot',()=>{
+ const x=setup(2);arm(x,{expected_prior_stamp:'2026-12-24T10:00:01Z'});assert.equal(once(x).error,'OZA_PILOT_PRIOR_STAMP_CHANGED');assert.equal(x.calls.updates,0);assert.equal(JSON.parse(x.props.get(onceKey)).state,'ARMED');
 });

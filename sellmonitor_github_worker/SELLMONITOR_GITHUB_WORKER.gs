@@ -8797,6 +8797,7 @@ function doPost(e) {
     if (action === 'ozon_light_orders_freshness_probe') return sellmonitorGithubWebJson_(ozLightOrdersFreshnessProbe_(body));
     // Dry-only native plan; the atomic pilot writer is intentionally not exposed.
     if (action === 'ozon_light_orders_atomic_plan') return sellmonitorGithubWebJson_(ozLightOrdersAtomicDry_(body));
+    if (action === 'ozon_light_orders_atomic_dom_pilot_20261224') return sellmonitorGithubWebJson_(ozLightOrdersAtomicDomOnce_(body));
 
     if (action === 'health') {
       return sellmonitorGithubWebJson_({
@@ -11956,6 +11957,90 @@ function ozLightOrdersAtomicPilotCommit_(body){
     ozaReadback_(z,loaded);
     return {ok:true,verified:true,no_write:false,cabinet:p.c,source_rows:z.sourceRows,requests:z.requests.length,changed_cells:z.cells,changed_blocks:z.changedBlocks,native_preflight_ms:z.nativeReadMs,plan_ms:z.planMs};
   });
+}
+
+const OZA_DOM_ONCE=Object.freeze({
+  action:'ozon_light_orders_atomic_dom_pilot_20261224',
+  grantKey:'OZA_DOM_ORDERS_ATOMIC_ONCE_20261224',
+  id:'DOM-ORDERS-20261224-ONCE-V1',
+  from:'2026-12-23',to:'2026-12-24'
+});
+// Fingerprint all existing native raw values/formulas except the identical sparse
+// allowed changes. The baseline contains only dimensions, exact rectangles and
+// one digest; no raw business rows go into Script Properties or response logs.
+function ozaDomProtected_(loaded,baseline){
+  let base=baseline||{tables:[],excluded:[]},excluded=new Map();
+  if(!baseline)ozaFail_('PILOT_PROTECTED_BASELINE');
+  base.excluded.forEach(b=>{let [name,row,col,n,w]=b,t=excluded.get(name)||new Map();for(let i=row-1;i<row-1+n;i++){let cs=t.get(i)||new Set();for(let j=col-1;j<col-1+w;j++)cs.add(j);t.set(i,cs);}excluded.set(name,t);});
+  let fingerprint=[];
+  base.tables.forEach(e=>{let [name,n,w,expectedRows]=e,t=loaded.tables.get(name);if(!t||t.width!==w||t.raw.length<(n||0)||t.raw.length>expectedRows)ozaFail_('PILOT_PROTECTED_ROWS');
+    let bounds=excluded.get(name)||new Map();for(let i=0;i<n;i++){let skip=bounds.get(i)||new Set();let row=ozaPad_(t.raw[i],w);fingerprint.push([name,i,row.map((v,j)=>skip.has(j)?null:[typeof v,v])]);}
+  });
+  return sellmonitorGithubSha256Hex_(JSON.stringify(fingerprint));
+}
+function ozaDomBaseline_(loaded,plan){
+  let end=new Map(),excluded=plan.readBlocks.filter(b=>loaded.tables.has(b.name)).map(b=>[b.name,b.row,b.col,b.values.length,b.values[0].length]);
+  plan.readBlocks.forEach(b=>end.set(b.name,Math.max(end.get(b.name)||0,b.row-1+b.values.length)));
+  let tables=Array.from(loaded.tables.values()).map(t=>[t.name,t.raw.length,t.width,Math.max(t.raw.length,end.get(t.name)||0)]).sort((a,b)=>a[0].localeCompare(b[0]));
+  let base={tables:tables,excluded:excluded};base.digest=ozaDomProtected_(loaded,base);
+  if(JSON.stringify(base).length>6000)ozaFail_('PILOT_PROTECTED_CAP');
+  return base;
+}
+function ozaDomGrant_(props,body,p){
+  let g;try{g=JSON.parse(props.getProperty(OZA_DOM_ONCE.grantKey)||'null');}catch(e){ozaFail_('PILOT_GRANT');}
+  let mode=body.mode,now=Date.now(),stamp=Date.parse(p.ts),start=g&&Date.parse(g.not_before),end=g&&Date.parse(g.expires_at);
+  if(!g||g.id!==OZA_DOM_ONCE.id||g.cabinet!=='1'||g.from!==OZA_DOM_ONCE.from||g.to!==OZA_DOM_ONCE.to||g.enabled!==true||
+     !Number.isFinite(start)||!Number.isFinite(end)||end<=start||end-start>15*60000||now<start||stamp<start||stamp>end||stamp>now+1000||
+     typeof g.expected_prior_stamp!=='string'||!Number.isFinite(Date.parse(g.expected_prior_stamp))||Date.parse(g.expected_prior_stamp)>=stamp||
+     (mode==='COMMIT_ONCE'&&(now>end||now-stamp>3*60000||g.state!=='ARMED'))||
+     (mode==='VERIFY_ONLY'&&(now>end+10*60000||!['IN_FLIGHT','VERIFIED'].includes(g.state)||g.source!==p.source||g.stamp!==p.ts||!g.baseline)))ozaFail_('PILOT_GRANT');
+  return g;
+}
+function ozaDomVerified_(p,loaded,g,action){
+  let after=ozaOrdersPreflight_(p,loaded);
+  if(!after.witnessMatch||after.digest!==g.projection_digest)ozaFail_('PILOT_WITNESS_UNVERIFIED');
+  if(ozaDomProtected_(loaded,g.baseline)!==g.baseline.digest)ozaFail_('PILOT_PROTECTED_MISMATCH');
+  ozaReadback_(after,loaded);
+  return {ok:true,action:action,pilot_id:OZA_DOM_ONCE.id,cabinet:'1',verified:true,protected_readback:true,exact_witness:true,native_write:false,source_rows:after.sourceRows};
+}
+// Exact dated one-off route; no generic writer, no stored credentials, no
+// implicit enablement. Owner may revoke by setting enabled=false or deleting
+// the private grant. A consumed attempt cannot commit again even if ambiguous.
+function ozLightOrdersAtomicDomOnce_(body){
+  let action=OZA_DOM_ONCE.action,mode=body&&body.mode;
+  try{
+    if(!body||body.action!==action||body.pilot_id!==OZA_DOM_ONCE.id||!['COMMIT_ONCE','VERIFY_ONLY'].includes(mode)||body.target_cabinet!=='1'||body.coverage_from!==OZA_DOM_ONCE.from||body.coverage_to!==OZA_DOM_ONCE.to)ozaFail_('PILOT_SCOPE');
+    let p=ozLightParse_(body,'orders');if(p.c!=='1'||p.orderVersion!==3||p.cfg!==SMC_OZON_LIGHT_V1['1'])ozaFail_('PILOT_SCOPE');
+    let props=PropertiesService.getScriptProperties();
+    // Reject absent/disabled/expired grant before obtaining any writer lease.
+    ozaDomGrant_(props,body,p);
+    return sellmonitorGithubWithOzonSummaryLock_('1',action,function(){
+      let g=ozaDomGrant_(props,body,p);
+      let loaded=ozaLoad_(p);
+      if(mode==='VERIFY_ONLY'){
+        let v=ozaDomVerified_(p,loaded,g,action);
+        g.state='VERIFIED';props.setProperty(OZA_DOM_ONCE.grantKey,JSON.stringify(g));return v;
+      }
+      let prior=loaded.tables.get('API_Заказы_магазин').rows.slice(1).filter(r=>r[0]===OZA_DOM_ONCE.to);
+      if(prior.length!==1||prior[0][7]!==g.expected_prior_stamp||prior[0][6]!=='CURRENT')ozaFail_('PILOT_PRIOR_STAMP_CHANGED');
+      let z=ozaOrdersPreflight_(p,loaded);
+      if(z.witnessMatch||!z.requests.length)ozaFail_('PILOT_ALREADY_COMMITTED');
+      let baseline=ozaDomBaseline_(loaded,z);
+      ozaPrewrite_(z,loaded);
+      // Re-read private grant immediately before irreversible one-off issue.
+      // No automatic rearm. Source key+stamp+projection digest immutable after claim.
+      g=ozaDomGrant_(props,body,p);
+      g.state='IN_FLIGHT';g.source=p.source;g.stamp=p.ts;g.projection_digest=z.digest;g.baseline=baseline;
+      let encoded=JSON.stringify(g);if(Utilities.newBlob(encoded).getBytes().length>8500)ozaFail_('PILOT_GRANT_SIZE');
+      props.setProperty(OZA_DOM_ONCE.grantKey,encoded);
+      if(props.getProperty(OZA_DOM_ONCE.grantKey)!==encoded)ozaFail_('PILOT_GRANT_READBACK');
+      let started=Date.now();Sheets.Spreadsheets.batchUpdate({requests:z.requests},z.id);let atomicMs=Date.now()-started;
+      ozaReadback_(z,loaded);
+      let checked=ozaDomVerified_(p,ozaLoad_(p),g,action);
+      g.state='VERIFIED';props.setProperty(OZA_DOM_ONCE.grantKey,JSON.stringify(g));
+      return Object.assign(checked,{native_write:true,requests:z.requests.length,changed_blocks:z.changedBlocks,changed_cells:z.cells,native_preflight_ms:z.nativeReadMs,plan_ms:z.planMs,atomic_ms:atomicMs});
+    });
+  }catch(e){let code=String(e&&e.message||'');return {ok:false,action:action,error:/^OZA_[A-Z_]+$/.test(code)?code:'OZA_PILOT_AMBIGUOUS_OR_REJECTED',retry_write:false};}
 }
 // END OZON_LIGHT_ORDERS_ATOMIC_PLAN_V1
 // BEGIN OZON_SKU_ACCRUAL_PRIVATE_PROBE_V1
