@@ -8694,7 +8694,7 @@ function doPost(e) {
     if (action === 'hz_order_feed_private') return sellmonitorGithubWebJson_(hzOrderFeedPrivate_(body));
     if(action==='fbs_status_poll_candidates')return sellmonitorGithubWebJson_(fbsPollCandidates_(body));
     if(action==='fbs_status_poll_apply')return sellmonitorGithubWebJson_(fbsPollApply_(body));
-    if(['fbs_status_watchdog_probe','fbs_status_watchdog_status','fbs_status_watchdog_install'].includes(action))return sellmonitorGithubWebJson_(fbsWdDispatch_(action,body));
+    if(['fbs_status_watchdog_probe','fbs_status_watchdog_status','fbs_status_watchdog_install','fbs_status_capacity_probe'].includes(action))return sellmonitorGithubWebJson_(fbsWdDispatch_(action,body));
     if(action==='publish_ozon_receipt_cohort_aggregate'){if(body.mode!=='PROBE')throw Error('OZON_RC_PROBE_ONLY_RELEASE');return sellmonitorGithubWebJson_(ozRcPublish_(body));}
     if(action==='publish_ozon_sku_accrual'){if(body.mode!=='PROBE')throw Error('OZON_SKU_PROBE_ONLY_RELEASE');return sellmonitorGithubWebJson_(ozSkuAccrualProbe_(body));}
     // Authenticated Ozon ads route: only compact Light workbooks, no archive mutations.
@@ -9773,6 +9773,10 @@ function sellmonitorGithubFbsIngestBatchV1Core_(body, mark) {
       events.push([n,id,str(o.article,300),r.created,'',r.seller,'',r.wb,age+' мин',
         'СНИМОК СТАТУСА','Статус WB подтверждён при импорте из GitHub','GITHUB_WB_FBS']);
     });
+    // Legacy writes state before history; prove combined grid growth before
+    // the first mutation. A full history ledger must never cause a silent loss
+    // of status events after an otherwise successful state write.
+    fbsCapacityRequire_(client,spreadsheetId,insert.length,events.length,true);
     if(patch.length&&last>1){
       patch.sort(function(a,b){return a-b;});
       var segments=[],segmentStart=patch[0],segmentEnd=patch[0];
@@ -11175,7 +11179,45 @@ function fbsPollMeta_(body){
   var a=h[0]&&h[0].values&&h[0].values[0]||[],b=h[1]&&h[1].values&&h[1].values[0]||[];
   if(a[0]!=='ID заказа'||a[1]!=='Дата заказа'||a[4]!=='Статус продавца'||a[5]!=='Статус WB'||a[6]!=='Статус по-русски'||a[7]!=='Артикул продавца'||a[21]!=='Последнее изменение'||a[22]!=='Последняя проверка'||
      JSON.stringify(b)!==JSON.stringify(['Время фиксации','ID заказа','Артикул продавца','Дата заказа','Старый supplierStatus','Новый supplierStatus','Старый wbStatus','Новый wbStatus','Возраст заказа','Тип события','Описание','Источник']))throw Error('FBS_POLL_SCHEMA');
-  return {client,id,orders,history};
+  return {client,id,orders,history,capacity_state:client==='SANYCH'?fbsCapacityFromMeta_(client,id,m):null};
+}
+// Conservative existing Sanych workbook capacity. Do not rely on provider
+// marketing about larger new books. Scope only the operational canonical ID.
+// No trim/delete, no history diversion, no status change without room for all.
+const FBS_CAPACITY_CELL_LIMIT_V1=10000000;
+const FBS_CAPACITY_INGEST_RESERVE_V1=10000;
+function fbsCapacityPlan_(state,newOrders,events,reserve,legacyInsert){
+  var ints=[state.allocated,state.orderRows,state.orderCols,state.orderLast,state.historyRows,state.historyCols,state.historyLast,newOrders,events,reserve];
+  if(!ints.every(x=>Number.isSafeInteger(x)&&x>=0)||state.orderCols<23||state.historyCols<12||state.orderLast>state.orderRows||state.historyLast>state.historyRows)throw Error('FBS_POLL_GRID_SCHEMA');
+  var historyTail=legacyInsert?0:state.historyRows-state.historyLast,orderTail=state.orderRows-state.orderLast;
+  var orderGrowth=Math.max(0,newOrders-orderTail)*state.orderCols,historyGrowth=Math.max(0,events-historyTail)*state.historyCols;
+  var headroom=Math.max(0,FBS_CAPACITY_CELL_LIMIT_V1-state.allocated),available=Math.max(0,headroom-reserve-orderGrowth);
+  var maxEvents=historyTail+Math.floor(available/state.historyCols);
+  var projected=state.allocated+orderGrowth+historyGrowth;
+  // No expansion if cap exceeded; writes to already allocated cells may continue.
+  return {headroom,orderTail,historyTail,orderGrowth,historyGrowth,projected,maxEvents,
+    allowed:orderGrowth+historyGrowth===0||projected+reserve<=FBS_CAPACITY_CELL_LIMIT_V1};
+}
+function fbsCapacityFromMeta_(client,id,m){
+  if(client!=='SANYCH'||id!==FBS_STATUS_POLL_BOOKS.SANYCH||m.spreadsheetId!==id||m.properties.timeZone!=='Europe/Moscow')throw Error('FBS_POLL_GRID_SCOPE');
+  var sheets=(m.sheets||[]).map(x=>x.properties),orders=sheets.find(x=>x.title==='📦 FBS Заказы'),history=sheets.find(x=>x.title==='🕘 История статусов');
+  if(!orders||!history)throw Error('FBS_POLL_GRID_SCHEMA');
+  var allocated=sheets.reduce((n,x)=>n+Number(x.gridProperties.rowCount)*Number(x.gridProperties.columnCount),0);
+  // No SpreadsheetApp.openById on the near-10m workbook, no unbounded scan.
+  // Assume every allocated tail row is occupied unless separately proven.
+  // This overestimates possible growth, never understates it.
+  return {allocated,orderRows:orders.gridProperties.rowCount,orderCols:orders.gridProperties.columnCount,orderLast:orders.gridProperties.rowCount,
+    historyRows:history.gridProperties.rowCount,historyCols:history.gridProperties.columnCount,historyLast:history.gridProperties.rowCount,tail_proof:'CONSERVATIVE_FULL_GRID'};
+}
+function fbsCapacityRead_(client,id){
+  var m=Sheets.Spreadsheets.get(id,{fields:'spreadsheetId,properties(timeZone),sheets(properties(title,gridProperties))'});
+  return fbsCapacityFromMeta_(client,id,m);
+}
+function fbsCapacityRequire_(client,id,newOrders,events,legacyInsert){
+  if(client!=='SANYCH'||id!==FBS_STATUS_POLL_BOOKS.SANYCH||(!events&&!newOrders))return null;
+  var cap=fbsCapacityPlan_(fbsCapacityRead_(client,id),newOrders,events,0,legacyInsert);
+  if(!cap.allowed)throw Error('FBS_POLL_GRID_CAPACITY');
+  return cap;
 }
 function fbsPollCandidates_(b){
   var p=fbsPollMeta_(b),start=Number(b.start_row||2),size=Number(b.page_rows||3000),staleHours=Number(b.stale_hours===undefined?1:b.stale_hours),now=Date.now();
@@ -11247,6 +11289,7 @@ function fbsPollApply_(b){
       else requests.push(cells(x.row,23,[x.serial]));
     });
     if(plan.events.length)requests.push({appendCells:{sheetId:p.history.sheetId,rows:plan.events.map(r=>({values:r.map((x,i)=>{var c=val(x);if(i===0||i===3)c.userEnteredFormat={numberFormat:{type:'DATE_TIME',pattern:'dd.MM.yyyy HH:mm:ss'}};return c;})})),fields:'userEnteredValue,userEnteredFormat.numberFormat'}});
+    fbsCapacityRequire_(p.client,p.id,0,plan.events.length,false);
     if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},p.id);
     // Atomic state+history update. Replaying same observedAt cannot duplicate a
     // transition; unchanged observations update W, never V or manual fields.
@@ -11263,6 +11306,84 @@ function fbsPollApply_(b){
   }
 }
 // END FBS_STATUS_ONLY_POLL_V1
+// BEGIN FBS_STATUS_WAL_PLAN_V1
+// Future Sanych-only monthly continuation. No dispatch, trigger, mutation or
+// cutover is enabled in this branch. Canonical state must only follow exact
+// durable external WAL readback, never a successful append response alone.
+const FBS_WAL_SCHEMA_V1='FBS_STATUS_LEDGER_WAL_V1';
+const FBS_WAL_HEADERS_V1={
+ 'Манифест':['schema','client','month','canonical_source_book','purpose','timezone','native_after_wal_readback'],
+ '🕘 История статусов':['Время фиксации','ID заказа','Артикул продавца','Дата заказа','Старый supplierStatus','Новый supplierStatus','Старый wbStatus','Новый wbStatus','Возраст заказа','Тип события','Описание','Источник','Ключ события','Кабинет','Наблюдение UTC','W до','V до','Строка при наблюдении','Хеш ожидаемого состояния','Хеш события','WAL batch','Подготовлено UTC'],
+ 'WAL_Подтверждения':['Ключ события','Кабинет','WAL batch','Статус','Проверено UTC','W факт','V факт','Хеш состояния','Причина','Источник'],
+ 'WAL_Пакеты':['WAL batch','Кабинет','Наблюдение UTC','Событий','Состояний','План SHA256','Подготовлено UTC','Статус','Проверено UTC','Причина']
+};
+function fbsWalNeed_(v,code){if(!v)throw Error('FBS_WAL_'+code);}
+function fbsWalHash_(v){return sellmonitorGithubSha256Hex_(JSON.stringify(v));}
+function fbsWalNativeScalar_(v){return typeof v==='number'&&isFinite(v)?v:String(v??'');}
+function fbsWalNativeState_(r){
+  return [String(r[0]||''),fbsWalNativeScalar_(r[1]),String(r[4]||''),String(r[5]||''),fbsWalNativeScalar_(r[21]),fbsWalNativeScalar_(r[22])];
+}
+function fbsWalEventKey_(id,stamp,seller,wb){return fbsWalHash_(['SANYCH',id,stamp,seller,wb]);}
+function fbsWalEventDigest_(row){return fbsWalHash_([row.slice(0,12),row[12],row[13],row[14],row[15],row[16],row[18]]);}
+function fbsWalPlan_(observations,native,now){
+  // Existing plan enforces exact order ID/current state, terminal rule, valid
+  // source observation time, and no fabricated event for unchanged status.
+  var p=fbsPollPlan_(observations,native,now),byId=new Map(observations.map(o=>[String(o.id),o])),changed=new Map(p.patch.filter(x=>x.changed).map(x=>[x.id,x]));
+  var prepared=new Date(now).toISOString(),rows=p.events.map(e=>{
+    var id=String(e[1]),o=byId.get(id),x=changed.get(id),old=native[x.row],stamp=new Date(Date.parse(o.observedAt)).toISOString();
+    var key=fbsWalEventKey_(id,stamp,x.seller,x.wb),previous=fbsWalHash_(fbsWalNativeState_(old));
+    var r=[...e,key,'SANYCH',stamp,fbsWalNativeScalar_(old[22]),fbsWalNativeScalar_(old[21]),x.row,previous,'','',''];
+    r[19]=fbsWalEventDigest_(r);return r;
+  });
+  var batchId=fbsWalHash_(['SANYCH',rows.map(r=>r[19]).sort()]);
+  rows.forEach(r=>{r[20]=batchId;r[21]=prepared;});
+  var planDigest=fbsWalHash_([batchId,rows.map(r=>[r[12],r[19]]),p.patch.map(x=>[x.id,x.serial,x.seller,x.wb,x.changed])]);
+  return {batchId,planDigest,rows,patch:p.patch,control:[batchId,'SANYCH',prepared,rows.length,p.patch.length,planDigest,prepared,'PREPARED','','']};
+}
+function fbsWalVerifyEvent_(e){
+  fbsWalNeed_(Array.isArray(e)&&e.length===22&&e[13]==='SANYCH'&&/^\d{6,20}$/.test(String(e[1]))&&e[11]==='WB_STATUS_API_OBSERVED'
+    &&e[12]===fbsWalEventKey_(String(e[1]),e[14],e[5],e[7])&&e[19]===fbsWalEventDigest_(e)
+    &&typeof e[0]==='number'&&Math.abs(e[0]-fbsPollSerial_(e[14]))<1e-8&&isFinite(Date.parse(e[14]))
+    &&/^[a-f0-9]{64}$/.test(e[18])&&/^[a-f0-9]{64}$/.test(e[20]),'EVENT_DIGEST');
+  return e;
+}
+function fbsWalRecovery_(event,current,now){
+  var e=fbsWalVerifyEvent_(event),stamp=e[0];
+  if(!current||String(current[0]||'')!==String(e[1]))return {action:'BLOCKED',reason:'CANONICAL_ID_MISSING_OR_AMBIGUOUS'};
+  var w=current[22],v=current[21],same=(a,b)=>typeof a==='number'&&typeof b==='number'&&Math.abs(a-b)<1e-8;
+  if(typeof w==='number'&&w>stamp+1e-8)return {action:'SUPERSEDED',reason:'NEWER_NATIVE_OBSERVATION'};
+  if(same(w,stamp)){
+    if(String(current[4]||'')===e[5]&&String(current[5]||'')===e[7]&&same(v,stamp))return {action:'COMMITTED',reason:'EXACT_NATIVE_READBACK'};
+    return {action:'BLOCKED',reason:'SAME_STAMP_STATE_MISMATCH'};
+  }
+  if(fbsWalHash_(fbsWalNativeState_(current))!==e[18])return {action:'BLOCKED',reason:'PREDECESSOR_CHANGED'};
+  if(now-Date.parse(e[14])>60*60000||Date.parse(e[14])>now+5*60000)return {action:'REOBSERVE_REQUIRED',reason:'STALE_WAL_OBSERVATION'};
+  return {action:'APPLY_PENDING',reason:'EXACT_PREDECESSOR_AND_FRESH_OBSERVATION',expectedState:[e[5],e[7],stamp,stamp]};
+}
+function fbsWalVerifyReadback_(wanted,actual){
+  var map=new Map();
+  actual.forEach(raw=>{var r=fbsWalVerifyEvent_(raw);fbsWalNeed_(!map.has(r[12]),'DUPLICATE_NATIVE_KEY');map.set(r[12],r);});
+  wanted.forEach(raw=>{var r=fbsWalVerifyEvent_(raw),got=map.get(r[12]);fbsWalNeed_(got&&got[19]===r[19]&&JSON.stringify(got.slice(0,17))===JSON.stringify(r.slice(0,17))&&got[18]===r[18],'NATIVE_WAL_READBACK');});
+  return true;
+}
+function fbsWalNativeTargetProbe_(client,month){
+  fbsWalNeed_(client==='SANYCH'&&/^\d{4}-\d{2}$/.test(month),'SCOPE');
+  var key='FBS_STATUS_WAL_SANYCH_'+month.replace('-','')+'_BOOK_ID',id=String(PropertiesService.getScriptProperties().getProperty(key)||'');
+  var canonical=FBS_STATUS_POLL_BOOKS.SANYCH;
+  fbsWalNeed_(/^[A-Za-z0-9_-]{30,}$/.test(id)&&id!==canonical&&!Object.values(FBS_STATUS_POLL_BOOKS).includes(id),'PRIVATE_REGISTRY');
+  var m=Sheets.Spreadsheets.get(id,{fields:'spreadsheetId,properties(title),sheets(properties(title,gridProperties))'}),names=Object.keys(FBS_WAL_HEADERS_V1);
+  fbsWalNeed_(m.spreadsheetId===id&&m.properties.title==='WB FBS — Саныч — приватное продолжение истории · '+month,'PRIVATE_TARGET');
+  var tabs=new Map((m.sheets||[]).map(x=>[x.properties.title,x.properties]));
+  fbsWalNeed_(tabs.size===names.length&&names.every(n=>tabs.has(n)),'PRIVATE_TABS');
+  var ranges=names.map(n=>"'"+n+"'!A1:"+String.fromCharCode(64+FBS_WAL_HEADERS_V1[n].length)+(n==='Манифест'?2:1));
+  var got=Sheets.Spreadsheets.Values.batchGet(id,{ranges,valueRenderOption:'UNFORMATTED_VALUE'}).valueRanges||[];
+  fbsWalNeed_(got.length===names.length,'PRIVATE_READBACK');
+  names.forEach((n,i)=>fbsWalNeed_(JSON.stringify(got[i].values?.[0])===JSON.stringify(FBS_WAL_HEADERS_V1[n]),'PRIVATE_SCHEMA'));
+  fbsWalNeed_(JSON.stringify(got[0].values[1])===JSON.stringify([FBS_WAL_SCHEMA_V1,client,month,canonical,'private_observed_status_continuation','Europe/Moscow',true]),'PRIVATE_MANIFEST');
+  return {ok:true,client,month,private_target_verified:true,native_writes:0};
+}
+// END FBS_STATUS_WAL_PLAN_V1
+
 
 // BEGIN HZ_ORDER_FEED_PRIVATE_V1
 function hzOrderFeedManifest_(body){
@@ -11416,7 +11537,7 @@ function fbsWdScan_(cfg,start,pageLimit,limit,staleHours,started){
     // but do not prevent the remainder of the queue from receiving attention.
     cursor=next===null?2:next;
   }
-  return {candidates:selected,next:cursor,pages:pages,scanned:scanned,duplicates:duplicates.size};
+  return {candidates:selected,next:cursor,pages:pages,scanned:scanned,duplicates:duplicates.size,capacity_state:p.capacity_state};
 }
 function fbsWdParse_(rows,response,observedAt){
   if(!response||!Array.isArray(response.orders)||response.orders.length>rows.length)throw Error('FBS_WATCHDOG_SOURCE_SCHEMA');
@@ -11475,6 +11596,15 @@ function fbsWdSafe_(e){
 function fbsWdRecord_(cfg,props,status,values){
   var result={status:status,observed_at:new Date().toISOString(),scanned:Number(values&&values.scanned||0),selected:Number(values&&values.selected||0),
     checked:Number(values&&values.checked||0),changed:Number(values&&values.changed||0),missing:Number(values&&values.missing||0)};
+  if(values&&Number.isSafeInteger(values.grid_headroom)){
+    result.grid_headroom=values.grid_headroom;result.capacity_max_events=values.capacity_max_events;
+    result.capacity_ingest_reserve=FBS_CAPACITY_INGEST_RESERVE_V1;
+    result.grid_capacity_warning=values.grid_headroom<=50000;
+    result.capacity_paused=status==='FBS_WATCHDOG_GRID_CAPACITY';result.capacity_limited=!!values.capacity_limited;
+    props.setProperty(fbsWdKey_(cfg,'LAST_CAPACITY'),JSON.stringify({checked_at:result.observed_at,grid_headroom:result.grid_headroom,
+      reserve_cells:result.capacity_ingest_reserve,max_events:result.capacity_max_events,warning:result.grid_capacity_warning,paused:result.capacity_paused,limited:result.capacity_limited}));
+  }
+  if(status==='READBACK_PASS'&&result.checked>0)props.setProperty(fbsWdKey_(cfg,'LAST_FULL_VERIFIED'),JSON.stringify(result));
   props.setProperty(fbsWdKey_(cfg,'LAST'),JSON.stringify(result));return result;
 }
 function fbsWdRun_(client){
@@ -11490,6 +11620,15 @@ function fbsWdRun_(client){
     stats.scanned=scan.scanned;stats.selected=scan.candidates.length;
     if(!scan.candidates.length){props.setProperty(fbsWdKey_(cfg,'CURSOR'),String(scan.next));return fbsWdRecord_(cfg,props,'NO_STALE_CANDIDATES_IN_PAGE',stats);}
     if(fbsWdActive_(props,'GITHUB_FBS_INGEST_LEASE_'+cfg.client))return fbsWdRecord_(cfg,props,'SKIPPED_ACTIVE_INGEST',stats);
+    if(cfg.client==='SANYCH'){
+      var cap=fbsCapacityPlan_(scan.capacity_state,0,scan.candidates.length,FBS_CAPACITY_INGEST_RESERVE_V1,false);
+      stats.grid_headroom=cap.headroom;stats.capacity_max_events=cap.maxEvents;
+      // Worst case every observed order changes status; reserve room for
+      // order ingestion. Do not ask WB for observations we cannot persist.
+      if(cap.maxEvents<=0)return fbsWdRecord_(cfg,props,'FBS_WATCHDOG_GRID_CAPACITY',stats);
+      if(cap.maxEvents<scan.candidates.length){stats.capacity_limited=true;scan.candidates=scan.candidates.slice(0,cap.maxEvents);}
+      stats.selected=scan.candidates.length;
+    }
     var observed=fbsWdObserve_(cfg,scan.candidates,started);stats.missing=observed.missing;
     if(observed.observations.length){
       if(Date.now()-started>240000)throw Error('FBS_WATCHDOG_APPLY_TIMEOUT');
@@ -11498,7 +11637,8 @@ function fbsWdRun_(client){
       if(applied.state_readback!==true||applied.history_readback!==true||applied.received!==observed.observations.length)throw Error('FBS_WATCHDOG_READBACK');
       stats.checked=applied.checked;stats.changed=applied.changed;
     }
-    props.setProperty(fbsWdKey_(cfg,'CURSOR'),String(scan.next));
+    // A capacity-limited batch must not abandon the unsent candidates on this page.
+    if(!stats.capacity_limited)props.setProperty(fbsWdKey_(cfg,'CURSOR'),String(scan.next));
     return fbsWdRecord_(cfg,props,observed.missing?'PARTIAL_SOURCE':'READBACK_PASS',stats);
   }catch(e){return fbsWdRecord_(cfg,props,fbsWdSafe_(e),stats);}
   finally{try{fbsWdRelease_(cfg,props,lease);}catch(e){}}
@@ -11508,10 +11648,11 @@ function fbsStatusWatchdogAir_(){return fbsWdRun_('AIR');}
 function fbsStatusWatchdogHozy_(){return fbsWdRun_('HOZYAYUSHKA');}
 function fbsWdTriggers_(cfg){return ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===cfg.handler);}
 function fbsWdStatus_(cfg){
-  var props=PropertiesService.getScriptProperties(),last;
-  try{last=JSON.parse(props.getProperty(fbsWdKey_(cfg,'LAST'))||'null');}catch(e){last=null;}
+  var props=PropertiesService.getScriptProperties(),last,verified,capacity;
+  function read(suffix){try{return JSON.parse(props.getProperty(fbsWdKey_(cfg,suffix))||'null');}catch(e){return null;}}
+  last=read('LAST');verified=read('LAST_FULL_VERIFIED');capacity=read('LAST_CAPACITY');
   return {ok:true,action:'fbs_status_watchdog_status',client:cfg.client,trigger_count:fbsWdTriggers_(cfg).length,
-    enabled:props.getProperty(fbsWdKey_(cfg,'ENABLED'))==='1',last:last};
+    enabled:props.getProperty(fbsWdKey_(cfg,'ENABLED'))==='1',last:last,last_full_verified:verified,capacity:capacity};
 }
 function fbsWdInstall_(cfg,b){
   if(b.confirm!=='FBS_STATUS_WATCHDOG_V1')throw Error('FBS_WATCHDOG_CONFIRM');
@@ -11528,8 +11669,21 @@ function fbsWdInstall_(cfg,b){
     return {ok:true,action:'fbs_status_watchdog_install',client:cfg.client,trigger_count:1,interval_minutes:15,stale_minutes:45};
   }finally{lock.releaseLock();}
 }
+function fbsWdCapacityProbe_(cfg){
+  if(cfg.client!=='SANYCH')throw Error('FBS_WATCHDOG_CAPACITY_SCOPE');
+  var state=fbsCapacityRead_(cfg.client,FBS_STATUS_POLL_BOOKS.SANYCH),cap=fbsCapacityPlan_(state,0,200,FBS_CAPACITY_INGEST_RESERVE_V1,false),status=fbsWdStatus_(cfg);
+  // Read-only metadata+trigger/property proof: no WB request, no SpreadsheetApp
+  // open, no action that writes state/history/lease/cursor or installs timers.
+  return {ok:true,action:'fbs_status_capacity_probe',client:cfg.client,native_writes:0,source_requests:0,
+    allocated_cells:state.allocated,headroom:cap.headroom,order_rows:state.orderRows,order_columns:state.orderCols,
+    history_rows:state.historyRows,history_columns:state.historyCols,tail_proof:state.tail_proof,
+    reserve_cells:FBS_CAPACITY_INGEST_RESERVE_V1,max_events:cap.maxEvents,warning:cap.headroom<=50000,
+    trigger_count:status.trigger_count,enabled:status.enabled,last_status:status.last?status.last.status:null,
+    last_observed_at:status.last?status.last.observed_at:null};
+}
 function fbsWdDispatch_(action,b){
   var cfg=fbsWdConfig_(b.client);
+  if(action==='fbs_status_capacity_probe')return fbsWdCapacityProbe_(cfg);
   if(action==='fbs_status_watchdog_probe')return fbsWdProbe_(cfg);
   if(action==='fbs_status_watchdog_status')return fbsWdStatus_(cfg);
   if(action==='fbs_status_watchdog_install')return fbsWdInstall_(cfg,b);
