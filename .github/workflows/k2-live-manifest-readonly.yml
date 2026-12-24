@@ -13,6 +13,8 @@ jobs:
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Synthetic manifest tests without secrets
         run: python3 wb_os/tools/test_k2_readonly_manifest.py
   manifest:
@@ -24,15 +26,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - name: Read-only project pull and manifest comparison
         shell: bash
         env:
+          REVIEWED_PARENT: ${{ github.event.before }}
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
         run: |
           set -euo pipefail
+          if [ "$(git rev-parse HEAD^)" != "$REVIEWED_PARENT" ] || ! git diff --quiet HEAD^ HEAD; then
+            echo "PROOF_REFUSED_NONEMPTY_OR_NONLINEAR_MARKER"
+            exit 2
+          fi
           umask 077
           WORK="$(mktemp -d)"
           trap 'rm -rf "$WORK"' EXIT
@@ -62,10 +70,12 @@ jobs:
             exit 2
           fi
           # Never publish clasp stdout/stderr, live source, filenames, auth or artifacts.
-          if ! (cd "$WORK/live" && npx --yes @google/clasp pull) >"$WORK/clasp.log" 2>&1; then
+          if ! (cd "$WORK/live" && npx --yes @google/clasp@3.4.1 pull) >"$WORK/clasp.log" 2>&1; then
             echo "PROOF_REFUSED_READ_ONLY_PULL"
             exit 2
           fi
           python3 "$REPO/wb_os/tools/k2_readonly_manifest.py" \
             --root "$WORK/live" --baseline "$WORK/baseline.gs" \
-            --candidate "$REPO/wb_os/apps_script/K2_EVOLUTION_ENGINE.gs"
+            --candidate "$REPO/wb_os/apps_script/K2_EVOLUTION_ENGINE.gs" \
+            --expected-baseline ff0862ff1218402b24e3edf081e4dc1f15d9055ccb51e2e0e846349619519831 \
+            --expected-candidate 364f3497ed42086e811b217bb8fe80f8463298d13a55a209d3925396b4bd1363
