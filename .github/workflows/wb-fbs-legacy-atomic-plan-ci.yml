@@ -9,6 +9,8 @@ on:
       - "sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
       - "wb_worker/sanych_fbs_recovery.py"
       - "wb_worker/test_sanych_fbs_atomic_canary.py"
+      - "wb_worker/fbs_legacy_atomic_admin_probe.py"
+      - ".github/workflows/wb-fbs-legacy-atomic-admin-proof.yml"
       - ".github/workflows/wb-fbs-sanych-targeted-recovery.yml"
       - ".github/workflows/wb-fbs-legacy-atomic-plan-ci.yml"
 permissions:
@@ -28,3 +30,4 @@ jobs:
       - run: node --test sellmonitor_github_worker/fbs_legacy_atomic_plan.test.cjs sellmonitor_github_worker/fbs_legacy_atomic_canary.test.cjs
       - run: python3 -m py_compile wb_worker/sanych_fbs_recovery.py
       - run: python3 wb_worker/test_sanych_fbs_atomic_canary.py
+      - run: python3 wb_worker/fbs_legacy_atomic_admin_probe.py --check
