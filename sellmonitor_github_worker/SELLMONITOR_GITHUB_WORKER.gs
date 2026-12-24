@@ -8523,6 +8523,7 @@ function doPost(e) {
     if(action==='fbs_status_poll_candidates')return sellmonitorGithubWebJson_(fbsPollCandidates_(body));
     if(action==='fbs_status_poll_apply')return sellmonitorGithubWebJson_(fbsPollApply_(body));
     if(['fbs_status_watchdog_probe','fbs_status_watchdog_status','fbs_status_watchdog_install'].includes(action))return sellmonitorGithubWebJson_(fbsWdDispatch_(action,body));
+    if(action==='publish_ozon_receipt_cohort_aggregate')return sellmonitorGithubWebJson_(ozRcPublish_(body));
     // Authenticated Ozon ads route: only compact Light workbooks, no archive mutations.
     if (action === 'publish_ozon_performance_daily' || action === 'publish_ozon_performance_sku_daily') {
       return sellmonitorGithubWebJson_(ozPerfLightPublish_(body, action === 'publish_ozon_performance_sku_daily', action));
@@ -11140,3 +11141,123 @@ function fbsWdDispatch_(action,b){
   throw Error('FBS_WATCHDOG_ROUTE');
 }
 // END FBS_STATUS_NATIVE_WATCHDOG_V1
+
+// BEGIN OZON_RECEIPT_COHORT_AGGREGATE_V1
+const OZON_RC_AGG_SCHEMA='OZON_RECEIPT_COHORT_AGGREGATE_V1';
+function ozRcNeed_(v,code){if(!v)throw Error('OZON_RC_'+code);}
+function ozRcDate_(x){return typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString().slice(0,10)===x;}
+function ozRcShift_(d,n){return new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);}
+function ozRcInt_(x){return typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;}
+function ozRcSku_(x){return typeof x==='string'&&/^[1-9]\d{0,19}$/.test(x);}
+function ozRcHex_(bytes){return bytes.map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');}
+function ozRcParse_(b,now){
+  var c=String(b.target_cabinet||''),cfg=SMC_OZON_LIGHT_V1[c],a=b.canonical,mode=b.mode,ts=b.observed_at;
+  ozRcNeed_(cfg&&['PROBE','COMPACT_LIVE'].includes(mode)&&b.source===OZON_RC_AGG_SCHEMA&&b.complete===true&&JSON.stringify(b.completed_accounts)===JSON.stringify([c]),'SCOPE');
+  ozRcNeed_(Array.isArray(a)&&a.length===11&&a[0]===OZON_RC_AGG_SCHEMA&&a[1]===c,'CANONICAL');
+  ozRcNeed_(typeof ts==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/.test(ts)&&isFinite(Date.parse(ts))&&Date.parse(ts)<=now+60000&&now-Date.parse(ts)<2*3600000,'STAMP');
+  var today=Utilities.formatDate(new Date(Date.parse(ts)),'Europe/Moscow','yyyy-MM-dd');
+  var rf=a[2],rt=a[3],cf=a[4],ct=a[5],stats=a[6],rr=a[7],rc=a[8],cr=a[9],cc=a[10];
+  ozRcNeed_([rf,rt,cf,ct].every(ozRcDate_)&&rt===today&&rf===ozRcShift_(rt,-30)&&cf===rf&&ct===ozRcShift_(rt,-14),'WINDOW');
+  ozRcNeed_(Array.isArray(stats)&&stats.length===8&&stats.every(ozRcInt_)&&stats[0]>0&&stats[0]===stats[1]&&stats[2]<=stats[0]&&stats[3]>=stats[2]&&stats[4]<=stats[3],'ACCOUNT_PROOF');
+  ozRcNeed_([rr,rc,cr,cc].every(Array.isArray)&&rr.length<=20000&&cr.length<=20000&&rc.length===31&&cc.length===17,'ROW_LIMIT');
+  var seen=new Set(),rByDay=new Map(),cByDay=new Map(),rTotal=0,rUnknown=0;
+  rr.forEach(r=>{
+    ozRcNeed_(Array.isArray(r)&&r.length===4&&ozRcDate_(r[0])&&r[0]>=rf&&r[0]<=rt&&(r[1]===''||ozRcDate_(r[1])&&r[1]<=r[0])&&ozRcSku_(r[2])&&ozRcInt_(r[3])&&r[3]>0,'RECEIPT_ROW');
+    var k=JSON.stringify(r.slice(0,3));ozRcNeed_(!seen.has(k),'RECEIPT_DUP');seen.add(k);
+    var d=rByDay.get(r[0])||[0,0,0];d[0]+=r[3];d[r[1]?1:2]+=r[3];rByDay.set(r[0],d);rTotal+=r[3];if(!r[1])rUnknown+=r[3];
+  });
+  ozRcNeed_(rTotal===stats[3]&&rUnknown===stats[4],'RECEIPT_TOTAL');
+  rc.forEach((r,i)=>{
+    ozRcNeed_(Array.isArray(r)&&r.length===5&&r[0]===ozRcShift_(rf,i)&&r[1]===(r[0]===rt?'CURRENT_PARTIAL':'FULL_CLOSED')&&r.slice(2).every(ozRcInt_)&&JSON.stringify(r.slice(2))===JSON.stringify(rByDay.get(r[0])||[0,0,0]),'RECEIPT_COVERAGE');
+  });
+  seen.clear();cr.forEach(r=>{
+    ozRcNeed_(Array.isArray(r)&&r.length===8&&ozRcDate_(r[0])&&r[0]>=cf&&r[0]<=ct&&ozRcSku_(r[1])&&r.slice(2).every(ozRcInt_)&&r[2]+r[3]+r[4]>0&&r[5]<=r[2]&&r[6]<=r[3]&&r[7]<=r[4],'COHORT_ROW');
+    var k=JSON.stringify(r.slice(0,2));ozRcNeed_(!seen.has(k),'COHORT_DUP');seen.add(k);
+    var d=cByDay.get(r[0])||[0,0,0,0,0,0];r.slice(2).forEach((v,i)=>d[i]+=v);cByDay.set(r[0],d);
+  });
+  var postings=0;cc.forEach((r,i)=>{
+    ozRcNeed_(Array.isArray(r)&&r.length===8&&r[0]===ozRcShift_(cf,i)&&r.slice(1).every(ozRcInt_)&&JSON.stringify(r.slice(2))===JSON.stringify(cByDay.get(r[0])||[0,0,0,0,0,0]),'COHORT_COVERAGE');postings+=r[1];
+  });
+  ozRcNeed_(postings===stats[5],'COHORT_TOTAL');
+  var digest=sellmonitorGithubSha256Hex_(JSON.stringify(a)),sig=ozRcHex_(Utilities.computeHmacSha256Signature(digest+'|'+ts+'|'+mode,String(b.token||'')));
+  ozRcNeed_(digest===b.source_digest&&sig===b.signature,'AUTH_DIGEST');
+  var lookup=new Map(rc.map(r=>[r[0],r[1]]));
+  var specs=[
+    {name:'API_Отказы_Получение_Срезы',head:['Срез ID','Кабинет','Дата возврата API МСК','Дата заказа МСК','SKU','Отказы при получении, шт','Покрытие','Наблюдение UTC','Источник'],stamp:7,key:r=>JSON.stringify(r.slice(0,5)),rows:rr.map(r=>[digest,c,r[0],r[1],r[2],r[3],lookup.get(r[0]),ts,'Ozon Seller /v1/returns/list; explicit receipt reason; source return date'])},
+    {name:'API_Отказы_Получение_Контроль',head:['Срез ID','Кабинет','Дата возврата API МСК','Покрытие','Отказы шт','С датой заказа','Без даты заказа','Строки возвратов в источнике','Подтверждённый кабинет строк','Наблюдение UTC','Источник'],stamp:9,key:r=>JSON.stringify(r.slice(0,3)),rows:rc.map(r=>[digest,c,...r,stats[0],stats[1],ts,'Ozon Seller /v1/returns/list; complete source pagination'])},
+    {name:'API_Когорты_Заказов_Срезы',head:['Срез ID','Кабинет','Дата заказа МСК','SKU','Доставлено шт','Отменено шт','Не завершено шт','Отказы внутри доставленных','Отказы внутри отменённых','Отказы внутри незавершённых','Покрытие','Наблюдение UTC','Источник'],stamp:11,key:r=>JSON.stringify(r.slice(0,4)),rows:cr.map(r=>[digest,c,...r,'MATURE_STATUS_OBSERVATION_NOT_NET_BUYOUT',ts,'Ozon Seller FBO/FBS current posting status; original processing date'])},
+    {name:'API_Когорты_Заказов_Контроль',head:['Срез ID','Кабинет','Дата заказа МСК','Уникальных отправлений','Доставлено шт','Отменено шт','Не завершено шт','Отказы внутри доставленных','Отказы внутри отменённых','Отказы внутри незавершённых','Дубли отправлений устранены*','Несовпадения связи отказа*','Покрытие','Наблюдение UTC','Источник'],stamp:13,key:r=>JSON.stringify(r.slice(0,3)),rows:cc.map(r=>[digest,c,...r,stats[6],stats[7],'MATURE_STATUS_OBSERVATION_NOT_NET_BUYOUT',ts,'Ozon Seller complete FBO/FBS source; *scope-wide metadata'])}
+  ];
+  return {cfg,c,mode,ts,digest,specs};
+}
+function ozRcEqual_(actual,expected,stamp,ignoreStamp){
+  var norm=(r,i)=>r[i]===undefined||r[i]===null?'':r[i];
+  return actual.length===expected.length&&actual.every((r,i)=>expected[i].every((v,k)=>(ignoreStamp&&k===stamp)?typeof r[k]==='string'&&isFinite(Date.parse(r[k])):norm(r,k)===v));
+}
+function ozRcPublish_(b){
+  var p=ozRcParse_(b,Date.now());
+  return sellmonitorGithubWithOzonSummaryLock_(p.c,'publish_ozon_receipt_cohort_aggregate',function(){
+    var meta=Sheets.Spreadsheets.get(p.cfg.id,{fields:'spreadsheetId,sheets(properties(sheetId,title,gridProperties))'});
+    ozRcNeed_(meta.spreadsheetId===p.cfg.id,'TARGET');
+    var props=new Map((meta.sheets||[]).map(x=>[x.properties.title,x.properties])),ids=new Set([...props.values()].map(x=>x.sheetId)),cells=[...props.values()].reduce((s,x)=>s+x.gridProperties.rowCount*x.gridProperties.columnCount,0);
+    var staged=[],existingSnapshot=false,latest=0;
+    p.specs.forEach(t=>{
+      var sheet=props.get(t.name),values=[];
+      if(sheet){
+        ozRcNeed_(sheet.gridProperties.columnCount>=t.head.length,'EXISTING_WIDTH');
+        var col='';for(var n=t.head.length;n;n=Math.floor((n-1)/26))col=String.fromCharCode(65+(n-1)%26)+col;
+        values=Sheets.Spreadsheets.Values.get(p.cfg.id,"'"+t.name+"'!A1:"+col,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+        ozRcNeed_(values.length>0&&JSON.stringify(values[0])===JSON.stringify(t.head),'EXISTING_HEADER');
+        var seen=new Set();
+        values.slice(1).forEach(r=>{
+          ozRcNeed_(Array.isArray(r)&&typeof r[0]==='string'&&/^[a-f0-9]{64}$/.test(r[0])&&r[1]===p.c&&isFinite(Date.parse(r[t.stamp])),'EXISTING_SCOPE');
+          var k=t.key(r);ozRcNeed_(!seen.has(k),'EXISTING_DUP');seen.add(k);latest=Math.max(latest,Date.parse(r[t.stamp]));
+          if(r[0]===p.digest)existingSnapshot=true;
+        });
+      }
+      staged.push({t,sheet,values});
+    });
+    if(existingSnapshot){
+      staged.forEach(x=>{
+        var actual=x.values.slice(1).filter(r=>r[0]===p.digest);
+        ozRcNeed_(ozRcEqual_(actual,x.t.rows,x.t.stamp,true),'IDEMPOTENT_READBACK');
+      });
+      return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:p.mode==='PROBE',idempotent:true,readback:p.mode!=='PROBE',existing_readback_verified:true,new_rows:0,native_writes:0,source_digest:p.digest};
+    }
+    ozRcNeed_(Date.parse(p.ts)>=latest,'STALE_SNAPSHOT');
+    var requests=[],checks=[],newRows=0;
+    function userCell(value){return {userEnteredValue:typeof value==='number'?{numberValue:value}:{stringValue:String(value)}};}
+    staged.forEach(x=>{
+      var t=x.t,sheet=x.sheet,rows=t.rows,start=x.values.length,sid;
+      if(!sheet){
+        do{sid=1000000000+Math.floor(Math.random()*1000000000);}while(ids.has(sid));ids.add(sid);
+        var needed=Math.max(2,rows.length+1);cells+=needed*t.head.length;
+        requests.push({addSheet:{properties:{sheetId:sid,title:t.name,hidden:true,gridProperties:{rowCount:needed,columnCount:t.head.length,frozenRowCount:1}}}});
+        rows=[t.head,...rows];start=0;
+      }else{
+        sid=sheet.sheetId;
+        if(start+rows.length>sheet.gridProperties.rowCount){
+          var extra=start+rows.length-sheet.gridProperties.rowCount;cells+=extra*sheet.gridProperties.columnCount;
+          requests.push({appendDimension:{sheetId:sid,dimension:'ROWS',length:extra}});
+        }
+      }
+      newRows+=t.rows.length;
+      if(rows.length){
+        requests.push({updateCells:{start:{sheetId:sid,rowIndex:start,columnIndex:0},rows:rows.map(r=>({values:r.map(userCell)})),fields:'userEnteredValue'}});
+        var col='';for(var n=t.head.length;n;n=Math.floor((n-1)/26))col=String.fromCharCode(65+(n-1)%26)+col;
+        checks.push({range:"'"+t.name+"'!A"+(start+1)+":"+col+(start+rows.length),expected:rows});
+      }
+    });
+    ozRcNeed_(cells<=9900000,'GRID_LIMIT');
+    ozRcNeed_(JSON.stringify(requests).length<=5*1024*1024,'NATIVE_REQUEST_LIMIT');
+    if(p.mode==='PROBE')return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:true,idempotent:false,readback:false,new_rows:newRows,native_writes:0,source_digest:p.digest};
+    // One atomic Advanced Sheets request; append only, no archive or visible
+    // RNP cells changed, no prior snapshot deleted or overwritten.
+    if(requests.length)Sheets.Spreadsheets.batchUpdate({requests},p.cfg.id);
+    var got=Sheets.Spreadsheets.Values.batchGet(p.cfg.id,{ranges:checks.map(x=>x.range),valueRenderOption:'UNFORMATTED_VALUE'}).valueRanges||[];
+    ozRcNeed_(got.length===checks.length,'READBACK_COUNT');
+    checks.forEach((x,i)=>ozRcNeed_(ozRcEqual_(got[i].values||[],x.expected,-1,false),'NATIVE_READBACK'));
+    return {ok:true,action:'publish_ozon_receipt_cohort_aggregate',cabinet:p.c,probe:false,idempotent:false,readback:true,new_rows:newRows,native_writes:newRows,source_digest:p.digest};
+  });
+}
+// END OZON_RECEIPT_COHORT_AGGREGATE_V1
