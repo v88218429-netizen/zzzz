@@ -10,6 +10,8 @@ on:
       - ".github/workflows/wb-current-roster-read-probe.yml"
       - ".github/workflows/integrated-native-readonly-probes.yml"
       - ".github/workflows/ozon-sku-accrual-private-probe.yml"
+      - ".github/workflows/wb-ai-manager-production-smoke.yml"
+      - ".github/workflows/wb-sheets-bridge-smoke.yml"
       - ".github/workflows/marketplace-offline-fanout-ci.yml"
       - "sellmonitor_github_worker/marketplace_offline_fanout.test.cjs"
 permissions:
