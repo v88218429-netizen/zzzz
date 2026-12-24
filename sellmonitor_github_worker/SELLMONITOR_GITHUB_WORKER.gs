@@ -8976,13 +8976,14 @@ function sellmonitorGithubFbsFormulaRepairV1_(body) {
 /** Lightweight read-only AIR/FBS grid probe using one metadata request per book. */
 function sellmonitorGithubFbsRuntimeDiagnosticV1_() {
   var targets=[
-    {client:'SANYCH',id:fbsSanychActiveBookId_()},
+    {client:'SANYCH',id:null},
     {client:'AIR',id:'1qJvhEOIku7sOMydfrUz0PR5dkcU0sLjv433pa1MFBcM'},
     {client:'HOZYAYUSHKA',id:'1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk'}
   ];
   var results=[];
   targets.forEach(function(t){
     try{
+      if(t.client==='SANYCH')t.id=fbsSanychActiveBookId_();
       var metadata=Sheets.Spreadsheets.get(t.id,{
         fields:'properties(title),sheets(properties(sheetId,title,index,hidden,gridProperties(rowCount,columnCount)))'
       });
@@ -9072,13 +9073,14 @@ function sellmonitorGithubFbsTechnicalLogReadV1_(body) {
 /** Read-only health check over real order IDs and the maximum order timestamp. */
 function sellmonitorGithubFbsTargetHealthV1_() {
   var targets=[
-    {client:'SANYCH',id:fbsSanychActiveBookId_()},
+    {client:'SANYCH',id:null},
     {client:'AIR',id:'1qJvhEOIku7sOMydfrUz0PR5dkcU0sLjv433pa1MFBcM'},
     {client:'HOZYAYUSHKA',id:'1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk'}
   ];
   var results=[];
   targets.forEach(function(t) {
     try {
+      if(t.client==='SANYCH')t.id=fbsSanychActiveBookId_();
       var ss=SpreadsheetApp.openById(t.id);
       var orders=ss.getSheetByName('📦 FBS Заказы');
       if(!orders)throw new Error('ORDERS_TAB_MISSING');
@@ -9116,13 +9118,13 @@ function sellmonitorGithubFbsTargetHealthV1_() {
 function sellmonitorGithubFbsStatusReadV1_(body) {
   var startedAt=Date.now();
   var stores={
-    SANYCH:fbsSanychActiveBookId_(),
+    SANYCH:null,
     SANYCH_ALTERNATE:FBS_SANYCH_ALTERNATE_BOOK_ID,
     AIR:'1qJvhEOIku7sOMydfrUz0PR5dkcU0sLjv433pa1MFBcM',
     HOZYAYUSHKA:'1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk'
   };
   var client=String(body&&body.client||'').trim().toUpperCase();
-  var spreadsheetId=stores[client];
+  var spreadsheetId=client==='SANYCH'?fbsSanychActiveBookId_():stores[client];
   if(!spreadsheetId)throw new Error('FBS_CLIENT_NOT_ALLOWED');
   var requested=body&&body.orderIds;
   if(!Array.isArray(requested)||requested.length>1000)throw new Error('FBS_STATUS_READ_BATCH_INVALID');
@@ -9398,13 +9400,13 @@ function sellmonitorGithubFbsLoadIdIndex_(spreadsheetId,sheetTitle,client,gridRo
 function sellmonitorGithubFbsIngestBatchV1Core_(body, mark) {
   mark = typeof mark === 'function' ? mark : function() {};
   var stores={
-    SANYCH:fbsSanychActiveBookId_(),
+    SANYCH:null,
     SANYCH_ALTERNATE:FBS_SANYCH_ALTERNATE_BOOK_ID,
     AIR:'1qJvhEOIku7sOMydfrUz0PR5dkcU0sLjv433pa1MFBcM',
     HOZYAYUSHKA:'1f9dxXeZxkDth8h2C9GA7L7WqAr1-Ok-Oi5YtufLYOOk'
   };
   var client=String(body.client||'');
-  var spreadsheetId=stores[client];
+  var spreadsheetId=client==='SANYCH'?fbsSanychActiveBookId_():stores[client];
   if(!spreadsheetId)throw new Error('FBS_CLIENT_NOT_ALLOWED');
   var batch=body.orders;
   if(!Array.isArray(batch)||batch.length<1||batch.length>1000)throw new Error('FBS_BATCH_SIZE_INVALID');
