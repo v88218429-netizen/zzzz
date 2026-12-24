@@ -1,7 +1,7 @@
 name: K2 one-time isolated apply (held until reviewed marker)
 on:
   push:
-    branches: [codex/k2-isolated-apply-once]
+    branches: [codex/k2-isolated-apply-v2]
 permissions:
   contents: read
 concurrency:
@@ -25,7 +25,7 @@ jobs:
           node wb_os/test_k2_pool_projection_guard.js
   apply:
     needs: synthetic
-    if: github.event.head_commit.message == 'K2_ISOLATED_APPLY_ONCE'
+    if: github.event.head_commit.message == 'K2_ISOLATED_APPLY_V2_ONCE'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -79,7 +79,7 @@ jobs:
           fi
           cp -a "$WORK/original/." "$WORK/candidate/"
           python3 -B "$REPO/wb_os/tools/k2_isolated_apply.py" prepare --root "$WORK/candidate" \
-            --candidate "$REPO/wb_os/apps_script/K2_EVOLUTION_ENGINE.gs"
+            --candidate "$REPO/wb_os/apps_script/K2_EVOLUTION_ENGINE.gs" --receipt "$WORK/prospective.json"
           # Independent immediate pre-push pull, full old manifest must still match.
           if ! (cd "$WORK/prepush" && npx --yes @google/clasp@3.4.1 pull) >"$WORK/prepush.log" 2>&1; then
             echo "APPLY_REFUSED_PREPUSH_PULL"
@@ -96,8 +96,8 @@ jobs:
             echo "APPLY_UNKNOWN_READBACK_FAILED"
             exit 3
           fi
-          if ! python3 -B "$REPO/wb_os/tools/k2_isolated_apply.py" verify-new --root "$WORK/readback"; then
-            python3 -B "$REPO/wb_os/tools/k2_isolated_apply.py" verify-either --root "$WORK/readback" || true
+          if ! python3 -B "$REPO/wb_os/tools/k2_isolated_apply.py" verify-new --root "$WORK/readback" --receipt "$WORK/prospective.json"; then
+            python3 -B "$REPO/wb_os/tools/k2_isolated_apply.py" verify-either --root "$WORK/readback" --receipt "$WORK/prospective.json" || true
             echo "APPLY_NOT_VERIFIED_NO_RETRY"
             exit 3
           fi
