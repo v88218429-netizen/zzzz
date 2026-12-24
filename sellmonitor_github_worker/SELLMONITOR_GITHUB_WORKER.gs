@@ -10111,7 +10111,11 @@ function ozLightProject_(ss,p,opts){
   const touched=new Set(),stamp=p.ts;
   // Money coverage persists separately from the API_AUTO tag; the finance
   // publisher may replace API_AUTO later without forgetting price provenance.
-  const rubTag=(status,label)=>{let v=String(status||'').replace(/\s*\|\s*\[ORDER_RUB\][^|]*/g,'');let at=v.indexOf(' | [API_AUTO]');let tag=' | [ORDER_RUB] '+label;return at<0?v+tag:v.slice(0,at)+tag+v.slice(at);};
+  const rubTag=(status,label)=>{let v=String(status||'').replace(/\s*\|\s*\[ORDER_RUB\][^|]*/g,'');let tag=' | [ORDER_RUB] '+label;
+    // The existing writer's whitespace can oscillate on replay; canonicalize
+    // only the new atomic plan so the same source stamp has an invariant witness.
+    if(opts&&opts.planOnly===true){let m=v.match(/\s*\|\s*\[API_AUTO\]/);return m?v.slice(0,m.index).trimEnd()+tag+' | '+v.slice(m.index).replace(/^\s*\|\s*/,''):v.trimEnd()+tag;}
+    let at=v.indexOf(' | [API_AUTO]');return at<0?v+tag:v.slice(0,at)+tag+v.slice(at);};
   function rubDay(r,amount,priced,total,state){
     if(p.orderVersion!==3){
       if(String(r[26]).includes('[ORDER_RUB] COMPLETE '))r[26]=rubTag(r[26],'STALE_PREVIOUS · v2 количества без проверки цены; прежняя сумма сохранена');
@@ -11792,7 +11796,7 @@ function ozaOrdersPreflight_(p,loaded){
   let merged=[];blocks.forEach(b=>{let last=merged[merged.length-1];if(last&&last.name===b.name&&last.col===b.col&&last.values[0].length===b.values[0].length&&last.row+last.values.length===b.row)last.values.push(...b.values);else merged.push({name:b.name,row:b.row,col:b.col,values:b.values.slice()});});
   blocks.splice(0,blocks.length,...merged);
   let witnessMatch=!!prior&&ozaRowEq_(prior,witness,OZA_V1.head.length);
-  if(prior&&prior[3]===p.ts&&prior[4]===p.source&&!witnessMatch)ozaFail_('WITNESS_DIGEST_CONFLICT');
+  if(prior&&prior[3]===p.ts&&!witnessMatch)ozaFail_('WITNESS_DIGEST_CONFLICT');
   if(witnessMatch&&blocks.length)ozaFail_('WITNESS_NATIVE_CONFLICT');
   let requests=[],readBlocks=blocks.slice(),cells=0;
   if(!witnessMatch){
@@ -11809,17 +11813,31 @@ function ozaOrdersPreflight_(p,loaded){
   return {id:loaded.id,requests:requests,readBlocks:readBlocks,controlId:controlId,witnessMatch:witnessMatch,digest:digest,cells:cells,bytes:bytes,
     nativeReadMs:loaded.readMs,planMs:Date.now()-start,sourceRows:p.n,changedBlocks:blocks.length,closedDays:proj.closed_days,currentDay:proj.current_day};
 }
-// Bounded readback batches for only exact changed cells + witness. No whole-history readback.
-function ozaReadback_(plan,loaded){
-  for(let off=0;off<plan.readBlocks.length;off+=80){
-    let part=plan.readBlocks.slice(off,off+80),filters=part.map(b=>({gridRange:{sheetId:b.name===OZA_V1.control?plan.controlId:loaded.tables.get(b.name).meta.sheetId,startRowIndex:b.row-1,endRowIndex:b.row-1+b.values.length,startColumnIndex:b.col-1,endColumnIndex:b.col-1+b.values[0].length}}));
-    let out=Sheets.Spreadsheets.Values.batchGetByDataFilter({dataFilters:filters,valueRenderOption:'UNFORMATTED_VALUE',majorDimension:'ROWS'},plan.id);
-    let vr=out&&out.valueRanges;if(!Array.isArray(vr)||vr.length!==part.length)ozaFail_('READBACK_COUNT');
+// Bounded native grid-filter comparison; every exact requested range required.
+function ozaVerifyBlocks_(id,blocks,resolveId,render,code){
+  for(let off=0;off<blocks.length;off+=80){
+    let part=blocks.slice(off,off+80),filters=part.map(b=>({gridRange:{sheetId:resolveId(b.name),startRowIndex:b.row-1,endRowIndex:b.row-1+b.values.length,startColumnIndex:b.col-1,endColumnIndex:b.col-1+b.values[0].length}}));
+    let out=Sheets.Spreadsheets.Values.batchGetByDataFilter({dataFilters:filters,valueRenderOption:render,majorDimension:'ROWS'},id);
+    let vr=out&&out.valueRanges;if(!Array.isArray(vr)||vr.length!==part.length)ozaFail_(code+'_COUNT');
     let key=f=>JSON.stringify([f.sheetId,f.startRowIndex||0,f.endRowIndex,f.startColumnIndex||0,f.endColumnIndex]),mapped=new Map();
-    vr.forEach(x=>{let fs=x.dataFilters;if(!Array.isArray(fs)||fs.length!==1||!fs[0].gridRange)ozaFail_('READBACK_SCOPE');let k=key(fs[0].gridRange);if(mapped.has(k))ozaFail_('READBACK_DUPLICATE');mapped.set(k,x.valueRange&&x.valueRange.values||[]);});
-    part.forEach((b,i)=>{let rows=mapped.get(key(filters[i].gridRange));if(!rows||b.values.some((row,j)=>!ozaRowEq_(rows[j],row,row.length)))ozaFail_('READBACK_VALUE');});
-  }
-  return true;
+    vr.forEach(x=>{let fs=x.dataFilters;if(!Array.isArray(fs)||fs.length!==1||!fs[0].gridRange)ozaFail_(code+'_SCOPE');let k=key(fs[0].gridRange);if(mapped.has(k))ozaFail_(code+'_DUPLICATE');mapped.set(k,x.valueRange&&x.valueRange.values||[]);});
+    part.forEach((b,i)=>{let rows=mapped.get(key(filters[i].gridRange));if(!rows||b.values.some((row,j)=>!ozaRowEq_(rows[j],row,row.length)))ozaFail_(code+'_VALUE');});
+  }return true;
+}
+// Live pilot only: detect an external edit/new grid/row between native preflight
+// and atomic commit. Existing cabinet lease remains the writer serialization.
+function ozaPrewrite_(plan,loaded){
+  let meta=Sheets.Spreadsheets.get(loaded.id,{fields:'spreadsheetId,sheets(properties(sheetId,title,gridProperties))'}),m=new Map((meta.sheets||[]).map(x=>[x.properties.title,x.properties]));
+  if(meta.spreadsheetId!==loaded.id)ozaFail_('PREWRITE_TARGET');
+  loaded.tables.forEach(t=>{let q=m.get(t.name);if(!q||q.sheetId!==t.meta.sheetId||q.gridProperties.rowCount!==t.meta.gridProperties.rowCount||q.gridProperties.columnCount!==t.meta.gridProperties.columnCount)ozaFail_('PREWRITE_GRID_CHANGED');});
+  if(!loaded.tables.has(OZA_V1.control)&&(m.has(OZA_V1.control)||Array.from(m.values()).some(q=>q.sheetId===plan.controlId)))ozaFail_('PREWRITE_CONTROL_CHANGED');
+  let expected=[];
+  plan.readBlocks.forEach(b=>{let t=loaded.tables.get(b.name);if(!t)return;let n=Math.min(b.values.length,t.meta.gridProperties.rowCount-b.row+1),w=b.values[0].length;if(n<=0)return;
+    expected.push({name:b.name,row:b.row,col:b.col,values:Array.from({length:n},(_,i)=>Array.from({length:w},(_,j)=>t.raw[b.row+i-1]?.[b.col+j-1]??''))});});
+  return ozaVerifyBlocks_(loaded.id,expected,n=>loaded.tables.get(n).meta.sheetId,'FORMULA','PREWRITE_CHANGED');
+}
+function ozaReadback_(plan,loaded){
+  return ozaVerifyBlocks_(plan.id,plan.readBlocks,n=>n===OZA_V1.control?plan.controlId:loaded.tables.get(n).meta.sheetId,'UNFORMATTED_VALUE','READBACK');
 }
 function ozLightOrdersAtomicDry_(body){
   let action='ozon_light_orders_atomic_plan';
@@ -11836,6 +11854,7 @@ function ozLightOrdersAtomicPilotCommit_(body){
   return sellmonitorGithubWithOzonSummaryLock_(p.c,'ozon_light_orders_atomic_pilot',function(){
     let loaded=ozaLoad_(p),z=ozaOrdersPreflight_(p,loaded);
     if(z.witnessMatch)return {ok:true,verified:true,no_write:true,source_rows:z.sourceRows,cabinet:p.c};
+    ozaPrewrite_(z,loaded);
     // Single atomic request: native source + legacy projection + witness.
     Sheets.Spreadsheets.batchUpdate({requests:z.requests},z.id);
     ozaReadback_(z,loaded);
