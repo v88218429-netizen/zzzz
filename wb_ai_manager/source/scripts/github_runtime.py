@@ -68,7 +68,7 @@ class RuntimePhaseMetrics:
 
 def measure_runtime_agent(original, metrics: RuntimePhaseMetrics):
     async def timed(name, *args, **kwargs):
-        phase = {"advertising": "advertising_monitor", "advertising_optimizer": "advertising_optimizer"}.get(name, "other_agents")
+        phase = {"advertising_monitor": "advertising_monitor", "advertising_optimizer": "advertising_optimizer"}.get(name, "other_agents")
         with metrics.measure(phase):
             return await original(name, *args, **kwargs)
     return timed

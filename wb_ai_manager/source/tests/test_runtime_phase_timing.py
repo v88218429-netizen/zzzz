@@ -33,7 +33,7 @@ def test_async_wrapper_preserves_result_order_and_exception_without_new_calls():
         return {"result": name}
     wrapper = runtime.measure_runtime_agent(source, metrics)
     async def task():
-        assert await wrapper("advertising", 3, x=4) == {"result": "advertising"}
+        assert await wrapper("advertising_monitor", 3, x=4) == {"result": "advertising_monitor"}
         assert await wrapper("advertising_optimizer") == {"result": "advertising_optimizer"}
         with pytest.raises(ValueError):
             await wrapper("other-private-id")
