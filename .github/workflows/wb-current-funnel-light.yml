@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: wb-current-funnel-light-probe
+  group: wb-current-funnel-light-probe-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
