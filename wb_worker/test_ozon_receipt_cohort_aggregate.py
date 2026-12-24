@@ -35,5 +35,21 @@ class AggregateContract(unittest.TestCase):
         self.assertEqual(p["canonical"][7],[["2026-12-20","","200",1]])
         self.assertEqual(p["canonical"][6][4],1)
         self.assertEqual(sum(r[4] for r in p["canonical"][8]),1)
+
+    def test_initial_private_preflight_exact_same_payload_only(self):
+        p=agg.make_payload("DOM","100","synthetic-secret",self.fetch(),self.now)
+        p["request_initial_apply_preflight"]=True
+        r={"ok":True,"action":p["action"],"cabinet":p["target_cabinet"],"source_digest":p["source_digest"],
+           "probe":True,"readback":False,"native_writes":0,"idempotent":False,"initial_apply_possible":True,
+           "authorized_private_preflight":True,"new_rows":sum(len(p["canonical"][i]) for i in [7,8,9,10]),
+           "initial_apply_permit_id":"synthetic-private-grant-01","preflight_sha256":"a"*64}
+        live=agg.prepare_initial_live_payload(p,r,"synthetic-secret")
+        self.assertEqual(p["mode"],"PROBE");self.assertEqual(live["mode"],"COMPACT_LIVE")
+        self.assertEqual(live["canonical"],p["canonical"]);self.assertEqual(live["observed_at"],p["observed_at"])
+        self.assertEqual(live["source_digest"],p["source_digest"])
+        self.assertNotIn("request_initial_apply_preflight",live)
+        self.assertEqual(live["signature"],hmac.new(b"synthetic-secret",(p["source_digest"]+"|"+p["observed_at"]+"|COMPACT_LIVE").encode(),hashlib.sha256).hexdigest())
+        for wrong in ({"authorized_private_preflight":False},{"cabinet":"2"},{"new_rows":0},{"native_writes":1},{"source_digest":"b"*64}):
+            with self.assertRaises(RuntimeError):agg.prepare_initial_live_payload(p,{**r,**wrong},"synthetic-secret")
 if __name__=="__main__":
     unittest.main()
