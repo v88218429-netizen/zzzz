@@ -1,0 +1,63 @@
+name: K2 one-time live manifest proof (read only)
+on:
+  push:
+    branches: [codex/k2-live-manifest-readonly]
+permissions:
+  contents: read
+concurrency:
+  group: wb-os-k2-live-deploy
+  cancel-in-progress: false
+jobs:
+  manifest:
+    if: github.event.head_commit.message == 'K2_READONLY_MANIFEST_PROOF_ONCE'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Read-only project pull and manifest comparison
+        shell: bash
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          set -euo pipefail
+          umask 077
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+          REPO="$PWD"
+          export WORK REPO
+          mkdir -p "$WORK/home" "$WORK/live"
+          export HOME="$WORK/home"
+          if ! python3 - 2>"$WORK/config.log" <<'PY'
+          import json, os, pathlib, re
+          root=pathlib.Path(os.environ['WORK'])
+          repo=pathlib.Path(os.environ['REPO'])
+          config=(repo/'.github/workflows/wb-os-deploy-k2.yml').read_text()
+          ids=re.findall(r'(?m)^\s+SCRIPT_ID:\s*"([A-Za-z0-9_-]+)"\s*$',config)
+          if len(ids)!=1: raise SystemExit(2)
+          credentials=json.loads(os.environ['CLASPRC_JSON'])
+          if not isinstance(credentials,dict) or not credentials: raise SystemExit(2)
+          (root/'home/.clasprc.json').write_text(json.dumps(credentials))
+          (root/'live/.clasp.json').write_text(json.dumps({'scriptId':ids[0],'rootDir':'.'}))
+          PY
+          then
+            echo "PROOF_REFUSED_CONFIG"
+            exit 2
+          fi
+          unset CLASPRC_JSON
+          if ! git show 51aee119595b69cc96684de0fafed6229158dd02:wb_os/apps_script/K2_EVOLUTION_ENGINE.gs > "$WORK/baseline.gs" 2>"$WORK/git.log"; then
+            echo "PROOF_REFUSED_BASELINE"
+            exit 2
+          fi
+          # Never publish clasp stdout/stderr, live source, filenames, auth or artifacts.
+          if ! (cd "$WORK/live" && npx --yes @google/clasp pull) >"$WORK/clasp.log" 2>&1; then
+            echo "PROOF_REFUSED_READ_ONLY_PULL"
+            exit 2
+          fi
+          python3 "$REPO/wb_os/tools/k2_readonly_manifest.py" \
+            --root "$WORK/live" --baseline "$WORK/baseline.gs" \
+            --candidate "$REPO/wb_os/apps_script/K2_EVOLUTION_ENGINE.gs"
