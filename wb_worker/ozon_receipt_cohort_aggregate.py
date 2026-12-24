@@ -88,3 +88,33 @@ def make_payload(store,client_id,secret,fetch,now,mode="PROBE"):
             "source":SCHEMA,"target_cabinet":ACCOUNTS[store],"complete":True,"completed_accounts":[ACCOUNTS[store]],
             "observed_at":observed,"source_digest":digest,"signature":signature,
             "canonical":canonical}
+
+
+def prepare_initial_live_payload(probe_payload,probe_result,secret):
+    """Pure future client preparation; no network/write; dispatcher remains PROBE-only.
+
+    Only reuse the exact same private canonical snapshot and server-native
+    authorized preflight. Never refetch or manufacture a new payload between
+    preflight and apply. Caller must separately be authorized for live mode.
+    """
+    import copy
+    import re
+    p=probe_payload;r=probe_result
+    proof.need(p.get("mode")=="PROBE" and p.get("request_initial_apply_preflight") is True
+               and p.get("token")==secret and isinstance(secret,str) and bool(secret),"INITIAL_CLIENT_SCOPE")
+    digest=hashlib.sha256(canonical_json(p["canonical"]).encode()).hexdigest()
+    expected=sum(len(p["canonical"][i]) for i in [7,8,9,10])
+    proof.need(p.get("source_digest")==digest and r.get("ok") is True and r.get("action")==p.get("action")
+               and r.get("cabinet")==p.get("target_cabinet") and r.get("source_digest")==digest
+               and r.get("probe") is True and r.get("readback") is False and r.get("native_writes")==0
+               and r.get("idempotent") is False and r.get("initial_apply_possible") is True
+               and r.get("authorized_private_preflight") is True and r.get("new_rows")==expected
+               and 0<expected<=1200,"INITIAL_CLIENT_PREFLIGHT")
+    proof.need(isinstance(r.get("initial_apply_permit_id"),str) and re.fullmatch(r"[A-Za-z0-9_-]{20,100}",r["initial_apply_permit_id"])
+               and isinstance(r.get("preflight_sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",r["preflight_sha256"]),"INITIAL_CLIENT_PERMIT")
+    out=copy.deepcopy(p)
+    out.pop("request_initial_apply_preflight",None)
+    out.update(mode="COMPACT_LIVE",initial_apply_permit_id=r["initial_apply_permit_id"],
+               preflight_sha256=r["preflight_sha256"],preflight_new_rows=expected)
+    out["signature"]=hmac.new(secret.encode(),(digest+"|"+out["observed_at"]+"|COMPACT_LIVE").encode(),hashlib.sha256).hexdigest()
+    return out
