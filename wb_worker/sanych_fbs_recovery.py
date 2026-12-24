@@ -212,11 +212,24 @@ def ingest(client: str, orders: list[dict]) -> dict:
             batch.append(item)
         payload = {"token": BRIDGE_KEY, "action": "fbs_ingest_batch",
                    "client": client, "orders": batch}
+        # Dormant single first batch, only the existing scheduled Sanych job.
+        # Missing grant is ordinary legacy. Never print it or retry a canary
+        # transport/rejection, because native commit may be ambiguous.
+        grant = os.environ.get("FBS_ATOMIC_CANARY_GRANT", "")
+        canary = bool(grant and client == "SANYCH" and p == 0 and os.environ.get("GITHUB_EVENT_NAME") == "schedule")
+        if canary:
+            run_id = os.environ.get("GITHUB_RUN_ID", "")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{24,100}", grant) or not re.fullmatch(r"[0-9]+", run_id) or len(batch) > 10:
+                raise RuntimeError("FBS_ATOMIC_CANARY_SCOPE")
+            payload["atomicCanary"] = {"schema": "FBS_LEGACY_ATOMIC_CANARY_V1", "event": "schedule",
+                                      "runId": run_id, "batchIndex": 0, "grant": grant}
         network_failures = 0
         for attempt in range(1, attempts + 1):
             try:
                 obj = request(BRIDGE_URL, body=payload, timeout=355, retries=1)
             except RuntimeError as ex:
+                if canary:
+                    raise RuntimeError('FBS_ATOMIC_CANARY_TRANSPORT_HALT') from None
                 transient = str(ex) in {
                     "NETWORK_RETRY_EXHAUSTED", "HTTP_429", "HTTP_500",
                     "HTTP_502", "HTTP_503", "HTTP_504",
@@ -233,8 +246,14 @@ def ingest(client: str, orders: list[dict]) -> dict:
 
             result = obj.get("result") or {}
             if obj.get("ok") and obj.get("action") == "fbs_ingest_batch" and result.get("ok"):
+                if canary and result.get("atomic_canary") is True:
+                    if result.get("state_readback") is not True or result.get("history_readback") is not True or result.get("atomic_native_batches") != 1:
+                        raise RuntimeError("FBS_ATOMIC_CANARY_READBACK_HALT")
+                    print("FBS_ATOMIC_CANARY_VERIFIED="+json.dumps({"native_batches":1,"subrequests":int(result.get("atomic_subrequests",0)),"events":int(result.get("events",0))}),flush=True)
                 break
 
+            if canary:
+                raise RuntimeError("FBS_ATOMIC_CANARY_REJECTION_HALT")
             details = str(obj.get("error") or result.get("error") or "")
             retryable = result.get("retryable") or any(
                 marker in details for marker in (
