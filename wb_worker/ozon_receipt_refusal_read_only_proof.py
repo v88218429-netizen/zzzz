@@ -27,6 +27,12 @@ def identifier(value,code):
     need(0<value<=2**64-1,code)
     return str(value)
 
+def positive_qty(value):
+    if type(value) is int and value>0:return value
+    if isinstance(value,str) and re.fullmatch(r"[1-9][0-9]{0,15}",value):return int(value)
+    if type(value) is float and 0<value<=2**53-1 and value.is_integer():return int(value)
+    return None
+
 def aware(value):
     if not isinstance(value,str) or not re.search(r"(?:Z|[+-]\d{2}:\d{2})$",value):return None
     try: result=dt.datetime.fromisoformat(value.replace("Z","+00:00"))
@@ -74,8 +80,8 @@ def collect_returns(fetch,expected_company,start,end):
             if not isinstance(product,dict):bad_sku+=1;continue
             try: sku=identifier(product.get("sku"),"SKU")
             except RuntimeError:bad_sku+=1;continue
-            qty=product.get("quantity")
-            if type(qty) is not int or qty<=0:bad_quantity+=1;continue
+            qty=positive_qty(product.get("quantity"))
+            if qty is None:bad_quantity+=1;continue
             logistic=r.get("logistic")
             date=aware(logistic.get("return_date")) if isinstance(logistic,dict) else None
             if date is None or not start<=date<=end:bad_date+=1;continue
@@ -165,8 +171,8 @@ def collect_cohorts(fetch,now,receipt_rows,return_coverage):
                 sku_qty=Counter()
                 for p in products:
                     need(isinstance(p,dict),"COHORT_PRODUCT")
-                    sku=identifier(p.get("sku"),"COHORT_SKU");qty=p.get("quantity")
-                    need(type(qty) is int and qty>0,"COHORT_QUANTITY")
+                    sku=identifier(p.get("sku"),"COHORT_SKU");qty=positive_qty(p.get("quantity"))
+                    need(qty is not None,"COHORT_QUANTITY")
                     sku_qty[sku]+=qty
                 signature=(order,stamp.isoformat(),status,tuple(sorted(sku_qty.items())))
                 if posting in postings:
