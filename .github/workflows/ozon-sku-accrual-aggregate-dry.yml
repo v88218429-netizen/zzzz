@@ -1,4 +1,5 @@
 name: Ozon SKU accrual canonical dry proof
+# Earlier closed Dec1-20 and own tariff-field shape, no publishing
 on:
   push:
     branches: [codex/ozon-own-finance-shape-proof]
