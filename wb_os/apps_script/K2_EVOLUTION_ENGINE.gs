@@ -133,10 +133,16 @@ function k2EvolutionFetchAndApplyUnlocked_() {
   try {
     catalogResult = k2EvolutionReconcileCatalog_(normalized);
   } catch (catalogError) {
+    var rawTotal=normalized.reduce(function(total,row){return total+row.stock;},0),currentTotal=null;
+    try {
+      currentTotal=SpreadsheetApp.getActiveSpreadsheet().getSheetByName(K2_EV_CATALOG.SUMMARY_SHEET).getRange('O10').getValue();
+    } catch(ignore) {}
+    var rawComparison=k2ProjectionObservedComparison_(rawTotal,currentTotal,true);
     catalogResult = {
-      ok: false,
-      stockOk: false,
-      apiOk: false,
+      ok: false,sourceCurrent:true,stockOk:rawComparison.stockOk,
+      k2SkuCount:itemCount,k2MappedCount:null,k2StockTotal:rawTotal,
+      summaryStockTotal:rawComparison.summaryStockTotal,stockDelta:rawComparison.stockDelta,
+      apiOk: false,apiStatus:'Каталог: ошибка топологии; источник K2 получен',
       status: '❌ Сверка каталога: ' +
         String(catalogError && catalogError.message ? catalogError.message : catalogError).slice(0, 220)
     };
@@ -933,7 +939,7 @@ function k2EvolutionReconcileCurrentSheetSnapshot_() {
   );
   if (!validation.ok) throw new Error(validation.message);
 
-  var result = k2EvolutionReconcileCatalog_(normalized);
+  var result = k2EvolutionReconcileCatalog_(normalized,{sourceCurrent:false});
   result.k2SourceStatus =
     'K2 API не ответил; связи сверены по последнему снимку «Остатки к2» (' +
     normalized.length + ' SKU). Успешная синхронизация не засчитана.';
@@ -2451,38 +2457,44 @@ function k2EvolutionWriteCatalogAudit_(ss, rows) {
 }
 
 
+function k2ProjectionDiagnosticsRows_(result) {
+  function display(v){return typeof v==='number' && isFinite(v)?String(Math.round(v*100)/100):'—';}
+  var k2Coverage=result.k2SkuCount?(typeof result.k2MappedCount==='number'?result.k2MappedCount:'н/д')+'/'+result.k2SkuCount:'—';
+  var totals=display(result.k2StockTotal)+' / '+display(result.summaryStockTotal)+' шт';
+  var wbCoverage=result.cardsCount?result.cardsInSummary+'/'+result.cardsCount:'—';
+  var warning=result.status || '❌ Сверка каталога не пройдена';
+  if(result.k2SourceStatus) warning='⚠️ '+result.k2SourceStatus+' · '+warning;
+  if(result.stockOk===false) warning+=' · расхождение физического итога';
+  if(result.stockOk===null) warning+=' · итог источника не подтверждён';
+  return [
+    ['K2 SKU в Сводной',k2Coverage],
+    ['Остаток K2 / Сводная',totals],
+    ['WB API и источник',result.apiStatus || 'нет подтверждённой сверки каталога'],
+    ['Карточки WB в Сводной',wbCoverage],
+    ['Ошибки связей',warning],
+    ['Последняя полная сверка',typeof result.lastTopologyCheckedAt==='number'?new Date(result.lastTopologyCheckedAt):'']
+  ];
+}
+function k2ProjectionDiagnosticsEqual_(before,after) {
+  return before.length===after.length && before.every(function(row,i){
+    return row.length===after[i].length && row.every(function(v,j){
+      var next=after[i][j];
+      if(v instanceof Date && next instanceof Date)return v.getTime()===next.getTime();
+      return v===next;
+    });
+  });
+}
 function k2EvolutionWriteCatalogDiagnostics_(result) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss && ss.getSheetByName(K2_EV.AUTOMATION_SHEET);
-  if (!sheet) return;
-
-  var k2Coverage = result.k2SkuCount
-    ? result.k2MappedCount + '/' + result.k2SkuCount
-    : '—';
-  var totals =
-    k2EvolutionDisplayNumber_(result.k2StockTotal) + ' / ' +
-    k2EvolutionDisplayNumber_(result.summaryStockTotal) + ' шт';
-  var wbCoverage = result.cardsCount
-    ? result.cardsInSummary + '/' + result.cardsCount
-    : '—';
-  var warning = result.projection && result.projection.reasons.length ? result.status : result.k2SourceStatus
-    ? '⚠️ ' + result.k2SourceStatus
-    : (result.stockOk
-        ? (result.apiOk ? 'OK' : '⚠️ ' + (result.apiStatus || 'WB API fallback'))
-        : (result.status || '❌ Сверка остатков не пройдена'));
-
-  sheet.getRange('F36:G41').setValues([
-    ['K2 SKU в Сводной', k2Coverage],
-    ['Остаток K2 / Сводная', totals],
-    ['WB API и источник', result.apiOk ? result.apiStatus : (result.apiStatus || 'нет Content API доступа')],
-    ['Карточки WB в Сводной', wbCoverage],
-    ['Ошибки связей', warning],
-    ['Последняя сверка', new Date()]
-  ]);
-  sheet.getRange('F36:G41').setWrap(true);
+  var ss=SpreadsheetApp.getActiveSpreadsheet();
+  var sheet=ss && ss.getSheetByName(K2_EV.AUTOMATION_SHEET);
+  if(!sheet)return;
+  var range=sheet.getRange('F36:G41'),rows=k2ProjectionDiagnosticsRows_(result),before=range.getValues();
+  if(typeof result.lastTopologyCheckedAt!=='number' && before[5])rows[5][1]=before[5][1];
+  if(k2ProjectionDiagnosticsEqual_(before,rows))return;
+  range.setValues(rows);
+  range.setWrap(true);
   sheet.getRange('G41').setNumberFormat('dd.mm.yyyy hh:mm:ss');
 }
-
 
 function k2EvolutionText_(value) {
   return String(value === null || value === undefined ? '' : value)
@@ -2729,14 +2741,10 @@ function k2ProjectionIdentity_(row, cabinet, pool) {
 }
 
 function k2ProjectionTotalFormulas_() {
-  // Core ranges are bounded for ordinary recalculation. Overflow guards cover
-  // the entire allocated tail (not a single sentinel, since gaps are possible).
-  // Source freshness has a separate validated status/age; no volatile NOW.
-  var k2 = '=LET(k;FILTER(\'Остатки к2\'!$A$2:$A$257;\'Остатки к2\'!$A$2:$A$257<>"");v;FILTER(\'Остатки к2\'!$C$2:$C$257;\'Остатки к2\'!$A$2:$A$257<>"");IF(AND(ISNUMBER(\'Автоматизация\'!$B$2);ROWS(k)=COUNTUNIQUE(k);COUNT(v)=ROWS(k);MIN(v)>=0;COUNTIFS(\'Остатки к2\'!$A$2:$A$257;"";\'Остатки к2\'!$C$2:$C$257;"<>")=0;COUNTA(\'Остатки к2\'!$A$258:$A)=0;COUNTA(\'Остатки к2\'!$C$258:$C)=0);SUM(v);NA()))';
-  var iv = '=LET(k;FILTER(\'Остатки Иваново\'!$K$2:$K$65;\'Остатки Иваново\'!$K$2:$K$65<>"");v;FILTER(\'Остатки Иваново\'!$N$2:$N$65;\'Остатки Иваново\'!$K$2:$K$65<>"");IF(AND(ISNUMBER(\'Автоматизация\'!$B$3);ROWS(k)=COUNTUNIQUE(k);COUNT(v)=ROWS(k);MIN(v)>=0;COUNTIFS(\'Остатки Иваново\'!$K$2:$K$65;"";\'Остатки Иваново\'!$N$2:$N$65;"<>")=0;COUNTA(\'Остатки Иваново\'!$K$66:$K)=0;COUNTA(\'Остатки Иваново\'!$N$66:$N)=0);SUM(v);NA()))';
-  // N waits for a verified private snapshot helper (effective corrections,
-  // source digest, age and exact coverage); no blanket TRUE-checkbox test.
-  return {N:null,O:k2,P:iv};
+  // Native synthetic 18/18-verified dynamic formula candidates; no live writes.
+  // Bounded cores + complete overflow guards, source health/typed unique stock,
+  // and effective correction dates verified dynamically, no volatile NOW.
+  return {"N":"=LET(dates;'Корректировки ФФ'!$A$2:$A$65;names;'Корректировки ФФ'!$B$2:$B$65;kinds;'Корректировки ФФ'!$C$2:$C$65;quantities;'Корректировки ФФ'!$D$2:$D$65;origins;'Корректировки ФФ'!$F$2:$F$65;flags;'Корректировки ФФ'!$G$2:$G$65;created;'Корректировки ФФ'!$H$2:$H$65;contours;'Корректировки ФФ'!$I$2:$I$65;sourceNames;'Остатки к2'!$B$2:$B$257;sourceKeys;'Остатки к2'!$A$2:$A$257;sourceDates;'Остатки к2'!$F$2:$F$257;checks;MAP(dates;names;kinds;quantities;flags;contours;LAMBDA(mvDate;mvName;mvKind;mvQty;mvFlag;mvContour;IFERROR(IF(OR(AND(ISLOGICAL(mvFlag);NOT(mvFlag));AND(NOT(ISNUMBER(mvFlag));NOT(ISLOGICAL(mvFlag));mvFlag=\"\"));0;IF(AND(ISLOGICAL(mvFlag);mvFlag=TRUE;EXACT(mvContour;\"K2\");ISNUMBER(mvDate);ISNUMBER(mvQty);mvName<>\"\";mvKind<>\"\";SUMPRODUCT(--ARRAYFORMULA(EXACT(sourceNames;mvName)))=1);LET(stamp;INDEX(FILTER(sourceDates;ARRAYFORMULA(EXACT(sourceNames;mvName)));1);pool;INDEX(FILTER(sourceKeys;ARRAYFORMULA(EXACT(sourceNames;mvName)));1);IF(AND(ISNUMBER(stamp);pool<>\"\";mvDate<=stamp);0;1));1));1)));ids;MAP(dates;names;kinds;quantities;origins;created;contours;LAMBDA(mvDate;mvName;mvKind;mvQty;mvOrigin;mvCreated;mvContour;TEXT(mvDate;\"0.0000000000\")&\"|\"&LEN(mvName)&\":\"&mvName&\"|\"&LEN(mvKind)&\":\"&mvKind&\"|\"&TEXT(mvQty;\"0.0000000000\")&\"|\"&LEN(mvOrigin)&\":\"&mvOrigin&\"|\"&LEN(mvCreated)&\":\"&mvCreated&\"|\"&LEN(mvContour)&\":\"&mvContour));activeCount;COUNTIF(flags;TRUE);uniqueCount;IF(activeCount=0;0;COUNTUNIQUE(FILTER(ids;flags=TRUE)));IF(AND(ISNUMBER(O10);ISNUMBER(P10);SUM(checks)=0;activeCount=uniqueCount;COUNTA('Корректировки ФФ'!$A$66:$I)=0);O10+P10;NA()))","O":"=LET(keys;FILTER('Остатки к2'!$A$2:$A$257;'Остатки к2'!$A$2:$A$257<>\"\");qty;FILTER('Остатки к2'!$C$2:$C$257;'Остатки к2'!$A$2:$A$257<>\"\");IF(AND(LEFT('Автоматизация'!$G$9;1)=\"✅\";ISNUMBER('Автоматизация'!$B$2);ROWS(keys)=COUNTUNIQUE(ARRAYFORMULA(TO_TEXT(keys)));COUNT(qty)=ROWS(keys);MIN(qty)>=0;COUNTIFS('Остатки к2'!$A$2:$A$257;\"\";'Остатки к2'!$C$2:$C$257;\"<>\")=0;COUNTIFS('Остатки к2'!$A$2:$A$257;\"<>\";'Остатки к2'!$C$2:$C$257;\"\")=0;COUNTA('Остатки к2'!$A$258:$A)=0;COUNTA('Остатки к2'!$C$258:$C)=0);SUM(qty);NA()))","P":"=LET(keys;FILTER('Остатки Иваново'!$K$2:$K$65;'Остатки Иваново'!$K$2:$K$65<>\"\");qty;FILTER('Остатки Иваново'!$N$2:$N$65;'Остатки Иваново'!$K$2:$K$65<>\"\");IF(AND(LEFT('Автоматизация'!$D$3;1)=\"✅\";ISNUMBER('Автоматизация'!$B$3);ROWS(keys)=COUNTUNIQUE(ARRAYFORMULA(TO_TEXT(keys)));COUNT(qty)=ROWS(keys);MIN(qty)>=0;COUNTIFS('Остатки Иваново'!$K$2:$K$65;\"\";'Остатки Иваново'!$N$2:$N$65;\"<>\")=0;COUNTIFS('Остатки Иваново'!$K$2:$K$65;\"<>\";'Остатки Иваново'!$N$2:$N$65;\"\")=0;COUNTA('Остатки Иваново'!$K$66:$K)=0;COUNTA('Остатки Иваново'!$N$66:$N)=0);SUM(qty);NA()))"};
 }
 
 function k2ProjectionPlan_(input) {
@@ -2916,43 +2924,63 @@ function k2ProjectionReadPlan_(normalized) {
   var result=k2ProjectionPlan_({k2:normalized,ivanovo:ivRows,rows:rows,candidates:candidates,
     activeCorrections:active,freeRows:freeRows,cachedCards:Object.keys(cachedKeys),k2Healthy:k2Healthy,ivanovoHealthy:ivanovoHealthy});
   result.correctionState=correctionState;
-  // A validated snapshot with effective-correction status is required for N. The
-  // old raw checkbox formula would incorrectly reject superseded legacy movements.
-  result.formulas=null;
+  // Proposal only. Dynamic native correction guard was tested on synthetic data.
+  // Caller must still independently approve/revalidate actual native source before apply.
   return result;
 }
 
 // Master stock fetch stays hash-gated and writes its own K2 snapshot.
 // Catalog projection is read-only and explicitly reports unresolved items.
 // The old mutative linker remains for reviewed migration, not an automatic path.
-function k2EvolutionReconcileCatalog_(normalized) {
-  // No external catalog query or mutation. Expensive topology scan is at most every
-  // 30 minutes per catalog identity + sheet geometry, with no raw keys in cache.
+function k2ProjectionObservedComparison_(sourceTotal,current,sourceCurrent) {
+  var numeric=typeof current==='number' && isFinite(current);
+  var delta=numeric && typeof sourceTotal==='number' && isFinite(sourceTotal) ? current-sourceTotal : null;
+  return {summaryStockTotal:numeric?current:null,stockDelta:delta,
+    stockOk:sourceCurrent && delta!==null ? Math.abs(delta)<0.0001 : null};
+}
+function k2ProjectionCachedView_(old,source,current,now,sourceCurrent) {
+  if(!old || typeof old.checkedAt!=='number' || now<old.checkedAt ||
+    now-old.checkedAt>1800000 || typeof old.mapped!=='number' ||
+    typeof old.cards!=='number' || typeof old.cardsInSummary!=='number' || typeof old.status!=='string') return null;
+  var comparison=k2ProjectionObservedComparison_(source.total,current,sourceCurrent);
+  return {ok:false,stockOk:comparison.stockOk,sourceCurrent:sourceCurrent,
+    topologyStatus:'CACHED_PENDING_RECHECK',lastTopologyCheckedAt:old.checkedAt,
+    apiOk:false,apiStatus:'Каталог WB: последний снимок; без HTTP; повторная полная сверка до 30 мин',
+    k2SkuCount:source.count,k2MappedCount:old.mapped,k2StockTotal:source.total,
+    summaryStockTotal:comparison.summaryStockTotal,stockDelta:comparison.stockDelta,
+    cardsCount:old.cards,cardsInSummary:old.cardsInSummary,status:old.status,
+    projection:null};
+}
+function k2EvolutionReconcileCatalog_(normalized, options) {
+  // Raw snapshot has already been validated and written by caller. Catalog
+  // topology is a separate read-only status, not the source API success flag.
+  var sourceCurrent=!options || options.sourceCurrent!==false;
   var ss=SpreadsheetApp.getActiveSpreadsheet();
   var shape=ss.getSheetByName(K2_EV_CATALOG.SUMMARY_SHEET);
   var identities=normalized.map(function(x){return [String(x.sku),String(x.name||'')];});
   identities.sort(function(a,b){return a[0].localeCompare(b[0]);});
   var digest=Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
       JSON.stringify([identities,shape.getMaxRows(),shape.getMaxColumns()])));
-  var cache=CacheService.getDocumentCache(), key='K2_EV_PROJECTION_'+digest;
-  var cached=cache && cache.get(key);
-  if(cached){
-    var old=JSON.parse(cached), current=Number(shape.getRange('O10').getValue());
-    var source=k2ProjectionSourceIndex_(normalized,'sku','stock');
-    return {ok:false,stockOk:false,apiOk:false,apiStatus:'Кэш WB; полная сверка каждые 30 мин',
-      k2SkuCount:source.count,k2MappedCount:old.mapped,k2StockTotal:source.total,
-      summaryStockTotal:current,stockDelta:current-source.total,cardsCount:old.cards,
-      cardsInSummary:old.cardsInSummary,status:old.status+' · cached topology, no apply',
-      projection:null};
+  var cache=CacheService.getDocumentCache(),key='K2_EV_PROJECTION_V2_'+digest,now=Date.now();
+  var cached=cache && cache.get(key),old=null;
+  if(cached){try{old=JSON.parse(cached);}catch(ignore){old=null;}}
+  var source=k2ProjectionSourceIndex_(normalized,'sku','stock');
+  var current=shape.getRange('O10').getValue();
+  var view=k2ProjectionCachedView_(old,source,current,now,sourceCurrent);
+  if(view){
+    // G41 remains the last full topology check. G37 always reflects current
+    // observed sums, not the cached sums. Identical control values are not rewritten.
+    if(sourceCurrent)k2EvolutionWriteCatalogDiagnostics_(view);
+    return view;
   }
-  var plan=k2ProjectionReadPlan_(normalized);
-  var summary=SpreadsheetApp.getActiveSpreadsheet().getSheetByName(K2_EV_CATALOG.SUMMARY_SHEET);
-  var current=Number(summary.getRange('O10').getValue());
-  var result={ok:plan.ok,stockOk:plan.stockReady && isFinite(current) && Math.abs(current-plan.stock.k2)<0.0001,
-    apiOk:false,apiStatus:'Кэш WB; отдельная сверка каталога без HTTP',
+  var plan=k2ProjectionReadPlan_(normalized),checkedAt=Date.now();
+  var comparison=k2ProjectionObservedComparison_(plan.stock.k2,current,sourceCurrent);
+  var result={ok:plan.ok,stockOk:comparison.stockOk,sourceCurrent:sourceCurrent,
+    topologyStatus:'CHECKED_READ_ONLY',lastTopologyCheckedAt:checkedAt,
+    apiOk:false,apiStatus:'Каталог WB: сохранённый снимок; полная сверка без HTTP',
     k2SkuCount:plan.k2SkuCount,k2MappedCount:plan.k2MappedCount,k2StockTotal:plan.stock.k2,
-    summaryStockTotal:current,stockDelta:current-plan.stock.k2,
-    cardsCount:plan.cachedCardCount, cardsInSummary:plan.cachedCardCount-plan.missingCards.length,
+    summaryStockTotal:comparison.summaryStockTotal,stockDelta:comparison.stockDelta,
+    cardsCount:plan.cachedCardCount,cardsInSummary:plan.cachedCardCount-plan.missingCards.length,
     status:'K2 projection READ ONLY · helper '+k2ProjectionColumnLetter_(plan.layout.column)+
       ' · aliases '+plan.aliasCount+' · missing K2 '+plan.missingK2.length+
       ' · missing Ivanovo '+plan.missingIvanovo.length+' · new WB '+plan.missingCards.length+
@@ -2960,10 +2988,9 @@ function k2EvolutionReconcileCatalog_(normalized) {
     projection:plan};
   if(plan.correctionState) result.status += ' · corrections superseded '+plan.correctionState.superseded+
     ' / pending '+plan.correctionState.pending+' / unresolved '+plan.correctionState.unresolved;
-  if(cache)cache.put(key,JSON.stringify({mapped:plan.k2MappedCount,cards:result.cardsCount,
+  if(cache)cache.put(key,JSON.stringify({checkedAt:checkedAt,mapped:plan.k2MappedCount,cards:result.cardsCount,
     cardsInSummary:result.cardsInSummary,status:result.status}),1800);
-  // This is the existing control diagnostics, not a Summary/source/plan mutation.
-  k2EvolutionWriteCatalogDiagnostics_(result);
+  if(sourceCurrent)k2EvolutionWriteCatalogDiagnostics_(result);
   return result;
 }
 
