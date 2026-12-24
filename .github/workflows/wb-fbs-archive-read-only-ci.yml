@@ -1,0 +1,20 @@
+name: WB FBS archive read-only CI
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/fbs_status_archive_probe.py"
+      - "wb_worker/test_fbs_status_archive_probe.py"
+      - ".github/workflows/wb-fbs-archive-read-only-probe.yml"
+      - ".github/workflows/wb-fbs-archive-read-only-ci.yml"
+permissions:
+  contents: read
+jobs:
+  archive-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile wb_worker/fbs_status_archive_probe.py
+      - run: python3 wb_worker/test_fbs_status_archive_probe.py
