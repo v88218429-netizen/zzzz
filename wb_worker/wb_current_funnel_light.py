@@ -3,7 +3,7 @@ No business figures, credentials, spreadsheet IDs or HTTP bodies in logs.
 Manual dry run default: an explicit --apply is required for a native write.
 """
 from __future__ import annotations
-import argparse, asyncio, json, os, re, sys, urllib.parse
+import argparse, asyncio, json, os, re, sys, urllib.parse, urllib.error
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -185,26 +185,51 @@ def publish(token,book,changes):
         for a,b in zip(batch,got):
             exp=a["values"][0]; actual=(b.get("values") or [[]])[0]
             need(len(exp)==len(actual) and all(same_value(x,y) for x,y in zip(exp,actual)),"READBACK_MISMATCH")
+def safe_error(exc):
+    if isinstance(exc,urllib.error.HTTPError):
+        reason=""
+        try:
+            e=json.loads(exc.read(65536)).get("error") or {}
+            known={"ACCESS_TOKEN_SCOPE_INSUFFICIENT","SERVICE_DISABLED","PERMISSION_DENIED","UNAUTHENTICATED","NOT_FOUND","RATE_LIMIT_EXCEEDED"}
+            candidates=[e.get("status"),*((x or {}).get("reason") for x in e.get("details",[]) if isinstance(x,dict))]
+            reason=next((x for x in candidates if x in known),"")
+        except Exception: pass
+        return "HTTP_"+str(exc.code)+("_"+reason if reason else "")
+    if isinstance(exc,httpx.HTTPStatusError): return "WB_HTTP_"+str(exc.response.status_code)
+    if isinstance(exc,ValueError) and re.fullmatch(r"[A-Z_]{1,60}",str(exc)): return str(exc)
+    return type(exc).__name__
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--apply", action="store_true")
     args=parser.parse_args()
-    books=targets(); token=oauth(json.loads(os.environ["CLASPRC_JSON"]))
-    scope={a:known_items(get_range(token,b,RNP,"F3:I")) for a,b in books.items()}
+    books=targets(); token=None; scope={}; failed=False
+    try:
+        token=oauth(json.loads(os.environ["CLASPRC_JSON"]))
+        scope={a:known_items(get_range(token,b,RNP,"F3:I")) for a,b in books.items()}
+    except Exception as exc:
+        print("WB_CURRENT_SHEETS_SCOPE_BLOCKED="+safe_error(exc))
+        failed=True
+        # A read-only upstream diagnostic can still confirm source availability
+        # without writing, printing records, or claiming the destination verified.
+        if args.apply: return 1
+        scope={}
     for alias,(_,env) in SHOPS.items():
         try:
             source=asyncio.run(collect(alias,os.environ.get(env,"")))
+            if not scope:
+                print(f"WB_CURRENT_{alias.upper()}_SOURCE_ONLY=PASS coverage={len(source['rows'])}/{len(source['catalog'])}")
+                continue
             route_gate(source["observed_catalog"],scope[alias],[p for a,p in scope.items() if a!=alias])
             view=get_range(token,books[alias],VIEW,"A1:S400")
             changes,eligible,count,requested=build_plan(view,scope[alias],source,datetime.now(MOS))
             if args.apply: publish(token,books[alias],changes)
             print(f"WB_CURRENT_{alias.upper()}_{'READBACK' if args.apply else 'PROBE'}=PASS scope={eligible} coverage={count}/{requested}")
         except Exception as exc:
-            # Never log raw API responses, identifiers or private observations.
-            print(f"WB_CURRENT_{alias.upper()}_BLOCKED={type(exc).__name__}")
+            print(f"WB_CURRENT_{alias.upper()}_BLOCKED={safe_error(exc)}")
             failed=True
             continue
-    return int(locals().get("failed",False))
+    return int(failed)
 if __name__=="__main__":
     try: sys.exit(main())
     except Exception as exc:
