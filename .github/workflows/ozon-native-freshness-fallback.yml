@@ -1,0 +1,39 @@
+name: Ozon native freshness fallback
+on:
+  workflow_run:
+    workflows: ["Ozon Performance API probe", "WB FBS supply sync via GitHub"]
+    types: [completed]
+    branches: [mainggg]
+permissions:
+  contents: read
+  actions: write
+jobs:
+  guard:
+    name: Ozon freshness guard ${{ matrix.cabinet }}
+    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.repository.full_name == 'v88218429-netizen/zzzz' && github.event.workflow_run.head_repository.full_name == 'v88218429-netizen/zzzz' && (github.event.workflow_run.workflow_id == 364329494 || github.event.workflow_run.workflow_id == 402532076) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        cabinet: ['1','2']
+    concurrency:
+      group: ozon-native-freshness-fallback-${{ matrix.cabinet }}
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TARGET_CABINET: ${{ matrix.cabinet }}
+      WEBAPP_DEPLOYMENT_ID: AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw
+      WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+      GH_TOKEN: ${{ github.token }}
+      TRIGGER_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+      TRIGGER_EVENT: ${{ github.event.workflow_run.event }}
+      TRIGGER_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      TRIGGER_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      TRIGGER_REPOSITORY: ${{ github.event.workflow_run.repository.full_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read exact Light timestamp, verify no active cabinet and dispatch only if stale
+        run: python3 wb_worker/ozon_freshness_fallback_guard.py fallback

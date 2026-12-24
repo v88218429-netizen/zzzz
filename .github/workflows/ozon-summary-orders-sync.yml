@@ -1,4 +1,6 @@
 name: Ozon summary orders sync
+run-name: >-
+  ${{ inputs.freshness_recovery && format('Ozon freshness source {0} #{1}', inputs.resume_store, inputs.freshness_witness) || 'Ozon summary orders sync' }}
 # Verify the 1.3.84 full-page freshness labels and chart date axis through the existing scheduled publication path.
 # Trigger full publication after Script version capacity cleanup (2026-12-14).
 
@@ -27,6 +29,18 @@ on:
         description: Стабильный ключ контрольной точки
         type: string
         required: false
+        default: ""
+      freshness_recovery:
+        description: Guarded native stale-only fallback; not a normal replay
+        type: boolean
+        default: false
+      freshness_witness:
+        description: Exact fallback run witness
+        type: string
+        default: ""
+      freshness_expected_observed_at:
+        description: Previously verified native current timestamp or MISSING
+        type: string
         default: ""
   workflow_run:
     workflows: ["Sellmonitor GitHub worker deploy"]
@@ -213,9 +227,27 @@ jobs:
               decide("false", "source", "SCOPE_CHECK_UNAVAILABLE: " + type(exc).__name__ + "; будет использовано штатное часовое расписание.")
           PY
 
+      - name: Checkout exact guarded fallback code
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.freshness_recovery && steps.scope.outputs.run == 'true' }}
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Re-prove exact native stale timestamp after cabinet queue
+        id: freshness_recovery_gate
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.freshness_recovery && steps.scope.outputs.run == 'true' }}
+        env:
+          FRESHNESS_WITNESS: ${{ inputs.freshness_witness }}
+          FRESHNESS_EXPECTED_OBSERVED_AT: ${{ inputs.freshness_expected_observed_at }}
+          FRESHNESS_REQUESTED_STORE: ${{ inputs.resume_store }}
+          FRESHNESS_PHASE: ${{ inputs.resume_phase }}
+          FRESHNESS_ATTEMPT: ${{ inputs.resume_attempt }}
+          FRESHNESS_SOURCE_KEY: ${{ inputs.resume_source_key }}
+        run: python3 wb_worker/ozon_freshness_fallback_guard.py prepublish
+
       - name: Fetch Ozon Seller API pages, publish and verify this cabinet
         id: publish
-        if: ${{ steps.scope.outputs.run == 'true' && (github.event_name != 'workflow_run' || steps.deploy_scope.outputs.run == 'true') && steps.schedule_freshness.outputs.run != 'false' }}
+        if: ${{ steps.scope.outputs.run == 'true' && (github.event_name != 'workflow_run' || steps.deploy_scope.outputs.run == 'true') && steps.schedule_freshness.outputs.run != 'false' && (github.event_name != 'workflow_dispatch' || !inputs.freshness_recovery || steps.freshness_recovery_gate.outputs.run == 'true') }}
         shell: bash
         env:
           RESUME_STORE: ${{ matrix.store }}
@@ -1212,7 +1244,7 @@ jobs:
 
   recover:
     needs: publish
-    if: ${{ always() && needs.publish.result == 'failure' && (github.event_name != 'workflow_dispatch' || inputs.resume_attempt != '5') }}
+    if: ${{ always() && needs.publish.result == 'failure' && (github.event_name != 'workflow_dispatch' || (inputs.resume_attempt != '5' && !inputs.freshness_recovery)) }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
