@@ -36,6 +36,13 @@ class TestArchive(unittest.TestCase):
         self.assertEqual(r["matched_valid"],0)
         self.assertEqual(r["unarchived_or_missing"],1)
         self.assertEqual(r["wb_status_counts"],{})
+    def test_page_count_mismatch_aggregate_only(self):
+        page={"known":["synthetic-private-id"],"candidates":[],"archive_required":1,"next_row":None}
+        with mock.patch.object(poll,"bridge",return_value=page,create=True),mock.patch("builtins.print") as output:
+            with self.assertRaisesRegex(RuntimeError,"CANDIDATE_COUNT"): probe.scan()
+        diagnostic=str(output.call_args)
+        self.assertIn("candidate_count",diagnostic)
+        self.assertNotIn("synthetic-private-id",diagnostic)
     def test_empty_queue_does_not_call_source(self):
         self.assertEqual(probe.collect([],lambda *a:self.fail("source called"))["pages"],0)
 if __name__=="__main__":
