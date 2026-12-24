@@ -59,12 +59,12 @@ test('archive-only probe returns exact older unresolved dates and cannot publish
  assert.equal(writes.length,0);
 });
 
-test('capacity arithmetic: exact observed current baseline, reserve, no hidden trim',()=>{
- let {api}=fixture();let state={allocated:9961656,orderRows:56680,orderCols:88,orderLast:56680,historyRows:122769,historyCols:19,historyLast:122769};
- let p=api.capacity(state,0,200,10000,false);assert.equal(p.headroom,38344);assert.equal(p.historyTail,0);assert.equal(p.maxEvents,1491);assert.equal(p.historyGrowth,3800);assert.equal(p.allowed,true);
- p=api.capacity(state,200,200,0,true);assert.equal(p.orderGrowth,17600);assert.equal(p.historyGrowth,3800);assert.equal(p.allowed,true);
+test('capacity arithmetic: synthetic grid, reserve, no hidden trim',()=>{
+ let {api}=fixture();let state={allocated:9950000,orderRows:50000,orderCols:80,orderLast:50000,historyRows:100000,historyCols:20,historyLast:100000};
+ let p=api.capacity(state,0,200,10000,false);assert.equal(p.headroom,50000);assert.equal(p.historyTail,0);assert.equal(p.maxEvents,2000);assert.equal(p.historyGrowth,4000);assert.equal(p.allowed,true);
+ p=api.capacity(state,200,200,0,true);assert.equal(p.orderGrowth,16000);assert.equal(p.historyGrowth,4000);assert.equal(p.allowed,true);
  p=api.capacity({...state,allocated:9999990},0,1,0,false);assert.equal(p.allowed,false);
- p=api.capacity({...state,allocated:9999990,historyLast:122759},0,10,0,false);assert.equal(p.allowed,true);assert.equal(p.historyGrowth,0);
+ p=api.capacity({...state,allocated:9999990,historyLast:99990},0,10,0,false);assert.equal(p.allowed,true);assert.equal(p.historyGrowth,0);
 });
 test('Sanych full canonical history fails before atomic status mutation',()=>{
  let {api,rows,history,writes,fault,calls}=fixture('SANYCH',9999990-5900-26);fault.open=true;
