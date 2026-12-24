@@ -17,10 +17,10 @@ function setup(count=2){
  function coords(range){let m=range.match(/^'([^']+)'!A1:[A-Z]+(\d+)$/);assert(m);return tabs.get(m[1]);}
  function byId(id){return Array.from(tabs.values()).find(t=>t.id===id);}
  const Native={
-  get(id){calls.get++;return {spreadsheetId:id,sheets:Array.from(tabs.values()).map(t=>({properties:{sheetId:t.id,title:t.name,hidden:t.hidden,gridProperties:{rowCount:t.rows,columnCount:t.cols}}}))};},
+  get(id){calls.get++;if(fault.mode==='external'&&calls.get===2){tabs.get('Дни').data[6][8]=1234;fault.mode='';}return {spreadsheetId:id,sheets:Array.from(tabs.values()).map(t=>({properties:{sheetId:t.id,title:t.name,hidden:t.hidden,gridProperties:{rowCount:t.rows,columnCount:t.cols}}}))};},
   Values:{
    batchGet(id,o){calls.reads++;return {valueRanges:o.ranges.map(q=>{let t=coords(q);assert(t);let rows=t.data.map((r,i)=>r.map((v,j)=>o.valueRenderOption==='FORMULA'&&rawOverride.has(t.name+'|'+i+'|'+j)?rawOverride.get(t.name+'|'+i+'|'+j):v));return {values:rows};})};},
-   batchGetByDataFilter(o,id){calls.readbacks++;return {valueRanges:o.dataFilters.slice().reverse().map(f=>{let q=f.gridRange,t=byId(q.sheetId);return {dataFilters:[{gridRange:q}],valueRange:{values:Array.from({length:q.endRowIndex-q.startRowIndex},(_,i)=>Array.from({length:q.endColumnIndex-q.startColumnIndex},(_,j)=>t.data[q.startRowIndex+i]?.[q.startColumnIndex+j]??''))}};})};}
+   batchGetByDataFilter(o,id){calls.readbacks++;return {valueRanges:o.dataFilters.slice().reverse().map(f=>{let q=f.gridRange,t=byId(q.sheetId);return {dataFilters:[{gridRange:q}],valueRange:{values:Array.from({length:q.endRowIndex-q.startRowIndex},(_,i)=>Array.from({length:q.endColumnIndex-q.startColumnIndex},(_,j)=>o.valueRenderOption==='FORMULA'&&rawOverride.has(t.name+'|'+(q.startRowIndex+i)+'|'+(q.startColumnIndex+j))?rawOverride.get(t.name+'|'+(q.startRowIndex+i)+'|'+(q.startColumnIndex+j)):(t.data[q.startRowIndex+i]?.[q.startColumnIndex+j]??'')))}};})};}
   },
   batchUpdate(body,id){calls.updates++;if(fault.mode==='before'){fault.mode='';throw Error('timeout-before');}
     for(const req of body.requests){
@@ -87,4 +87,19 @@ test('synthetic full 146 SKU per day bounded after sparse coalescing',()=>{
 test('dormant writer not exposed; only authenticated dry action',()=>{
  const auth=src.indexOf('sellmonitorGithubWebAuth_(body.token || body.key, action)'),plan=src.indexOf("action === 'ozon_light_orders_atomic_plan'");
  assert(auth>=0&&plan>auth);assert(!src.includes("action === 'ozon_light_orders_atomic_pilot'"));
+});
+
+test('same stamp different actual source conflict remains fail-closed',()=>{
+ const x=setup(2);x.context.ozLightOrdersAtomicPilotCommit_(x.pilot(x.current));let r=x.current.records.map(v=>({...v}));r.find(v=>v.day===to).order_amount_minor+=1;
+ assert.equal(x.context.ozLightOrdersAtomicDry_(payload(r)).error,'OZA_WITNESS_DIGEST_CONFLICT');assert.equal(x.calls.updates,1);
+});
+test('existing source tag whitespace/order canonical, real unrelated flags retained',()=>{
+ const a=setup(2),b=setup(2);a.tabs.get('Дни').data[6][26]='prior | [ORDER_RUB] COMPLETE old | [API_AUTO] old | MANUAL_KEEP';
+ b.tabs.get('Дни').data[6][26]='prior | [API_AUTO] old | [ORDER_RUB] COMPLETE old | MANUAL_KEEP';
+ a.context.ozLightOrdersAtomicPilotCommit_(a.pilot(a.current));b.context.ozLightOrdersAtomicPilotCommit_(b.pilot(b.current));
+ let x=a.tabs.get('Дни').data[6][26],y=b.tabs.get('Дни').data[6][26];assert.equal(x,y);assert.match(x,/MANUAL_KEEP/);assert.match(x,/ORDER_RUB\] COMPLETE/);
+ assert.equal(a.context.ozLightOrdersAtomicPilotCommit_(a.pilot(a.current)).no_write,true);
+});
+test('external change after plan is rejected before atomic write',()=>{
+ let x=setup(2);x.fault.mode='external';assert.throws(()=>x.context.ozLightOrdersAtomicPilotCommit_(x.pilot(x.current)),/OZA_PREWRITE_CHANGED_VALUE/);assert.equal(x.calls.updates,0);assert.equal(x.tabs.get('Дни').data[6][8],1234);
 });
