@@ -7,7 +7,7 @@ import ozon_own_finance_shape_proof as proof
 from ozon_sku_accrual_aggregate_PROPOSAL import aggregate
 proof.ROUTES.update({"/v3/product/list","/v3/product/info/list"})
 def own_roster(fetch):
-    cursor="";seen=set();products=[];h=Counter();shape=set();source_shape=set()
+    cursor="";seen=set();products=[];h=Counter();shape=set();source_shape=set();commission_shape=set()
     for _ in range(10):
         p=proof.obj(fetch("/v3/product/list",{"filter":{"visibility":"ALL"},"last_id":cursor,"limit":1000}));p=proof.obj(p.get("result",p))
         items=p.get("items");proof.require(isinstance(items,list),"CATALOG_PAGE")
@@ -30,6 +30,12 @@ def own_roster(fetch):
             r=proof.obj(r);pid=proof.idval(r.get("id") or r.get("product_id"))
             proof.require(pid in subset and pid not in verified,"CATALOG_INFO_ID");verified.add(pid)
             shape.update(k for k in r if proof.KEY.fullmatch(k))
+            commissions=proof.arr(r.get("commissions"))
+            if commissions:h["catalog_products_with_commissions"]+=1
+            for cm in commissions:
+                cm=proof.obj(cm);commission_shape.update(k for k in cm if proof.KEY.fullmatch(k));h["catalog_commission_rows"]+=1
+            h["catalog_vat_metadata_present"]+=r.get("vat") is not None
+            h["catalog_volume_weight_present"]+=r.get("volume_weight") is not None
             sku=proof.idval(r.get("sku"))
             if sku:roster.add(sku);h["top_sku_present"]+=1
             for src in proof.arr(r.get("sources")):
@@ -39,7 +45,7 @@ def own_roster(fetch):
         h["catalog_info_calls"]+=1
     proof.require(len(products)==len(verified)>0 and bool(roster),"CATALOG_COMPLETE")
     h["catalog_products"]=len(products);h["catalog_skus"]=len(roster)
-    return roster,h,sorted(shape),sorted(source_shape)
+    return roster,h,sorted(shape),sorted(source_shape),sorted(commission_shape)
 def accrual_day(fetch,day):
     cur="";seen=set();out=[]
     for _ in range(50):
@@ -58,9 +64,9 @@ def main():
     client=os.environ.get(k+"CLIENT_ID","");key=os.environ.get(k+"API_KEY","")
     proof.require(bool(proof.IDENT.fullmatch(client)) and bool(key) and not os.environ.get(other+"CLIENT_ID") and not os.environ.get(other+"API_KEY"),"IDENTITY")
     def fetch(path,body):return proof.safe_post(client,key,path,body)
-    roster,counts,shape,source_shape=own_roster(fetch)
+    roster,counts,shape,source_shape,commission_shape=own_roster(fetch)
     h=Counter();seen_sku=set();gate=Counter()
-    for d in range(21,25):
+    for d in range(1,21):
         day=dt.date(2026,12,d).isoformat();rows=accrual_day(fetch,day)
         try:a=aggregate(day,rows,roster)
         except ValueError as ex:
@@ -73,8 +79,8 @@ def main():
             seen_sku.add(sku["sku"]);h["attributed_posting_rows"]+=sku["posting_rows"];h["attributed_item_leaves"]+=sku["item_leaves"];h["component_residual_rows"]+=sku["residual_rows"];h["partial_component_rows"]+=sku["partial_component_rows"]
         h.update(a["unallocated_reasons"])
     h["distinct_attributed_skus"]=len(seen_sku)
-    print("OZON_SKU_ACCRUAL_DRY="+json.dumps({"catalog":dict(counts),"catalog_fields":shape,"catalog_source_fields":source_shape,"aggregate_counts":dict(h),"gate_counts":dict(gate),"writes":0,"profit_claimed":False},sort_keys=True),flush=True)
-    proof.require(h["days_native_arithmetic_verified"]==4,"DRY_DAYS")
+    print("OZON_SKU_ACCRUAL_DRY="+json.dumps({"catalog":dict(counts),"catalog_fields":shape,"catalog_source_fields":source_shape,"catalog_commission_fields":commission_shape,"aggregate_counts":dict(h),"gate_counts":dict(gate),"writes":0,"profit_claimed":False},sort_keys=True),flush=True)
+    proof.require(h["days_native_arithmetic_verified"]==20,"DRY_DAYS")
 if __name__=="__main__":
     try:main()
     except Exception as ex:
