@@ -1,0 +1,188 @@
+"""Current-day WB funnel observations; isolated from every closed-day publisher.
+No business figures, credentials, spreadsheet IDs or HTTP bodies in logs.
+Manual dry run default: an explicit --apply is required for a native write.
+"""
+from __future__ import annotations
+import argparse, asyncio, json, os, re, sys, urllib.parse
+from datetime import datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from zoneinfo import ZoneInfo
+import httpx
+from traffic_sync import _catalog_nm_ids, _request, ANALYTICS, FUNNEL_BATCH_SIZE
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"sellmonitor_github_worker"))
+from sanych_rnp_owner_auth import oauth, call
+
+MOS=ZoneInfo("Europe/Moscow")
+SHOPS={"ap":("Саныч","WB_API_TOKEN_AP"),"aa":("AIR","WB_API_TOKEN_AA"),"yv":("Хозяюшка","WB_API_TOKEN_YV")}
+API="https://sheets.googleapis.com/v4/spreadsheets/"
+RNP="01_Дни"
+VIEW="00_Оперативный_срез"
+HEADER=["Дата","nmId","Артикул","Заказы ВБ, шт","Заказы ВБ, ₽","Переходы в карточку","В корзину","Реклама ВБ, ₽","Рекл. показы","Рекл. клики","CPC, ₽","Заказы SM, шт","Заказы SM, ₽","Продажи SM, шт","Выручка SM, ₽","Прибыль SM, ₽ · предв.","Штраф ВБ, ₽","Хранение ВБ, ₽","Статус / источник"]
+MARK=" | WB_CUR:"
+FIELDS=("orderCount","orderSum","openCount","cartCount")
+
+def need(condition, reason):
+    if not condition: raise ValueError(reason)
+def targets():
+    # Reuse the already-approved Light mapping without adding native IDs to a new file.
+    text=(Path(__file__).resolve().parents[1]/"sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs").read_text()
+    segment=text.split("function sellmonitorGithubWriteWbTrafficLiteTables_",1)[1].split("var headers",1)[0]
+    found=dict(re.findall(r"'([^']+)':'([A-Za-z0-9_-]+)'",segment))
+    need(set(found)=={v[0] for v in SHOPS.values()} and len(set(found.values()))==3,"LIGHT_ROUTE_INVALID")
+    return {a:found[v[0]] for a,v in SHOPS.items()}
+def sku(value):
+    s=re.sub(r"[\s,]","",str(value))
+    need(re.fullmatch(r"[1-9][0-9]{0,15}",s) is not None,"BAD_SKU")
+    return int(s)
+def number(v, count):
+    if v is None or v=="": return None
+    need(not isinstance(v,bool),"BAD_NUMERIC")
+    n=Decimal(str(v))
+    need(n.is_finite() and n>=0 and (not count or n==n.to_integral_value()),"BAD_NUMERIC")
+    return int(n) if count else float(n)
+def extract(raw, asked, today):
+    need(isinstance(raw,list),"BAD_FUNNEL")
+    rows={}
+    seen=set()
+    for item in raw:
+        prod=item["product"]; nm=sku(prod["nmId"])
+        need(nm in asked and nm not in seen,"FOREIGN_OR_DUP_SKU"); seen.add(nm)
+        history=item.get("history") or []
+        need(isinstance(history,list),"BAD_HISTORY")
+        today_rows=[d for d in history if str(d.get("date",""))[:10]==today]
+        need(len(today_rows)<=1,"DUP_CURRENT_DATE")
+        if not today_rows: continue
+        row=today_rows[0]
+        vals=[number(row.get(f), i!=1) for i,f in enumerate(FIELDS)]
+        # Missing fields are never zeros and must not overwrite previously observed values.
+        if all(v is not None for v in vals): rows[nm]=vals
+    return rows
+
+async def collect(alias, token):
+    start=datetime.now(MOS); day=start.date().isoformat()
+    need(bool(token),"TOKEN_MISSING")
+    async with httpx.AsyncClient(timeout=65) as client:
+        catalog=set(await _catalog_nm_ids(client,token)); need(bool(catalog),"CATALOG_EMPTY")
+        rows={}; all_ids=sorted(catalog)
+        for i in range(0,len(all_ids),FUNNEL_BATCH_SIZE):
+            if i: await asyncio.sleep(20)
+            batch=all_ids[i:i+FUNNEL_BATCH_SIZE]
+            raw=await _request(client,token,"POST",ANALYTICS+"/api/analytics/v3/sales-funnel/products/history",json={
+                "selectedPeriod":{"start":(start.date()-timedelta(days=1)).isoformat(),"end":day},
+                "nmIds":batch,"skipDeletedNm":True,"aggregationLevel":"day"})
+            current=extract(raw,set(batch),day)
+            need(not(set(current)&set(rows)),"DUP_SKU")
+            rows.update(current)
+    finish=datetime.now(MOS)
+    need(finish.date()==start.date() and finish-start<timedelta(minutes=15) and bool(rows),"CURRENT_SOURCE_UNVERIFIED")
+    return {"day":day,"observed":finish.isoformat(timespec="seconds"),"catalog":catalog,"rows":rows}
+
+def normalize_day(v):
+    s=str(v or "")
+    for fmt in ("%d.%m.%Y","%Y-%m-%d"):
+        try: return datetime.strptime(s,fmt).date().isoformat()
+        except ValueError: pass
+    return ""
+def row_get(row,i): return row[i] if i<len(row) else ""
+def known_items(rows):
+    out={}
+    for row in rows:
+        # F,G,H,I: identity, vendor, title, parameter
+        if row_get(row,3)!="pcs_ordersCount" or not row_get(row,0): continue
+        n=sku(row[0]); need(n not in out,"DUP_RNP_SKU")
+        out[n]=str(row_get(row,1) or row_get(row,2) or n)
+    need(bool(out),"RNP_SCOPE_EMPTY")
+    return out
+def get_range(token, book, sheet, area):
+    rng=urllib.parse.quote("'"+sheet+"'!"+area,safe="")
+    return call(API+book+"/values/"+rng+"?valueRenderOption=FORMATTED_VALUE",token=token).get("values",[])
+def route_gate(catalog, own, other):
+    matched=set(catalog)&set(own)
+    need(len(matched)>=0.65*len(own) and len(matched)>=0.65*len(catalog),"SHOP_CATALOG_SCOPE_MISMATCH")
+    need(all(len(set(catalog)&set(ids))<0.10*len(catalog) for ids in other),"SHOP_CROSS_SCOPE")
+    return matched
+def status_text(old,source,cov):
+    old=str(old or "")
+    if MARK in old:
+        original,previous=old.rsplit(MARK,1)
+        previous=previous.split(";",1)[0]
+        need(datetime.fromisoformat(previous)<=datetime.fromisoformat(source),"OLDER_WB_OBSERVATION")
+        old=original
+    return old+MARK+source+"; ВБ funnel API · текущий день; "+cov
+def build_plan(view, items, source, now):
+    need(len(view)>=4 and view[3]==HEADER,"OPERATIONAL_HEADER_MISMATCH")
+    day=source["day"]; stamp=source["observed"]
+    need(day==now.date().isoformat() and datetime.fromisoformat(stamp).date().isoformat()==day,
+         "SOURCE_DATE_MISMATCH")
+    need(timedelta(0)<=now-datetime.fromisoformat(stamp)<=timedelta(minutes=20),"SOURCE_STALE")
+    current={}; changes=[]; last=len(view)
+    for i,row in enumerate(view[4:],5):
+        d=normalize_day(row_get(row,0))
+        if not d or d!=day: continue
+        n=sku(row_get(row,1)) if row_get(row,1) else 0
+        need(n not in current,"DUP_VIEW_KEY")
+        current[n]=(i,row)
+    observed=source["rows"]; eligible={n:v for n,v in observed.items() if n in items}
+    need(bool(eligible),"NO_MATCHED_CURRENT_DATA")
+    count=len(observed); requested=len(source["catalog"])
+    coverage=f"покрытие {count}/{requested}; наблюдение, не закрытый факт"
+    def put(area, values): changes.append({"range":"'"+VIEW+"'!"+area,"values":[values]})
+    for n,vals in [(0,[sum(v[i] for v in observed.values()) for i in range(4)]),*sorted(eligible.items())]:
+        if n in current:
+            i,row=current[n]
+            old=str(row_get(row,18))
+            if MARK not in old and any(row_get(row,k)!="" for k in range(3,7)):
+                # Existing nonempty WB snapshot from a foreign writer cannot be displaced
+                # unless its known HH:MM MSK observation is not newer.
+                m=re.search(r"(?:ВБ API|WB API).*?(\d\d):(\d\d)\s*МСК",old)
+                need(bool(m),"UNVERSIONED_EXISTING_WB")
+                prior=now.replace(hour=int(m[1]),minute=int(m[2]),second=0,microsecond=0)
+                need(prior<=datetime.fromisoformat(stamp),"OLDER_WB_OBSERVATION")
+            put(f"D{i}:G{i}",vals)
+            put(f"S{i}",[status_text(old,stamp,coverage)])
+        else:
+            last+=1; need(last<=400,"OPERATIONAL_CAPACITY_EXHAUSTED")
+            put(f"A{last}:G{last}",[day, n if n else "",items.get(n,"Весь магазин"),*vals])
+            put(f"S{last}",[status_text("",stamp,coverage)])
+    return changes,len(eligible),count,requested
+def same_value(a,b):
+    if isinstance(a,(int,float)) and isinstance(b,(int,float)): return abs(a-b)<1e-8
+    return a==b
+def publish(token,book,changes):
+    call(API+book+"/values:batchUpdate","POST",token=token,payload={"valueInputOption":"RAW","data":changes})
+    # Read back every submitted range, no payload printed.
+    for i in range(0,len(changes),50):
+        batch=changes[i:i+50]
+        query=urllib.parse.urlencode([("ranges",x["range"]) for x in batch]+[("valueRenderOption","UNFORMATTED_VALUE")])
+        data=call(API+book+"/values:batchGet?"+query,token=token)
+        got=data.get("valueRanges") or []
+        need(len(got)==len(batch),"READBACK_RANGE_COUNT")
+        for a,b in zip(batch,got):
+            exp=a["values"][0]; actual=(b.get("values") or [[]])[0]
+            need(len(exp)==len(actual) and all(same_value(x,y) for x,y in zip(exp,actual)),"READBACK_MISMATCH")
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--apply", action="store_true")
+    args=parser.parse_args()
+    books=targets(); token=oauth(json.loads(os.environ["CLASPRC_JSON"]))
+    scope={a:known_items(get_range(token,b,RNP,"F3:I15000")) for a,b in books.items()}
+    for alias,(_,env) in SHOPS.items():
+        try:
+            source=asyncio.run(collect(alias,os.environ.get(env,"")))
+            route_gate(source["catalog"],scope[alias],[p for a,p in scope.items() if a!=alias])
+            view=get_range(token,books[alias],VIEW,"A1:S400")
+            changes,eligible,count,requested=build_plan(view,scope[alias],source,datetime.now(MOS))
+            if args.apply: publish(token,books[alias],changes)
+            print(f"WB_CURRENT_{alias.upper()}_{'READBACK' if args.apply else 'PROBE'}=PASS scope={eligible} coverage={count}/{requested}")
+        except Exception as exc:
+            # Never log raw API responses, identifiers or private observations.
+            print(f"WB_CURRENT_{alias.upper()}_BLOCKED={type(exc).__name__}")
+            failed=True
+            continue
+    return int(locals().get("failed",False))
+if __name__=="__main__":
+    try: sys.exit(main())
+    except Exception as exc:
+        print("WB_CURRENT_SETUP_BLOCKED="+type(exc).__name__)
+        sys.exit(1)
