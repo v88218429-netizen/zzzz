@@ -1,0 +1,61 @@
+name: WB FBS native watchdog admin
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/fbs_native_watchdog_admin.py"
+      - "wb_worker/test_fbs_native_watchdog_admin.py"
+      - ".github/workflows/wb-fbs-native-watchdog-admin.yml"
+  push:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/fbs_native_watchdog_admin.py"
+      - ".github/workflows/wb-fbs-native-watchdog-admin.yml"
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile wb_worker/fbs_native_watchdog_admin.py
+      - run: python3 wb_worker/test_fbs_native_watchdog_admin.py
+  install:
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[fbs-status-native-watchdog-install]') }}
+    needs: offline
+    name: "Install FBS watchdog ${{ matrix.client }}"
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        client: [SANYCH, AIR, HOZYAYUSHKA]
+    concurrency:
+      group: wb-fbs-status-only-${{ matrix.client }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FBS_CLIENT: ${{ matrix.client }}
+      FBS_WATCHDOG_MODE: install
+      GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 wb_worker/fbs_native_watchdog_admin.py
+  verify:
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[fbs-status-native-watchdog-install]') }}
+    needs: install
+    name: Observe two independently timed native readbacks
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      FBS_WATCHDOG_MODE: verify
+      GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 wb_worker/fbs_native_watchdog_admin.py
