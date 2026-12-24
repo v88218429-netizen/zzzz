@@ -6,13 +6,13 @@ const histHeader=['Время фиксации','ID заказа','Артику�
 const serial=ms=>(ms+3*3600000)/86400000+25569;
 const now=Date.now(), stamp=new Date(now).toISOString();
 function row(id,wb,old=5,age=20){let r=Array(59).fill('');r[0]=id;r[1]=serial(now-age*86400000);r[4]='complete';r[5]=wb;r[6]='old human';r[7]='manual article';r[21]=serial(now-10*86400000);r[22]=serial(now-old*86400000);r[30]='manual note';return r}
-function fixture(client='HOZYAYUSHKA',occupied=0){
+function fixture(client='HOZYAYUSHKA',occupied=0,gridRows=100){
  let rows=[orderHeader,row('1234567','waiting'),row('2345678','ready_for_pickup'),row('3456789','sold'),row('4567890','sorted',0),row('5678901','waiting',5,130)];
  let history=[histHeader],writes=[],props=new Map(),fault={open:false,concurrentGrowth:false},calls={open:0,meta:0};
  const ID=code.match(new RegExp(client+":'([^']+)'"))[1];
  function read(range){let m=range.match(/^'([^']+)'!([A-Z]+)(\d+):([A-Z]+)(\d+)$/);assert.ok(m);let col=x=>[...x].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);let vals=m[1]==='📦 FBS Заказы'?rows:history;return {values:vals.slice(Number(m[3])-1,Number(m[5])).map(r=>r.slice(col(m[2])-1,col(m[4])))};}
  const Sheets={Spreadsheets:{
-  get:id=>{calls.meta++;assert.equal(id,ID);return {spreadsheetId:id,properties:{timeZone:'Europe/Moscow'},sheets:[{properties:{title:'📦 FBS Заказы',sheetId:1,gridProperties:{rowCount:100,columnCount:59}}},{properties:{title:'🕘 История статусов',sheetId:2,gridProperties:{rowCount:client==='SANYCH'?1:100,columnCount:26}}},...(occupied?[{properties:{title:'allocation',sheetId:3,gridProperties:{rowCount:occupied,columnCount:1}}}]:[])]};},
+  get:id=>{calls.meta++;assert.equal(id,ID);return {spreadsheetId:id,properties:{timeZone:'Europe/Moscow'},sheets:[{properties:{title:'📦 FBS Заказы',sheetId:1,gridProperties:{rowCount:gridRows,columnCount:59}}},{properties:{title:'🕘 История статусов',sheetId:2,gridProperties:{rowCount:client==='SANYCH'?1:100,columnCount:26}}},...(occupied?[{properties:{title:'allocation',sheetId:3,gridProperties:{rowCount:occupied,columnCount:1}}}]:[])]};},
   Values:{batchGet:(id,opt)=>{assert.equal(id,ID);return {valueRanges:opt.ranges.map(read)}},get:(id,range,opt)=>read(range)},
   batchUpdate:(body,id)=>{assert.equal(id,ID);if(fault.concurrentGrowth)throw Error('synthetic atomic grid limit');writes.push(body.requests);body.requests.forEach(req=>{
     let unwrap=c=>c.userEnteredValue.numberValue??c.userEnteredValue.stringValue??'';
@@ -32,7 +32,7 @@ test('candidate includes supplier complete and old unresolved; no terminal/fresh
 });
 test('atomic changed event plus unchanged checked W only; repeat same payload idempotent',()=>{
  let {api,rows,history,writes}=fixture(),oldV=rows[2][21],oldManual=rows[1][30],b={client:'HOZYAYUSHKA',source:'wb_marketplace_status',observations:[obs('1234567',2,'canceled_by_client'),obs('2345678',3,'ready_for_pickup')]};
- let a=api.apply(b);assert.equal(a.changed,1);assert.equal(a.unchanged,1);assert.equal(a.state_readback,true);assert.equal(a.history_readback,true);
+ let a=api.apply(b);assert.equal(a.changed,1);assert.equal(a.unchanged,1);assert.equal(a.state_readback,true);assert.equal(a.history_readback,true);assert.equal(a.compact_state_read,true);assert.equal(a.state_read_batches,2);assert.equal(a.state_read_requested_cells,40);assert.equal(a.native_write_batches,1);assert.equal(a.history_read_batches,1);
  assert.equal(rows[1][5],'canceled_by_client');assert.equal(rows[2][21],oldV);assert.equal(rows[2][22],serial(now));assert.equal(rows[1][30],oldManual);
  assert.equal(history.length,2);assert.equal(history[1][0],serial(now));assert.equal(history[1][7],'canceled_by_client');assert.equal(history[1][11],'WB_STATUS_API_OBSERVED');assert.equal(writes.length,1);assert.ok(writes[0].some(x=>x.updateCells)&&writes[0].some(x=>x.appendCells));
  let repeat=api.apply(b);assert.equal(repeat.checked,0);assert.equal(repeat.changed,0);assert.equal(repeat.replay,2);assert.equal(history.length,2);assert.equal(writes.length,1);
@@ -89,4 +89,12 @@ test('concurrent growth after preflight is atomic failure, not a partial status 
  let {api,rows,history,writes,fault}=fixture('SANYCH');fault.concurrentGrowth=true;
  assert.throws(()=>api.apply({client:'SANYCH',source:'wb_marketplace_status',observations:[obs('1234567',2,'sold')]}),/atomic grid limit/);
  assert.equal(rows[1][5],'waiting');assert.equal(history.length,1);assert.equal(writes.length,0);
+});
+
+test('scattered groups retain original read strategy, no extra native read roundtrips',()=>{
+ let {api,rows,history,writes}=fixture('HOZYAYUSHKA',0,600),observations=[];
+ for(let i=0;i<21;i++){let pos=10+i*20,id=String(7000000+i);rows[pos-1]=row(id,'waiting');observations.push(obs(id,pos,'sold'));}
+ let out=api.apply({client:'HOZYAYUSHKA',source:'wb_marketplace_status',observations});
+ assert.equal(out.checked,21);assert.equal(out.changed,21);assert.equal(out.compact_state_read,false);assert.equal(out.state_read_batches,2);assert.equal(out.state_read_requested_cells,21*23*2);
+ assert.equal(writes.length,1);assert.equal(history.length,22);
 });
