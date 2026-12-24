@@ -10466,6 +10466,12 @@ function wbContentRosterCompare_(state,raw,known) {
   return {records:records,nontrash:actual.length,price_expected:exp.length,expected_matches:same.length,
     price_only:exp.length-same.length,content_only:actual.length-same.length,nontrash_not_in_rnp:nontrashNotRoster.length};
 }
+function wbContentRosterWriteGroup_(target,g,width) {
+  // Vendor codes and source timestamps can look like dates. Set literal text first.
+  target.getRange(g.start,4,g.values.length,4).setNumberFormat('@');
+  target.getRange(g.start,12,g.values.length,3).setNumberFormat('@');
+  target.getRange(g.start,1,g.values.length,width).setValues(g.values);
+}
 function sellmonitorGithubPublishWbContentRoster_(body) {
   var now=new Date(),state=wbContentRosterPayload_(body,now.getTime(),Utilities.formatDate(now,'Europe/Moscow','yyyy-MM-dd'));
   var routes={aa:'1-j79hqo5cKfz72SVqWzgFTV4eJeaNH2W5RsPr1P4rNg',yv:'1H_UpoQa0ZsY3hnnS6R4cM2xXiqezFRYa0ZDLhVYfZbQ'},
@@ -10508,12 +10514,7 @@ function sellmonitorGithubPublishWbContentRoster_(body) {
       var groups=[]; writes.sort(function(a,b){return a.r-b.r;}).forEach(function(w){
         var g=groups[groups.length-1];if(!g||g.start+g.values.length!==w.r){g={start:w.r,values:[]};groups.push(g);}g.values.push(w.row);
       });
-      groups.forEach(function(g){
-        // WB vendor codes can look like dates (e.g. 07,09,2022). Keep exact source strings.
-        target.getRange(g.start,4,g.values.length,4).setNumberFormat('@');
-        target.getRange(g.start,12,g.values.length,3).setNumberFormat('@');
-        target.getRange(g.start,1,g.values.length,header.length).setValues(g.values);
-      });
+      groups.forEach(function(g){wbContentRosterWriteGroup_(target,g,header.length);});
       SpreadsheetApp.flush();
       groups.forEach(function(g){
         var back=target.getRange(g.start,1,g.values.length,header.length).getValues();
