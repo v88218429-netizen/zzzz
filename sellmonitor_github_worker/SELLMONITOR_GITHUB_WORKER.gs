@@ -8522,6 +8522,7 @@ function doPost(e) {
     if (action === 'hz_order_feed_private') return sellmonitorGithubWebJson_(hzOrderFeedPrivate_(body));
     if(action==='fbs_status_poll_candidates')return sellmonitorGithubWebJson_(fbsPollCandidates_(body));
     if(action==='fbs_status_poll_apply')return sellmonitorGithubWebJson_(fbsPollApply_(body));
+    if(['fbs_status_watchdog_probe','fbs_status_watchdog_status','fbs_status_watchdog_install'].includes(action))return sellmonitorGithubWebJson_(fbsWdDispatch_(action,body));
     // Authenticated Ozon ads route: only compact Light workbooks, no archive mutations.
     if (action === 'publish_ozon_performance_daily' || action === 'publish_ozon_performance_sku_daily') {
       return sellmonitorGithubWebJson_(ozPerfLightPublish_(body, action === 'publish_ozon_performance_sku_daily', action));
@@ -10973,3 +10974,169 @@ function hzOrderFeedPrivate_(body){
   }
 }
 // END HZ_ORDER_FEED_PRIVATE_V1
+
+// BEGIN FBS_STATUS_NATIVE_WATCHDOG_V1
+const FBS_STATUS_NATIVE_WATCHDOG_V1=Object.freeze({
+  SANYCH:{alias:'ap',handler:'fbsStatusWatchdogSanych_'},
+  AIR:{alias:'aa',handler:'fbsStatusWatchdogAir_'},
+  HOZYAYUSHKA:{alias:'yv',handler:'fbsStatusWatchdogHozy_'}
+});
+function fbsWdConfig_(client){
+  client=String(client||'').trim().toUpperCase();
+  if(!Object.prototype.hasOwnProperty.call(FBS_STATUS_NATIVE_WATCHDOG_V1,client))throw Error('FBS_WATCHDOG_CLIENT');
+  var cfg=FBS_STATUS_NATIVE_WATCHDOG_V1[client];
+  return {client:client,alias:cfg.alias,handler:cfg.handler};
+}
+function fbsWdToken_(cfg){
+  // Same exact seeded user/script property and vendor source as the proven WB
+  // current watchdog. No cross-account fallback or newly stored token.
+  return wbCurrentWatchdogToken_(cfg.alias);
+}
+function fbsWdDuplicates_(rows){
+  var seen=new Set(),duplicates=new Set();
+  (rows||[]).forEach(r=>{var id=String((r||[])[0]||'');if(!/^\d{6,20}$/.test(id))return;
+    if(seen.has(id))duplicates.add(id);else seen.add(id);});
+  return duplicates;
+}
+function fbsWdSelect_(rows,duplicates,limit){
+  return rows.filter(x=>!duplicates.has(String(x.id))).sort((a,b)=>a.checked-b.checked||a.row-b.row).slice(0,limit);
+}
+function fbsWdScan_(cfg,start,pageLimit,limit,staleHours,started){
+  var p=fbsPollMeta_({client:cfg.client}),grid=p.orders.gridProperties.rowCount;
+  var raw=Sheets.Spreadsheets.Values.get(p.id,"'📦 FBS Заказы'!A2:A"+grid,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+  var duplicates=fbsWdDuplicates_(raw),cursor=Number(start);
+  if(!Number.isInteger(cursor)||cursor<2||cursor>grid)cursor=2;
+  var pages=0,visited=new Set(),selected=[],scanned=0;
+  while(pages<pageLimit&&!visited.has(cursor)&&selected.length<limit){
+    if(Date.now()-started>180000)throw Error('FBS_WATCHDOG_SCAN_TIMEOUT');
+    visited.add(cursor);
+    var page=fbsPollCandidates_({client:cfg.client,start_row:cursor,page_rows:3000,stale_hours:staleHours});
+    if(page.client!==cfg.client||!Array.isArray(page.candidates))throw Error('FBS_WATCHDOG_SCAN_SCHEMA');
+    selected=selected.concat(fbsWdSelect_(page.candidates,duplicates,limit-selected.length));
+    pages++;scanned+=Number(page.scanned||0);
+    var next=page.next_row;
+    if(next!==null&&(!Number.isInteger(next)||next<=cursor))throw Error('FBS_WATCHDOG_CURSOR');
+    // Rotate through canonical pages. Missing source rows never gain freshness,
+    // but do not prevent the remainder of the queue from receiving attention.
+    cursor=next===null?2:next;
+  }
+  return {candidates:selected,next:cursor,pages:pages,scanned:scanned,duplicates:duplicates.size};
+}
+function fbsWdParse_(rows,response,observedAt){
+  if(!response||!Array.isArray(response.orders)||response.orders.length>rows.length)throw Error('FBS_WATCHDOG_SOURCE_SCHEMA');
+  var byId=new Map(rows.map(x=>[String(x.id),x])),seen=new Set(),out=[];
+  if(byId.size!==rows.length)throw Error('FBS_WATCHDOG_DUPLICATE_REQUEST');
+  response.orders.forEach(r=>{
+    var id=String(r.id||''),seller=String(r.supplierStatus||''),wb=String(r.wbStatus||'');
+    if(!byId.has(id)||seen.has(id))throw Error('FBS_WATCHDOG_SOURCE_SCOPE');
+    seen.add(id);
+    if(!Object.prototype.hasOwnProperty.call(FBS_STATUS_POLL_SELLER,seller)||!Object.prototype.hasOwnProperty.call(FBS_STATUS_POLL_WB,wb))return;
+    out.push({id:id,row:byId.get(id).row,supplierStatus:seller,wbStatus:wb,observedAt:observedAt});
+  });
+  return {observations:out,missing:rows.length-out.length};
+}
+function fbsWdObserve_(cfg,rows,started){
+  if(!rows.length||rows.length>200)throw Error('FBS_WATCHDOG_BATCH');
+  if(Date.now()-started>220000)throw Error('FBS_WATCHDOG_SOURCE_TIMEOUT');
+  var token=fbsWdToken_(cfg),ids=rows.map(x=>{var n=Number(x.id);if(!Number.isSafeInteger(n))throw Error('FBS_WATCHDOG_ID_RANGE');return n;});
+  var response;
+  try {response=UrlFetchApp.fetch('https://marketplace-api.wildberries.ru/api/v3/orders/status',
+    {method:'post',contentType:'application/json',headers:{Authorization:token,Accept:'application/json'},payload:JSON.stringify({orders:ids}),muteHttpExceptions:true});}
+  catch(e){throw Error('FBS_WATCHDOG_SOURCE_NETWORK');}
+  var status=response.getResponseCode();
+  if(status!==200)throw Error([400,401,403,429,500,502,503,504].includes(status)?'FBS_WATCHDOG_HTTP_'+status:'FBS_WATCHDOG_HTTP_OTHER');
+  var data;try{data=JSON.parse(response.getContentText());}catch(e){throw Error('FBS_WATCHDOG_SOURCE_JSON');}
+  return fbsWdParse_(rows,data,new Date().toISOString());
+}
+function fbsWdProbe_(cfg){
+  var started=Date.now(),scan=fbsWdScan_(cfg,2,20,3,0,started);
+  if(!scan.candidates.length)throw Error('FBS_WATCHDOG_NO_ELIGIBLE');
+  var checked=fbsWdObserve_(cfg,scan.candidates,started);
+  if(checked.missing||checked.observations.length!==scan.candidates.length)throw Error('FBS_WATCHDOG_PROBE_PARTIAL');
+  return {ok:true,action:'fbs_status_watchdog_probe',client:cfg.client,probe:true,requested:scan.candidates.length,matched:checked.observations.length,scanned:scan.scanned,native_writes:0};
+}
+function fbsWdKey_(cfg,suffix){return 'FBS_STATUS_WATCHDOG_'+suffix+'_'+cfg.client;}
+function fbsWdActive_(props,key){
+  var value;try{value=JSON.parse(props.getProperty(key)||'null');}catch(e){throw Error('FBS_WATCHDOG_LEASE_SCHEMA');}
+  return value&&Number(value.expiresAt)>Date.now();
+}
+function fbsWdClaim_(cfg,props){
+  var lock=LockService.getUserLock(),key=fbsWdKey_(cfg,'RUN_LEASE');
+  if(!lock.tryLock(10000))return null;
+  try{
+    if(fbsWdActive_(props,key)||fbsWdActive_(props,'GITHUB_FBS_INGEST_LEASE_'+cfg.client))return null;
+    var token=Utilities.getUuid();props.setProperty(key,JSON.stringify({token:token,expiresAt:Date.now()+7*60000}));return token;
+  }finally{lock.releaseLock();}
+}
+function fbsWdRelease_(cfg,props,token){
+  var lock=LockService.getUserLock(),key=fbsWdKey_(cfg,'RUN_LEASE');
+  if(lock.tryLock(10000)){try{var v=JSON.parse(props.getProperty(key)||'null');if(v&&v.token===token)props.deleteProperty(key);}finally{lock.releaseLock();}}
+}
+function fbsWdSafe_(e){
+  var m=String(e&&e.message||'').match(/(?:^|\b)(FBS_WATCHDOG_[A-Z0-9_]+|FBS_POLL_[A-Z0-9_]+|GITHUB_FBS_LOCK_BUSY)(?:\b|$)/);
+  return m?m[1]:'FBS_WATCHDOG_INTERNAL';
+}
+function fbsWdRecord_(cfg,props,status,values){
+  var result={status:status,observed_at:new Date().toISOString(),scanned:Number(values&&values.scanned||0),selected:Number(values&&values.selected||0),
+    checked:Number(values&&values.checked||0),changed:Number(values&&values.changed||0),missing:Number(values&&values.missing||0)};
+  props.setProperty(fbsWdKey_(cfg,'LAST'),JSON.stringify(result));return result;
+}
+function fbsWdRun_(client){
+  var cfg=fbsWdConfig_(client),props=PropertiesService.getScriptProperties(),started=Date.now();
+  if(props.getProperty(fbsWdKey_(cfg,'ENABLED'))!=='1')return;
+  var lease=fbsWdClaim_(cfg,props);if(!lease)return fbsWdRecord_(cfg,props,'SKIPPED_ACTIVE_LEASE',{});
+  var stats={};
+  try{
+    var cursor=Number(props.getProperty(fbsWdKey_(cfg,'CURSOR'))||2);
+    // Exact current native per-ID W, not stale history timestamps or a mere
+    // GitHub run success, gates every observation. Four bounded rotating pages.
+    var scan=fbsWdScan_(cfg,cursor,4,200,0.75,started);
+    stats.scanned=scan.scanned;stats.selected=scan.candidates.length;
+    if(!scan.candidates.length){props.setProperty(fbsWdKey_(cfg,'CURSOR'),String(scan.next));return fbsWdRecord_(cfg,props,'NO_STALE_CANDIDATES_IN_PAGE',stats);}
+    if(fbsWdActive_(props,'GITHUB_FBS_INGEST_LEASE_'+cfg.client))return fbsWdRecord_(cfg,props,'SKIPPED_ACTIVE_INGEST',stats);
+    var observed=fbsWdObserve_(cfg,scan.candidates,started);stats.missing=observed.missing;
+    if(observed.observations.length){
+      if(Date.now()-started>240000)throw Error('FBS_WATCHDOG_APPLY_TIMEOUT');
+      var applied=fbsPollApply_({client:cfg.client,source:'wb_marketplace_status',observations:observed.observations});
+      if(!applied.ok){if(applied.error==='GITHUB_FBS_LOCK_BUSY')return fbsWdRecord_(cfg,props,'SKIPPED_ACTIVE_INGEST',stats);throw Error('FBS_WATCHDOG_APPLY_REJECTED');}
+      if(applied.state_readback!==true||applied.history_readback!==true||applied.received!==observed.observations.length)throw Error('FBS_WATCHDOG_READBACK');
+      stats.checked=applied.checked;stats.changed=applied.changed;
+    }
+    props.setProperty(fbsWdKey_(cfg,'CURSOR'),String(scan.next));
+    return fbsWdRecord_(cfg,props,observed.missing?'PARTIAL_SOURCE':'READBACK_PASS',stats);
+  }catch(e){return fbsWdRecord_(cfg,props,fbsWdSafe_(e),stats);}
+  finally{try{fbsWdRelease_(cfg,props,lease);}catch(e){}}
+}
+function fbsStatusWatchdogSanych_(){return fbsWdRun_('SANYCH');}
+function fbsStatusWatchdogAir_(){return fbsWdRun_('AIR');}
+function fbsStatusWatchdogHozy_(){return fbsWdRun_('HOZYAYUSHKA');}
+function fbsWdTriggers_(cfg){return ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()===cfg.handler);}
+function fbsWdStatus_(cfg){
+  var props=PropertiesService.getScriptProperties(),last;
+  try{last=JSON.parse(props.getProperty(fbsWdKey_(cfg,'LAST'))||'null');}catch(e){last=null;}
+  return {ok:true,action:'fbs_status_watchdog_status',client:cfg.client,trigger_count:fbsWdTriggers_(cfg).length,
+    enabled:props.getProperty(fbsWdKey_(cfg,'ENABLED'))==='1',last:last};
+}
+function fbsWdInstall_(cfg,b){
+  if(b.confirm!=='FBS_STATUS_WATCHDOG_V1')throw Error('FBS_WATCHDOG_CONFIRM');
+  fbsWdProbe_(cfg); // re-prove exact account source immediately before install
+  var props=PropertiesService.getScriptProperties(),lock=LockService.getUserLock();
+  if(!lock.tryLock(10000))throw Error('FBS_WATCHDOG_INSTALL_BUSY');
+  try{
+    var count=fbsWdTriggers_(cfg).length;
+    if(count>1)throw Error('FBS_WATCHDOG_DUP_TRIGGER');
+    if(count===0)ScriptApp.newTrigger(cfg.handler).timeBased().everyMinutes(15).create();
+    if(fbsWdTriggers_(cfg).length!==1)throw Error('FBS_WATCHDOG_INSTALL_READBACK');
+    if(!props.getProperty(fbsWdKey_(cfg,'CURSOR')))props.setProperty(fbsWdKey_(cfg,'CURSOR'),'2');
+    props.setProperty(fbsWdKey_(cfg,'ENABLED'),'1');
+    return {ok:true,action:'fbs_status_watchdog_install',client:cfg.client,trigger_count:1,interval_minutes:15,stale_minutes:45};
+  }finally{lock.releaseLock();}
+}
+function fbsWdDispatch_(action,b){
+  var cfg=fbsWdConfig_(b.client);
+  if(action==='fbs_status_watchdog_probe')return fbsWdProbe_(cfg);
+  if(action==='fbs_status_watchdog_status')return fbsWdStatus_(cfg);
+  if(action==='fbs_status_watchdog_install')return fbsWdInstall_(cfg,b);
+  throw Error('FBS_WATCHDOG_ROUTE');
+}
+// END FBS_STATUS_NATIVE_WATCHDOG_V1
