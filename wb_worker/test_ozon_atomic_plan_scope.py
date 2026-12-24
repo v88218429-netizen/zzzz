@@ -87,7 +87,7 @@ class Guard(unittest.TestCase):
     def test_push_recovery_and_finance_fences(self):
         self.assertIn("contains(github.event.head_commit.message, '[ozon-atomic-plan-only]')",WF)
         self.assertIn("!(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[ozon-atomic-plan-only]'))",WF)
-        self.assertIn('for cabinet, label, client_var, key_var in ([] if atomic_plan_only else stores):',WF)
+        self.assertIn('for cabinet, label, client_var, key_var in (stores if schema_probe_requested and not atomic_plan_only else []):',WF)
         self.assertLess(WF.index("Never enter normal orders or accrual publication."),WF.index('published = {}'))
         self.assertIn('cron: "13 * * * *"',WF);self.assertIn('cron: "43 * * * *"',WF)
 if __name__=="__main__":unittest.main()
