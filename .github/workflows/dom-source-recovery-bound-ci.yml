@@ -1,0 +1,16 @@
+name: DOM source recovery scope synthetic CI
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ozon-summary-orders-sync.yml'
+      - '.github/workflows/dom-source-recovery-bound-ci.yml'
+      - 'wb_worker/test_dom_source_recovery_bound.py'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 wb_worker/test_dom_source_recovery_bound.py
