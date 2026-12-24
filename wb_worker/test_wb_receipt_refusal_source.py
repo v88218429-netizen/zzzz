@@ -58,9 +58,24 @@ class ReceiptContract(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"SNAPSHOT_SCHEMA"):
             self.collect([terminal])
         with self.assertRaisesRegex(RuntimeError,"SNAPSHOT_SCHEMA"):
-            self.collect([self.page([a]),{"data":{"currency":"RUB","orders":[self.row("b","2026-12-22T11:00:00+03:00")]}}])
+            self.collect([self.page([a]),{"data":{"currency":"RUB","orders":[self.row("b","2026-12-22T11:00:00+03:00")]}}],limit=1)
         with self.assertRaisesRegex(RuntimeError,"SNAPSHOT_CHANGED"):
             self.collect([self.page([a]),self.page([],"changed")])
+    def test_exact_short_page_reproof_and_actual_offset(self):
+        a=self.row("a","2026-12-23T12:00:00+03:00")
+        b=self.row("b","2026-12-23T11:00:00+03:00")
+        c=self.row("c","2026-12-22T11:00:00+03:00")
+        short={"data":{"currency":"RUB","orders":[c]}}
+        terminal={"data":{"currency":"RUB","orders":[]}}
+        out,calls=self.collect([self.page([a,b]),short,self.page([c]),terminal],limit=2)
+        self.assertEqual(out["receipt_count"],3);self.assertEqual(out["pages"],4)
+        self.assertEqual([x["pagination"]["offset"] for x in calls],[0,2,2,3])
+        self.assertEqual([x["pagination"]["limit"] for x in calls],[2,2,1,2])
+        self.assertEqual({x["pagination"]["snapshotTime"] for x in calls[1:]},{"opaque:snapshot:example"})
+        for duplicate,error in [(self.page([dict(c,nmId=999)]),"CHANGED_ROWS"),
+                                (short,"MISSING_ECHO"),(self.page([c],"changed"),"CHANGED_ECHO")]:
+            with self.assertRaisesRegex(RuntimeError,error):
+                self.collect([self.page([a,b]),short,duplicate],limit=2)
     def test_naive_date_or_missing_receipt_id_rejected(self):
         for row,err in [(self.row("a","2026-12-23T11:00:00"),"UPDATED_TIME"),
                         (self.row(None,"2026-12-23T11:00:00+03:00"),"SRID"),
