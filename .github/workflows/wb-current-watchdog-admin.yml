@@ -42,8 +42,8 @@ jobs:
   offline:
     # Keep PR/ordinary CI unchanged; on deploy or dedicated source-only push, run only if its actual job is eligible.
     if: >-
-      (github.event_name != 'workflow_run' && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[integrated-private-probes-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[ozon-native-freshness-probe]') || contains(github.event.head_commit.message, '[wb-current-fast-plan-probe]') || contains(github.event.head_commit.message, '[wb-campaign-v3-private-candidate-probe]') || contains(github.event.head_commit.message, '[wb-mature-cohort-private-probe]') || contains(github.event.head_commit.message, '[wb-current-roster-read-probe]') || contains(github.event.head_commit.message, '[ozon-atomic-plan-only]') || contains(github.event.head_commit.message, '[ozon-receipt-cohort-aggregate-probe]')))) ||
-      (github.repository == 'v88218429-netizen/zzzz' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg') || (github.event_name == 'push' && github.ref == 'refs/heads/mainggg' && contains(github.event.head_commit.message, '[wb-current-watchdog-install]')) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.repository.full_name == github.repository && (contains(github.event.workflow_run.head_commit.message, '[wb-current-watchdog-probe]') || contains(github.event.workflow_run.head_commit.message, '[wb-current-fast-plan-probe]')))))
+      (github.event_name != 'workflow_run' && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[integrated-private-probes-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]') || contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[ozon-native-freshness-probe]') || contains(github.event.head_commit.message, '[wb-current-fast-plan-probe]') || contains(github.event.head_commit.message, '[wb-campaign-v3-private-candidate-probe]') || contains(github.event.head_commit.message, '[wb-mature-cohort-private-probe]') || contains(github.event.head_commit.message, '[wb-current-roster-read-probe]') || contains(github.event.head_commit.message, '[ozon-atomic-plan-only]') || contains(github.event.head_commit.message, '[ozon-receipt-cohort-aggregate-probe]')))) ||
+      (github.repository == 'v88218429-netizen/zzzz' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg') || (github.event_name == 'push' && github.ref == 'refs/heads/mainggg' && (contains(github.event.head_commit.message, '[wb-current-watchdog-install]') && !contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.repository.full_name == github.repository && ((contains(github.event.workflow_run.head_commit.message, '[wb-current-watchdog-probe]') && !contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]')) || (contains(github.event.workflow_run.head_commit.message, '[wb-current-fast-plan-probe]') && !contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))))))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,11 +57,11 @@ jobs:
       github.repository == 'v88218429-netizen/zzzz' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg') ||
       (github.event_name == 'push' && github.ref == 'refs/heads/mainggg' &&
-      contains(github.event.head_commit.message, '[wb-current-watchdog-install]')) ||
+      (contains(github.event.head_commit.message, '[wb-current-watchdog-install]') && !contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.repository.full_name == github.repository &&
-      (contains(github.event.workflow_run.head_commit.message, '[wb-current-watchdog-probe]') || contains(github.event.workflow_run.head_commit.message, '[wb-current-fast-plan-probe]'))))
+      ((contains(github.event.workflow_run.head_commit.message, '[wb-current-watchdog-probe]') && !contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]')) || (contains(github.event.workflow_run.head_commit.message, '[wb-current-fast-plan-probe]') && !contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]')))))
     needs: offline
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -77,6 +77,6 @@ jobs:
       - name: Private read-only source proof; install only when explicitly selected and proven
         env:
           WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
-          MODE: ${{ github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[wb-current-fast-plan-probe]') && 'batch_plan_probe' || github.event_name == 'workflow_run' && 'probe' || github.event_name == 'push' && 'probe_install' || inputs.mode }}
+          MODE: ${{ github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[wb-current-fast-plan-probe]') && !contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]')) && 'batch_plan_probe' || github.event_name == 'workflow_run' && 'probe' || github.event_name == 'push' && 'probe_install' || inputs.mode }}
           SCOPE: ${{ (github.event_name == 'workflow_run' || github.event_name == 'push') && 'all' || inputs.scope }}
         run: python wb_worker/wb_current_watchdog_admin.py --mode "$MODE" --scope "$SCOPE"
