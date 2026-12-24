@@ -88,7 +88,7 @@ def collect_pages(get_page,alias,start,end,identity,limit=LIMIT,page_observed=No
     need(start.time()==dt.time(),"WINDOW_START")
     snapshot=None; seen=set(); cube=Counter(); source_days=Counter(); receipt_days=Counter()
     source_rows=0; unlinked_defects=0; unknown_receipts=0; last_updated=None
-    excluded=Counter();offset=0;requests=0;observed_without_echo=False;must_end=False
+    excluded=Counter();offset=0;requests=0;observed_without_echo=False;must_end=False;prior_full=True
     for index in range(100):
         pagination={"offset":offset,"limit":limit}
         if snapshot is not None: pagination["snapshotTime"]=snapshot
@@ -122,12 +122,13 @@ def collect_pages(get_page,alias,start,end,identity,limit=LIMIT,page_observed=No
             reproof=get_page({"selectedPeriod":period,"pagination":{"offset":offset,"limit":len(records),"snapshotTime":snapshot}})
             check=reproof.get("data") if isinstance(reproof,dict) else None
             need(isinstance(check,dict) and check.get("currency")=="RUB","SHORT_PAGE_REPROOF_SCHEMA")
-            same_rows=isinstance(check.get("orders"),list) and check["orders"]==records
+            same_rows=isinstance(check.get("orders"),list) and json.dumps(check["orders"],sort_keys=True,ensure_ascii=False,separators=(",",":"))==json.dumps(records,sort_keys=True,ensure_ascii=False,separators=(",",":"))
             proof_echo=check.get("snapshotTime")
             if page_observed is not None:page_observed({"page_index":index+1,"short_page_reproof":True,"rows":len(records),
                 "identical_rows":same_rows,"snapshot_echo_present":proof_echo is not None and proof_echo!="","same_echo":proof_echo==snapshot})
             need(same_rows,"SHORT_PAGE_REPROOF_CHANGED_ROWS")
             if proof_echo in (None,"") and allow_observed_terminal_replay:
+                need(prior_full,"OBSERVED_REPLAY_PRIOR_SHORT_PAGE")
                 # Separate observed quality only. Keep the established token,
                 # do not manufacture a response echo or claim exact coverage.
                 observed_without_echo=True;must_end=True;accepted_observed=True
@@ -173,6 +174,7 @@ def collect_pages(get_page,alias,start,end,identity,limit=LIMIT,page_observed=No
             if nm not in identity["known"]: unknown_receipts+=1
             cube[(event_day,order_day,nm)]+=1
             receipt_days[event_day]+=1
+        prior_full=prior_full and len(records)==limit
         offset+=len(records)
     else: raise RuntimeError("WB_RECEIPT_PAGE_LIMIT")
     digest=hashlib.sha256(snapshot.encode()).hexdigest()
