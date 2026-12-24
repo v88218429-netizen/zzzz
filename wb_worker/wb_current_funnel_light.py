@@ -166,7 +166,7 @@ def main():
     parser.add_argument("--apply", action="store_true")
     args=parser.parse_args()
     books=targets(); token=oauth(json.loads(os.environ["CLASPRC_JSON"]))
-    scope={a:known_items(get_range(token,b,RNP,"F3:I15000")) for a,b in books.items()}
+    scope={a:known_items(get_range(token,b,RNP,"F3:I")) for a,b in books.items()}
     for alias,(_,env) in SHOPS.items():
         try:
             source=asyncio.run(collect(alias,os.environ.get(env,"")))
