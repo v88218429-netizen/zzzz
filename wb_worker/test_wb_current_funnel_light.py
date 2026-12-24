@@ -16,6 +16,13 @@ class Tests(unittest.TestCase):
             {"date":"2026-12-24","orderCount":0,"orderSum":0,"openCount":2,"cartCount":0}]},
              {"product":{"nmId":101},"history":[{"date":"2026-12-24","orderCount":2}]}]
         self.assertEqual(m.extract(raw,{100,101},"2026-12-24"),{100:[0,0.0,2,0]})
+    def test_exact_period_and_incomplete(self):
+        def item(n, start="2026-12-24", count=2):
+            return {"product":{"nmId":n},"statistic":{"selected":{"period":{"start":start,"end":"2026-12-24"},"orderCount":count,"orderSum":100,"openCount":10,"cartCount":4}}}
+        p={"data":{"currency":"RUB","products":[item(100),item(101,count=None)]}}
+        self.assertEqual(m.extract_period(p,"2026-12-24"),({100:[2,100.0,10,4]},{100,101}))
+        p["data"]["products"]=[item(100,start="2026-12-23")]
+        with self.assertRaises(ValueError): m.extract_period(p,"2026-12-24")
     def test_foreign_rejected(self):
         with self.assertRaises(ValueError): m.extract([{"product":{"nmId":999}}],{100},"2026-12-24")
     def test_current_only_preserves_sm_and_history(self):
