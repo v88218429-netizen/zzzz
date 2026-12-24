@@ -10562,6 +10562,8 @@ function fbsPollMeta_(body){
 }
 function fbsPollCandidates_(b){
   var p=fbsPollMeta_(b),start=Number(b.start_row||2),size=Number(b.page_rows||3000),staleHours=Number(b.stale_hours===undefined?1:b.stale_hours),now=Date.now();
+  if(b.archive_only!==undefined&&typeof b.archive_only!=='boolean')throw Error('FBS_POLL_ARCHIVE_MODE');
+  var archiveOnly=b.archive_only===true;
   if(!Number.isInteger(start)||start<2||!Number.isInteger(size)||size<1||size>5000||!isFinite(staleHours)||staleHours<0||staleHours>168)throw Error('FBS_POLL_PAGE');
   var end=Math.min(p.orders.gridProperties.rowCount,start+size-1),cutoff=fbsPollCutoff_(now),fresh=fbsPollSerial_(new Date(now-staleHours*3600000).toISOString());
   if(start>end)return {ok:true,action:'fbs_status_poll_candidates',client:p.client,known:[],candidates:[],next_row:null,scanned:0,archive_required:0,invalid_date:0};
@@ -10572,7 +10574,12 @@ function fbsPollCandidates_(b){
     var id=String(r[0]||'');if(!/^\d{6,20}$/.test(id))return;known.push(id);
     var seller=String(r[4]||''),wb=String(r[5]||'');if(FBS_STATUS_POLL_TERMINAL.has(wb))return;
     if(typeof r[1]!=='number'||!isFinite(r[1])){invalid++;return;}
-    if(r[1]<cutoff){archive++;return;}
+    if(r[1]<cutoff){
+      archive++;
+      if(archiveOnly){var t=(times[i]||[])[0];candidates.push({id:id,row:start+i,checked:typeof t==='number'?t:0,created_day:new Date(Math.floor(r[1]-25569)*86400000).toISOString().slice(0,10)});}
+      return;
+    }
+    if(archiveOnly)return;
     var t=(times[i]||[])[0];if(typeof t==='number'&&t>=fresh)return;
     candidates.push({id:id,row:start+i,checked:typeof t==='number'?t:0});
   });
