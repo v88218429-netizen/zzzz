@@ -466,6 +466,19 @@ def post_publish(payload):
                 and all(result.get(field) is True for field in required_readbacks)
             ):
                 return result
+            # The scoped server lease rejected this request before any write.
+            # Replay the identical payload only on this exact transient response.
+            if (
+                isinstance(result, dict)
+                and result.get("ok") is False
+                and result.get("action") == expected_action
+                and result.get("error") == "OZON_SUMMARY_WRITER_LOCK_BUSY"
+                and attempt < 5
+            ):
+                delay = 10 * (2 ** (attempt - 1))
+                print(f"OZON_PUBLISH_RETRY=store={payload.get('store')};attempt={attempt+1}/5;after=OZON_SUMMARY_WRITER_LOCK_BUSY;wait={delay}s", flush=True)
+                time.sleep(delay)
+                continue
             safe_result = {
                 "ok": result.get("ok") if isinstance(result, dict) else None,
                 "action": result.get("action") if isinstance(result, dict) else None,
