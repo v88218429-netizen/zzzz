@@ -2,7 +2,7 @@
 """Synthetic no-secret isolated apply proof tests."""
 import unittest
 from k2_readonly_manifest import digest,manifest,norm
-from k2_isolated_apply import plan,verify,verify_namespace,syntax
+from k2_isolated_apply import plan,verify,verify_namespace,syntax,pins_for_receipt
 from test_k2_readonly_manifest import FakeRoot
 OLD=b'function k2EvolutionFetchAndApply_() {}\n'
 NEW=OLD+b'\n'.join([
@@ -21,6 +21,21 @@ UPDATED={**FILES,'engine.js':norm(NEW)}
 PINS={'old_whole':manifest(FILES),'other':manifest(OTHERS),'old_engine':digest(OLD),
       'new_engine':digest(norm(NEW)),'new_whole':manifest(UPDATED),'count':len(FILES)}
 class TestIsolated(unittest.TestCase):
+    def test_dynamic_prospective_receipt(self):
+        dynamic={**PINS,'new_whole':None}
+        _,_,state=plan(FILES,NEW,dynamic)
+        rec={'state':'CANDIDATE_LOCAL_VERIFIED','old_whole':PINS['old_whole'],**state}
+        pinned=pins_for_receipt(rec,dynamic)
+        self.assertEqual(pinned['new_whole'],PINS['new_whole'])
+        self.assertEqual(verify(FakeRoot(UPDATED),'new',pinned)['state'],'CANDIDATE_MANIFEST')
+    def test_receipt_mismatch_refused(self):
+        dynamic={**PINS,'new_whole':None}
+        _,_,state=plan(FILES,NEW,dynamic)
+        rec={'state':'CANDIDATE_LOCAL_VERIFIED','old_whole':PINS['old_whole'],**state}
+        with self.assertRaisesRegex(ValueError,'PRIVATE_RECEIPT_INVALID'):
+            pins_for_receipt({**rec,'other':'tampered'},dynamic)
+        with self.assertRaisesRegex(ValueError,'PRIVATE_RECEIPT_INVALID'):
+            pins_for_receipt({**rec,'whole':'unknown'},dynamic)
     def test_exact_single_file_change(self):
         key,updated,state=plan(FILES,NEW,PINS);self.assertEqual(key,'engine.js')
         self.assertEqual(updated,UPDATED);self.assertEqual(state['other'],PINS['other'])
