@@ -1,7 +1,7 @@
 name: K2 one-time live manifest proof (read only)
 on:
   push:
-    branches: [codex/k2-live-manifest-readonly]
+    branches: [codex/k2-runtime-hotfix-proof]
 permissions:
   contents: read
 concurrency:
@@ -15,11 +15,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Synthetic manifest tests without secrets
-        run: python3 wb_os/tools/test_k2_readonly_manifest.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Synthetic manifest and actual wrapper test without secrets
+        run: |
+          python3 -B wb_os/tools/test_k2_readonly_manifest.py
+          node wb_os/test_k2_pool_projection_guard.js
   manifest:
     needs: synthetic
-    if: github.event.head_commit.message == 'K2_READONLY_MANIFEST_PROOF_ONCE'
+    if: github.event.head_commit.message == 'K2_RUNTIME_HOTFIX_READONLY_ONCE'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -65,7 +70,7 @@ jobs:
             exit 2
           fi
           unset CLASPRC_JSON
-          if ! git show 51aee119595b69cc96684de0fafed6229158dd02:wb_os/apps_script/K2_EVOLUTION_ENGINE.gs > "$WORK/baseline.gs" 2>"$WORK/git.log"; then
+          if ! git show dd88f23497485ed1477615a59e41b3beac54551d:wb_os/apps_script/K2_EVOLUTION_ENGINE.gs > "$WORK/baseline.gs" 2>"$WORK/git.log"; then
             echo "PROOF_REFUSED_BASELINE"
             exit 2
           fi
@@ -77,5 +82,5 @@ jobs:
           python3 "$REPO/wb_os/tools/k2_readonly_manifest.py" \
             --root "$WORK/live" --baseline "$WORK/baseline.gs" \
             --candidate "$REPO/wb_os/apps_script/K2_EVOLUTION_ENGINE.gs" \
-            --expected-baseline ff0862ff1218402b24e3edf081e4dc1f15d9055ccb51e2e0e846349619519831 \
-            --expected-candidate 364f3497ed42086e811b217bb8fe80f8463298d13a55a209d3925396b4bd1363
+            --expected-baseline ea8cfd66c6b091d8f8a6e07c2cfbb6de50a179545df4dfbfb0a59499ec378356 \
+            --expected-candidate d702eaa9689176fb4d42aa68ec0ab3da1e8adc74d219df83cc9fba5d56cb5b61
