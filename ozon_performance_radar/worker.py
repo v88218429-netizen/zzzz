@@ -463,6 +463,7 @@ def post_publish(payload):
                 and result.get("ok") is True
                 and result.get("action") == expected_action
                 and result.get("target") == "LIGHT"
+                and result.get("checked_readback") is True
                 and all(result.get(field) is True for field in required_readbacks)
             ):
                 return result
