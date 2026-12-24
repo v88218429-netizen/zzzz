@@ -1,0 +1,38 @@
+name: WB FBS archive read-only probe
+on:
+  workflow_run:
+    workflows: ["Sellmonitor GitHub worker deploy"]
+    types: [completed]
+    branches: [mainggg]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[fbs-archive-read-only-probe]')) }}
+    name: "FBS archive ${{ matrix.client }}"
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        client: [SANYCH, AIR, HOZYAYUSHKA]
+    concurrency:
+      group: wb-fbs-status-only-${{ matrix.client }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FBS_CLIENT: ${{ matrix.client }}
+      WB_FBS_STATUS_TOKEN: ${{ matrix.client == 'AIR' && secrets.WB_API_TOKEN_AA || matrix.client == 'SANYCH' && secrets.WB_API_TOKEN_AP || secrets.WB_API_TOKEN_YV }}
+      GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+      GOOGLE_BRIDGE_URL: https://script.google.com/macros/s/AKfycbyU_OXpFYqvBx0KDuGCgEHsnzkts_fnJzVe8DM8crRDD1A_fr5DqOfVfW_PYJriaXU_jw/exec
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Confirm exact older canonical IDs against official archive
+        run: python wb_worker/fbs_status_archive_probe.py
