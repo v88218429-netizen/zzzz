@@ -10097,7 +10097,7 @@ function ozLightProject_(ss,p,opts){
   const header=['Период','Уровень','SKU','Артикул продавца','Категория','Товар','Покрытие','Сумма заказов, ₽','Заказано, шт.','Заказы уник.','Выручка, ₽','Выкупы, шт.','Возвраты, шт.','Себестоимость, ₽','Комиссия, ₽','Логистика, ₽','Налог, ₽','Расходы SKU, ₽','Прибыль SKU до общих, ₽','Реклама магазина, ₽ (~)','Прочие неразнесённые, ₽ (~)','Прибыль магазина, ₽ (~)','Маржа магазина','К выплате SKU, ₽','На складе (снимок)','В доставке (снимок)','Статус','Начисления Ozon ₽ (не прибыль)','Отправления, шт.'];
   const eq=(a,b)=>String(a)===String(b)||(typeof a==='number'&&typeof b==='number'&&Math.abs(a-b)<1e-7);
   const k=(d,l,s)=>[d,l,s||''].join('|'),key=r=>k(String(r[0]),String(r[1]),String(r[2]));
-  const mark=(old,tag)=>String(old||'').replace(/\s*\|\s*\[API_AUTO\].*$/,'')+' | [API_AUTO] '+tag;
+  const mark=(old,tag)=>(opts&&opts.planOnly===true?String(old||'').replace(/\s*\|\s*\[API_AUTO\][^|]*/g,'').trimEnd():String(old||'').replace(/\s*\|\s*\[API_AUTO\].*$/,''))+' | [API_AUTO] '+tag;
   function table(name){
     const sh=ss.getSheetByName(name);if(!sh||JSON.stringify(sh.getRange(3,1,1,29).getValues()[0])!==JSON.stringify(header))throw Error('OZP_SCHEMA '+name);
     let n=Math.max(0,sh.getLastRow()-3),rows=n?sh.getRange(4,1,n,29).getValues():[],fm=n?sh.getRange(4,1,n,29).getFormulas():[],ix=new Map(),orig=[];
