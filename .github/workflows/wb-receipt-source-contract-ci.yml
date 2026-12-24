@@ -5,6 +5,8 @@ on:
     paths:
       - "wb_worker/wb_receipt_refusal_source.py"
       - "wb_worker/test_wb_receipt_refusal_source.py"
+      - "wb_worker/wb_receipt_read_only_proof.py"
+      - ".github/workflows/wb-receipt-read-only-proof.yml"
       - ".github/workflows/wb-receipt-source-contract-ci.yml"
 permissions:
   contents: read
@@ -15,5 +17,5 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python3 -m py_compile wb_worker/wb_receipt_refusal_source.py
+      - run: python3 -m py_compile wb_worker/wb_receipt_refusal_source.py wb_worker/wb_receipt_read_only_proof.py
       - run: python3 wb_worker/test_wb_receipt_refusal_source.py
