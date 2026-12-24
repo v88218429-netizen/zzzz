@@ -188,7 +188,7 @@ def should_continue_optimizer_sweep(
     for code, row in current.items():
         if not isinstance(row, dict) or code in source_blocked:
             continue
-        if row.get("catalog_complete") is False or row.get("scan_error_count"):
+        if (phase is not None and row.get("catalog_complete") is not True) or row.get("catalog_complete") is False or row.get("scan_error_count"):
             continue
         old = previous.get(code) if isinstance(previous.get(code), dict) else {}
         new_pairs = coverage(row)

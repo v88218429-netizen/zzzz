@@ -64,8 +64,12 @@ def test_no_acceleration_for_economics_only_or_saved_recent_complete_sweep():
 
 def test_legacy_checkpoint_requires_real_same_sweep_pairs():
     legacy = {"sweep_id": 1, "campaign_product_pairs_seen": 11, "campaign_product_pairs_total": 100}
-    assert runtime.should_continue_optimizer_sweep(health(), health(ap=legacy), 7)
-    assert not runtime.should_continue_optimizer_sweep(health(), health(ap={**legacy, "sweep_id": 2}), 7)
+    old = {"optimizer_sweep_progress": health()["optimizer_sweep_progress"]}
+    new = {"optimizer_sweep_progress": health(ap=legacy)["optimizer_sweep_progress"]}
+    assert runtime.should_continue_optimizer_sweep(old, new, 7)
+    new["optimizer_sweep_progress"]["ap"]["sweep_id"] = 2
+    assert not runtime.should_continue_optimizer_sweep(old, new, 7)
+    assert not runtime.should_continue_optimizer_sweep(health(), health(ap=legacy), 7)
 
 
 def test_acceptance_keeps_hard_economics_distinct_without_marking_ready():

@@ -114,19 +114,19 @@ class AgentRunDueTests(unittest.TestCase):
         self.assertIsNone(changed["last_completed_sweep"])
 
 class OptimizerSweepContinuationTests(unittest.TestCase):
-    def test_cursor_advance_continues_when_campaign_coverage_does_not_increase(self):
+    def test_cursor_advance_does_not_continue_without_pair_coverage_increase(self):
         previous = {"optimizer_sweep_progress": {"aa": {
             "sweep_id": 4, "complete": False, "campaigns_total": 47,
-            "campaigns_seen": 6, "products_seen": 34, "campaign_product_pairs_seen": 34,
+            "campaigns_seen": 6, "products_seen": 34, "campaign_product_pairs_seen": 34, "campaign_product_pairs_total": 100,
             "cursor_before": 0, "cursor_after": 6, "campaigns_scanned": 6,
         }}}
         current = {"optimizer_sweep_progress": {"aa": {
             "sweep_id": 4, "complete": False, "campaigns_total": 47,
-            "campaigns_seen": 6, "products_seen": 34, "campaign_product_pairs_seen": 34,
+            "campaigns_seen": 6, "products_seen": 34, "campaign_product_pairs_seen": 34, "campaign_product_pairs_total": 100,
             "cursor_before": 6, "cursor_after": 12, "campaigns_scanned": 6,
         }}}
 
-        self.assertTrue(should_continue_optimizer_sweep(previous, current))
+        self.assertFalse(should_continue_optimizer_sweep(previous, current))
         self.assertEqual(optimizer_sweep_continuation_limit(current["optimizer_sweep_progress"]), 7)
 
     def test_unchanged_cursor_does_not_dispatch_again(self):
@@ -141,12 +141,12 @@ class OptimizerSweepContinuationTests(unittest.TestCase):
     def test_continuation_budget_stops_at_hard_depth_limit(self):
         previous = {"optimizer_sweep_progress": {"aa": {
             "sweep_id": 4, "complete": False, "campaigns_total": 47,
-            "campaigns_seen": 6, "products_seen": 34, "campaign_product_pairs_seen": 34,
+            "campaigns_seen": 6, "products_seen": 34, "campaign_product_pairs_seen": 34, "campaign_product_pairs_total": 100,
             "cursor_before": 0, "cursor_after": 6, "campaigns_scanned": 6,
         }}}
         current = {"optimizer_sweep_progress": {"aa": {
             "sweep_id": 4, "complete": False, "campaigns_total": 47,
-            "campaigns_seen": 6, "products_seen": 34, "campaign_product_pairs_seen": 34,
+            "campaigns_seen": 7, "products_seen": 35, "campaign_product_pairs_seen": 35, "campaign_product_pairs_total": 100,
             "cursor_before": 6, "cursor_after": 12, "campaigns_scanned": 6,
         }}}
 
