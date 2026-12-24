@@ -8,7 +8,15 @@ concurrency:
   group: wb-os-k2-live-deploy
   cancel-in-progress: false
 jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Synthetic manifest tests without secrets
+        run: python3 wb_os/tools/test_k2_readonly_manifest.py
   manifest:
+    needs: synthetic
     if: github.event.head_commit.message == 'K2_READONLY_MANIFEST_PROOF_ONCE'
     runs-on: ubuntu-latest
     timeout-minutes: 8
