@@ -13,6 +13,7 @@ on:
     branches: [mainggg]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: sellmonitor-wb-traffic-summary-publish
   cancel-in-progress: false
@@ -22,7 +23,7 @@ jobs:
       github.ref == 'refs/heads/mainggg' &&
       (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&
       github.event.workflow_run.event == 'schedule' &&
       github.event.workflow_run.head_branch == 'mainggg' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -35,18 +36,35 @@ jobs:
         with:
           ref: 1947787fba6625607593325fa71ef2a32b0e3c9f
           persist-credentials: false
+      - name: Checkout trusted producer guard
+        if: github.event_name == 'workflow_run'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .wb-trigger-guard
+          persist-credentials: false
+      - name: Verify completed producer steps (no marketplace calls)
+        id: eligibility
+        if: github.event_name == 'workflow_run'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .wb-trigger-guard/wb_worker/wb_daily_private_trigger.py
       - name: Checkout existing encrypted traffic snapshot
+        if: github.event_name == 'workflow_dispatch' || steps.eligibility.outputs.allowed == 'true'
         uses: actions/checkout@v4
         with:
           ref: traffic-state
           path: .wb-encrypted-archive
           persist-credentials: false
       - name: Read exact archive and send only authorized private scope
+        if: github.event_name == 'workflow_dispatch' || steps.eligibility.outputs.allowed == 'true'
         env:
+          COLLECT_STARTED: ${{ steps.eligibility.outputs.collect_started }}
+          COLLECT_FINISHED: ${{ steps.eligibility.outputs.collect_finished }}
           STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
           WB_RX_ENDPOINT: ${{ secrets.WB_RX_ENDPOINT }}
           WB_RX_SECRET: ${{ secrets.WB_RX_SECRET }}
-          APPEND_PRIVATE: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_private == true) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_branch == 'mainggg' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.repository.full_name == github.repository) }}
+          APPEND_PRIVATE: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_private == true) || (github.event_name == 'workflow_run' && steps.eligibility.outputs.allowed == 'true') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -59,6 +77,10 @@ jobs:
             -in .wb-encrypted-archive/state/traffic.tar.gz.enc \
             -out "$runtime/traffic.tar.gz"
           unset STATE_SECRET
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
+            python3 .wb-trigger-guard/wb_worker/wb_daily_private_trigger.py --archive "$runtime/traffic.tar.gz" \
+              --collect-started "$COLLECT_STARTED" --collect-finished "$COLLECT_FINISHED"
+          fi
           if [[ "$APPEND_PRIVATE" == "true" ]]; then
             PYTHONPATH=wb_worker python3 - "$runtime/traffic.tar.gz" <<'PY'
           import os, sys, time
