@@ -20,8 +20,15 @@ selection = next(n for n in tree.body if isinstance(n, ast.Try) and isinstance(n
                  and any(isinstance(x, ast.Name) and x.id == "jobs_payload" for x in n.body[0].targets))
 executable = compile(ast.Module(body=[function, selection], type_ignores=[]), "<exact-workflow-recovery>", "exec")
 
-def simulate(log_by_store, missing_logs=()):
-    tasks = [{"id": i+1, "name": "publish ("+store+")", "conclusion": "failure", "steps": []}
+LEGACY_MARKER = "Sanych legacy daily axis is blocked (no immediate replay)"
+PENDING_MARKER = "Current Sanych source is pending (not a verified publication)"
+
+def terminal_step(marker, conclusion="failure"):
+    return {"name": marker, "status": "completed", "conclusion": conclusion}
+
+def simulate(log_by_store, missing_logs=(), steps_by_store=None):
+    steps_by_store = steps_by_store or {}
+    tasks = [{"id": i+1, "name": "publish ("+store+")", "conclusion": "failure", "steps": steps_by_store.get(store, [])}
              for i, store in enumerate(log_by_store)]
     lookup = {str(task["id"]): store for task, store in zip(tasks, log_by_store)}
     messages = []
@@ -33,7 +40,7 @@ def simulate(log_by_store, missing_logs=()):
         key = re.search(r"/jobs/(\d+)/logs$", url).group(1)
         store = lookup[key]
         if store in missing_logs:
-            raise OSError("synthetic unavailable")
+            raise urllib.error.HTTPError(url, 404, "synthetic job log unavailable", None, None)
         blob = io.BytesIO()
         with zipfile.ZipFile(blob, "w") as archive:
             archive.writestr("step.txt", log_by_store[store])
@@ -92,6 +99,91 @@ class Recovery(unittest.TestCase):
         self.assertIsNone(stop)
         self.assertEqual(ns["recovery_stores"],["sanych_wb"])
         self.assertEqual(ns["phase_by_store"]["sanych_wb"],"summary")
+
+
+    def test_terminal_sanych_metadata_skips_unavailable_logs_and_dispatch(self):
+        stop, ns, msg, calls = simulate({"sanych_wb": ""}, missing_logs=("sanych_wb",),
+                                        steps_by_store={"sanych_wb": [terminal_step(LEGACY_MARKER)]})
+        self.assertEqual(stop, 0)
+        self.assertEqual(ns["failed_stores"], set())
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0].endswith("/jobs?per_page=100"))
+        self.assertTrue(any("WB_RECOVERY_SANYCH_TERMINAL_METADATA=skip_immediate_replay" in x for x in msg))
+        self.assertTrue(any("WB_RECOVERY_TERMINAL_CHECKPOINT_ONLY" in x for x in msg))
+
+    def test_pending_sanych_metadata_skips_unavailable_logs_and_dispatch(self):
+        stop, ns, msg, calls = simulate({"sanych_wb": ""}, missing_logs=("sanych_wb",),
+                                        steps_by_store={"sanych_wb": [terminal_step(PENDING_MARKER)]})
+        self.assertEqual(stop, 0)
+        self.assertEqual(ns["failed_stores"], set())
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(any("WB_RECOVERY_TERMINAL_CHECKPOINT_ONLY" in x for x in msg))
+
+    def test_nonfailed_marker_is_not_a_terminal_checkpoint(self):
+        for conclusion in ("skipped", "success", "cancelled", None):
+            with self.subTest(conclusion=conclusion):
+                stop, ns, msg, calls = simulate({"sanych_wb": ""}, missing_logs=("sanych_wb",),
+                                                steps_by_store={"sanych_wb": [terminal_step(LEGACY_MARKER, conclusion)]})
+                self.assertIsNone(stop)
+                self.assertEqual(ns["recovery_stores"], ["sanych_wb"])
+                self.assertEqual(ns["phase_by_store"]["sanych_wb"], "summary")
+                self.assertEqual(ns["recovery_wait"], 610)
+                self.assertEqual(len(calls), 2)
+                self.assertFalse(any("WB_RECOVERY_SANYCH_TERMINAL_METADATA" in x for x in msg))
+
+    def test_wrong_store_or_lookalike_marker_still_recovers(self):
+        for store, marker in (("air_wb", LEGACY_MARKER),
+                              ("hozyayushka_wb", PENDING_MARKER),
+                              ("sanych_wb", LEGACY_MARKER + " suffix")):
+            with self.subTest(store=store, marker=marker):
+                stop, ns, msg, calls = simulate({store: ""}, missing_logs=(store,),
+                                                steps_by_store={store: [terminal_step(marker)]})
+                self.assertIsNone(stop)
+                self.assertEqual(ns["recovery_stores"], [store])
+                self.assertEqual(ns["phase_by_store"][store], "summary")
+                self.assertEqual(len(calls), 2)
+                self.assertFalse(any("WB_RECOVERY_TERMINAL_CHECKPOINT_ONLY" in x for x in msg))
+
+    def test_terminal_sanych_keeps_mixed_air_and_hz_transient_recoveries(self):
+        stop, ns, msg, calls = simulate({
+            "sanych_wb": "", "air_wb": failure("air_wb", "summary_day", "TimeoutError"),
+            "hozyayushka_wb": failure("hozyayushka_wb", "rnp_week", "ConnectionResetError"),
+        }, missing_logs=("sanych_wb",), steps_by_store={"sanych_wb": [terminal_step(LEGACY_MARKER)]})
+        self.assertIsNone(stop)
+        self.assertEqual(ns["recovery_stores"], ["air_wb", "hozyayushka_wb"])
+        self.assertEqual(ns["phase_by_store"], {"air_wb": "summary_day", "hozyayushka_wb": "rnp_week"})
+        self.assertEqual(ns["recovery_wait"], 610)
+        self.assertEqual(len(calls), 3)
+        self.assertFalse(any("/jobs/1/logs" in call for call in calls))
+        self.assertTrue(any("WB_RECOVERY_SANYCH_TERMINAL_METADATA" in x for x in msg))
+
+    def test_terminal_sanych_plus_unavailable_hz_log_keeps_hz_fallback(self):
+        stop, ns, msg, calls = simulate({"sanych_wb": "", "hozyayushka_wb": ""},
+                                        missing_logs=("sanych_wb", "hozyayushka_wb"),
+                                        steps_by_store={"sanych_wb": [terminal_step(PENDING_MARKER)]})
+        self.assertIsNone(stop)
+        self.assertEqual(ns["recovery_stores"], ["hozyayushka_wb"])
+        self.assertEqual(ns["phase_by_store"], {"hozyayushka_wb": "summary"})
+        self.assertEqual(ns["recovery_wait"], 610)
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(any("/jobs/1/logs" in call for call in calls))
+
+    def test_generic_sanych_publish_failure_with_skipped_marker_still_retries_phase(self):
+        stop, ns, msg, calls = simulate({"sanych_wb": failure("sanych_wb", "rnp_week", "TimeoutError")},
+                                        steps_by_store={"sanych_wb": [terminal_step(LEGACY_MARKER, "skipped"),
+                                                                     terminal_step(PENDING_MARKER, "skipped")]})
+        self.assertIsNone(stop)
+        self.assertEqual(ns["recovery_stores"], ["sanych_wb"])
+        self.assertEqual(ns["phase_by_store"]["sanych_wb"], "rnp_week")
+        self.assertEqual(len(calls), 2)
+
+    def test_workflow_marker_requires_exact_failed_sanych_legacy_class(self):
+        marker_block = source.split("- name: " + LEGACY_MARKER, 1)[1].split("- name:", 1)[0]
+        self.assertIn("always()", marker_block)
+        self.assertIn("steps.publish.outcome == 'failure'", marker_block)
+        self.assertIn("steps.publish.outputs.resume_store == 'sanych_wb'", marker_block)
+        self.assertIn("steps.publish.outputs.resume_failure_class == 'legacy_ap_axis_blocked'", marker_block)
+        self.assertIn("exit 1", marker_block)
 
     def test_periodic_main_job_is_not_disabled(self):
         self.assertIn('cron: "17 4 * * *"', source)
