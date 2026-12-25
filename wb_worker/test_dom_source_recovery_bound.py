@@ -133,4 +133,125 @@ class TestAmbiguous(unittest.TestCase):
         self.assertEqual(marker["run"],"exit 1")
         self.assertIn("steps.publish.outputs.dom_orders_ambiguous == 'true'",marker["if"])
 
+# Explicit DOM current-only pilot is opt-in and exact scope. Run actual
+# workflow snippets in isolation with mocked native receiver, no API calls.
+def pilot_scope(store="ДОМ",matrix="ДОМ",event="workflow_dispatch",phase="source",attempt="0",key="",schema="false",pilot="true"):
+    with tempfile.TemporaryDirectory() as d:
+        out=pathlib.Path(d)/"out"
+        env={"INPUT_STORE":store,"MATRIX_STORE":matrix,"EVENT_NAME":event,"INPUT_PHASE":phase,"INPUT_ATTEMPT":attempt,"INPUT_DOM_CURRENT_PILOT":pilot,"INPUT_SOURCE_KEY":key,"INPUT_SCHEMA_PROBE":schema,"GITHUB_OUTPUT":str(out),"GITHUB_STEP_SUMMARY":str(pathlib.Path(d)/"summary")}
+        with patch.dict(os.environ,env,clear=True):exec(compiled,{})
+        return out.read_text().strip()
+def pilot_python():
+    sections=[textwrap.dedent(x.split("\n          PY",1)[0]) for x in WF.split("python - <<'PY'\n")[1:]]
+    p=next(x for x in sections if "OZDOM_ATOMIC_PILOT_CURRENT_VERIFIED" in x)
+    tree=ast.parse(p)
+    node=next(x for x in tree.body if isinstance(x,ast.If) and ast.unparse(x.test)=="dom_current_atomic_pilot" and "OZDOM_ATOMIC_PILOT_CURRENT_VERIFIED" in ast.unparse(x))
+    return compile(ast.Module(body=[node],type_ignores=[]),"<actual-current-pilot>","exec")
+def pilot_receiver(response_mode="ok",cabinet="1"):
+    digest="a"*64;day="2026-12-25";source_key="ozon-orders-v3|cabinet=1|period=2026-12-23.."+day+"|sha256="+digest
+    witness="ozon-dom-current-v1|parent_sha256="+digest+"|day="+day+"|scope_sha256="+"b"*64
+    calls=[]
+    def open_url(req,timeout):
+        p=json.loads(req.data);calls.append(p)
+        if response_mode=="ambiguous" and len(calls)==2:raise TimeoutError("private synthetic")
+        r={"ok":True,"action":"ozon_dom_current_atomic_orders","cabinet":"1","day":day,"full_source_sha256":digest,"historical_readback":False,"finance_readback":False,"native_write":len(calls)==2,"current_day_readback":len(calls)==2,"source_key":witness}
+        if response_mode=="bad_plan" and len(calls)==1:r["native_write"]=True
+        if response_mode=="bad_receipt" and len(calls)==2:r["current_day_readback"]=False
+        return io.BytesIO(json.dumps(r).encode())
+    env={"WEBHOOK_SECRET":"synthetic"}
+    scope={"dom_current_atomic_pilot":True,"target_cabinet":cabinet,"completed_accounts":["1"],"active_store_jobs":[("1","ДОМ")],"records_by_cabinet":{"1":[{"cabinet":"1","day":day}]},"order_source_keys":{"1":source_key},"exported_at":"2026-12-25T18:00:00Z","COVERAGE_FROM":"2026-12-23","coverage_to":day,"url":"https://example.invalid","urllib":urllib,"json":json,"os":os}
+    with patch.dict(os.environ,env,clear=True),patch.object(urllib.request,"urlopen",open_url),contextlib.redirect_stdout(io.StringIO()):
+        try:exec(pilot_python(),scope)
+        except SystemExit as exc:return exc.code,calls
+    return None,calls
+class TestCurrentPilot(unittest.TestCase):
+    def test_explicit_scope_and_default_unchanged(self):
+        self.assertEqual(pilot_scope(),"run=true\ndom_pilot_requested=true\ndom_current_pilot=true")
+        self.assertEqual(pilot_scope(matrix="Хозяюшка"),"run=false\ndom_pilot_requested=true\ndom_current_pilot=false")
+        self.assertEqual(pilot_scope(store="all",matrix="ДОМ",event="schedule",pilot="false"),"run=true")
+        self.assertEqual(pilot_scope(store="Хозяюшка",matrix="Хозяюшка",pilot="false"),"run=true")
+    def test_invalid_pilot_options_fail_before_source(self):
+        for kwargs in [{"store":"all"},{"store":"Хозяюшка"},{"phase":"finance"},{"attempt":"1"},{"key":"unexpected"},{"schema":"true"},{"event":"schedule"}]:
+            with self.assertRaisesRegex(SystemExit,"OZDOM_ATOMIC_PILOT_INVALID_SCOPE"):pilot_scope(**kwargs)
+    def test_same_exact_payload_plan_then_apply_no_finance(self):
+        status,calls=pilot_receiver()
+        self.assertEqual(status,0);self.assertEqual(len(calls),2)
+        self.assertEqual(calls[0]["records"],calls[1]["records"])
+        self.assertEqual(calls[0]["source_key"],calls[1]["source_key"])
+        self.assertEqual(calls[0]["mode"],"PLAN_ONLY");self.assertEqual(calls[1]["mode"],"ATOMIC_PILOT")
+    def test_bad_plan_does_not_apply(self):
+        status,calls=pilot_receiver("bad_plan");self.assertEqual(status,"OZDOM_ATOMIC_PILOT_PLAN_REJECTED");self.assertEqual(len(calls),1)
+    def test_ambiguous_or_bad_receipt_never_replay(self):
+        for mode,reason in [("ambiguous","OZDOM_ATOMIC_PILOT_RESPONSE_UNVERIFIED"),("bad_receipt","OZDOM_ATOMIC_PILOT_READBACK_REQUIRED")]:
+            status,calls=pilot_receiver(mode);self.assertEqual(status,reason);self.assertEqual(len(calls),2)
+    def test_foreign_cabinet_rejected(self):
+        status,calls=pilot_receiver(cabinet="2");self.assertEqual(status,"OZDOM_ATOMIC_PAYLOAD_SCOPE");self.assertFalse(calls)
+    def test_no_default_activation_or_retry_and_deploy_no_fanout(self):
+        self.assertIn("default: false",WF.split("dom_current_atomic_pilot:",1)[1].split("schema_probe:",1)[0])
+        recover_if=WF.split("  recover:",1)[1].split("runs-on:",1)[0]
+        self.assertIn("!(github.event_name == 'workflow_dispatch' && inputs.dom_current_atomic_pilot == true)",recover_if)
+        self.assertIn("[dom-atomic-route-only]",recover_if)
+        self.assertIn("[dom-atomic-route-only]",WF.split("jobs:",1)[1].split("runs-on:",1)[0])
+
+
+def deploy_pilot_scope(matrix="ДОМ",**override):
+    with tempfile.TemporaryDirectory() as d:
+        out=pathlib.Path(d)/"out"
+        env={"INPUT_STORE":"all","MATRIX_STORE":matrix,"EVENT_NAME":"workflow_run","INPUT_PHASE":"source","INPUT_ATTEMPT":"0","DEPLOY_MESSAGE":"[dom-current-atomic-pilot-after-deploy]","DEPLOY_EVENT":"push","DEPLOY_BRANCH":"mainggg","DEPLOY_CONCLUSION":"success","DEPLOY_WORKFLOW_NAME":"Sellmonitor GitHub worker deploy","DEPLOY_REPOSITORY":"v88218429-netizen/zzzz","DEPLOY_HEAD_REPOSITORY":"v88218429-netizen/zzzz","DEPLOY_SHA":"exact","CURRENT_SHA":"exact","DEPLOY_RUN_ATTEMPT":"1","CURRENT_RUN_ATTEMPT":"1","GITHUB_OUTPUT":str(out),"GITHUB_STEP_SUMMARY":str(pathlib.Path(d)/"summary")}
+        env.update(override)
+        with patch.dict(os.environ,env,clear=True):exec(compiled,{})
+        return out.read_text().strip()
+class TestDeployPilot(unittest.TestCase):
+    def test_exact_success_first_attempt_same_main_only(self):
+        self.assertIn("run=true",deploy_pilot_scope())
+        self.assertIn("dom_current_pilot=true",deploy_pilot_scope())
+        self.assertIn("run=false",deploy_pilot_scope(matrix="Хозяюшка"))
+    def test_untrusted_deploy_marker_never_fans_out(self):
+        for env in [{"DEPLOY_EVENT":"workflow_dispatch"},{"DEPLOY_BRANCH":"other"},{"DEPLOY_CONCLUSION":"failure"},{"DEPLOY_WORKFLOW_NAME":"other"},{"DEPLOY_REPOSITORY":"other"},{"DEPLOY_HEAD_REPOSITORY":"other"},{"CURRENT_SHA":"newer"},{"DEPLOY_RUN_ATTEMPT":"2"},{"CURRENT_RUN_ATTEMPT":"2"},{"DEPLOY_MESSAGE":"[dom-current-atomic-pilot-after-deploy] [dom-atomic-route-only]"},{"DEPLOY_MESSAGE":"[dom-current-atomic-pilot-after-deploy] [ozon-atomic-plan-only]"}]:
+            for matrix in ["ДОМ","Хозяюшка"]:
+                value=deploy_pilot_scope(matrix=matrix,**env)
+                self.assertIn("run=false",value);self.assertIn("dom_current_pilot=false",value)
+    def test_deploy_scope_marker_overrides_default_fanout(self):
+        sections=[textwrap.dedent(x.split("\n          PY",1)[0]) for x in WF.split("python - <<'PY'\n")[1:]]
+        source=next(x for x in sections if "DOM_CURRENT_ATOMIC_PILOT_AFTER_DEPLOY" in x)
+        for selected in ("true","false"):
+            with tempfile.TemporaryDirectory() as d:
+                out=pathlib.Path(d)/"out"
+                env={"GITHUB_OUTPUT":str(out),"GITHUB_STEP_SUMMARY":str(pathlib.Path(d)/"summary"),"DOM_DEPLOY_PILOT_MARKER":"true","DOM_CURRENT_PILOT":selected}
+                with patch.dict(os.environ,env,clear=True),patch.object(urllib.request,"urlopen",side_effect=AssertionError("no fetch")):
+                    with self.assertRaises(SystemExit) as exc:exec(compile(source,"<actual-deploy-scope>","exec"),{})
+                    self.assertEqual(exc.exception.code,0)
+                self.assertIn("run="+selected,out.read_text())
+    def test_marker_blocks_push_and_recovery(self):
+        top=WF.split("jobs:",1)[1].split("runs-on:",1)[0]
+        self.assertIn("github.event_name == 'push' && contains(github.event.head_commit.message, '[dom-current-atomic-pilot-after-deploy]')",top)
+        self.assertIn("github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[dom-current-atomic-pilot-after-deploy]')",WF.split("  recover:",1)[1].split("runs-on:",1)[0])
+
+
+class TestIntegratedReadOnlyFence(unittest.TestCase):
+    def module(self):
+        import importlib.util
+        spec=importlib.util.spec_from_file_location("integrated_ozdom",ROOT/"wb_worker/ozon_dom_atomic_plan_integrated.py")
+        mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod);return mod
+    def test_exact_pinned_prefix_has_no_live_action(self):
+        import types
+        mod=self.module()
+        def constants(code):
+            for item in code.co_consts:
+                if isinstance(item,types.CodeType):yield from constants(item)
+                else:yield item
+        values=list(constants(mod.load_plan()))
+        self.assertIn("ozon_light_orders_atomic_plan",values)
+        self.assertNotIn("ozon_dom_current_atomic_orders",values);self.assertNotIn("ATOMIC_PILOT",values)
+    def test_structural_guard_rejects_live_literal_even_if_digest_recomputed(self):
+        import hashlib
+        mod=self.module()
+        wf=WF.replace('          if atomic_plan_only:\n              if target_cabinet != "1"', '          if atomic_plan_only:\n              unsafe_action = "ozon_dom_current_atomic_orders"\n              if target_cabinet != "1"',1)
+        step=wf.index("      - name: Fetch Ozon Seller API pages, publish and verify this cabinet")
+        marker="          python - <<'PY'\n";start=wf.index(marker,step)+len(marker);end=wf.index("\n          PY",start)
+        exact="\n".join(line[10:] if line.startswith(" "*10) else line for line in wf[start:end].split("\n"))+"\n"
+        with patch.object(mod,"WF",type("Read",(),{"read_text":lambda self:wf})()),patch.object(mod,"DIGEST",hashlib.sha256(exact.encode()).hexdigest()):
+            with self.assertRaisesRegex(RuntimeError,"ATOMIC_LIVE_ACTION_IN_READONLY_PREFIX"):mod.load_plan()
+
 if __name__=="__main__":unittest.main()
+
