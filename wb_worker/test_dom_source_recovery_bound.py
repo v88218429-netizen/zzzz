@@ -253,5 +253,49 @@ class TestIntegratedReadOnlyFence(unittest.TestCase):
         with patch.object(mod,"WF",type("Read",(),{"read_text":lambda self:wf})()),patch.object(mod,"DIGEST",hashlib.sha256(exact.encode()).hexdigest()):
             with self.assertRaisesRegex(RuntimeError,"ATOMIC_LIVE_ACTION_IN_READONLY_PREFIX"):mod.load_plan()
 
+
+class TestDomPilotFanout(unittest.TestCase):
+    def expressions(self):
+        files=("wb-content-manager-sync.yml","wb-current-funnel-light.yml")
+        docs=[]
+        for name in files:
+            text=(ROOT/".github/workflows"/name).read_text()
+            try:
+                import yaml
+            except ImportError:
+                import shutil,subprocess
+                if not shutil.which("ruby"):self.skipTest("No installed YAML parser")
+                docs.append(json.loads(subprocess.check_output(["ruby","-e",'require "yaml"; require "json"; puts JSON.generate(YAML.safe_load(STDIN.read, aliases: true))'],input=text,text=True)))
+            else:docs.append(yaml.safe_load(text))
+        return [docs[0]["jobs"]["sync"]["if"],docs[1]["jobs"]["offline"]["if"],docs[1]["jobs"]["probe"]["if"]]
+    def active(self,expression,event,message):
+        import re,types
+        NS=lambda **k:types.SimpleNamespace(**k)
+        repo="v88218429-netizen/zzzz"
+        gh=NS(event_name=event,ref="refs/heads/mainggg",repository=repo,event=NS(head_commit=NS(message=message),workflow_run=NS(head_commit=NS(message=message),conclusion="success",head_branch="mainggg",head_repository=NS(full_name=repo),repository=NS(full_name=repo))))
+        e=" ".join(expression.split())
+        if e.startswith("${{"):e=e[3:-2].strip()
+        e=e.replace("&&"," and ").replace("||"," or ")
+        e=re.sub(r"!(?!=)"," not ",e)
+        return bool(eval(e.strip(),{"__builtins__":{}},{"github":gh,"contains":lambda a,b:b.lower() in a.lower()}))
+    def test_explicit_marker_only_blocks_unrelated_deploy_and_merge_push(self):
+        marker="[dom-current-atomic-pilot-after-deploy]"
+        for expr in self.expressions():
+            for event in ("workflow_run","push"):
+                self.assertFalse(self.active(expr,event,marker))
+    def test_existing_normal_successful_deploy_schedule_manual_unchanged(self):
+        for expr in self.expressions():
+            for event in ("workflow_run","schedule","workflow_dispatch"):
+                self.assertTrue(self.active(expr,event,"ordinary"))
+        content,offline,probe=self.expressions()
+        self.assertTrue(self.active(content,"push","ordinary"))
+        self.assertTrue(self.active(offline,"push","ordinary"))
+        self.assertFalse(self.active(probe,"push","ordinary"))
+        self.assertTrue(self.active(probe,"push","[wb-current-first-apply]"))
+    def test_marker_not_applied_to_manual_or_schedule(self):
+        for expr in self.expressions():
+            for event in ("schedule","workflow_dispatch"):
+                self.assertTrue(self.active(expr,event,"[dom-current-atomic-pilot-after-deploy]"))
+
 if __name__=="__main__":unittest.main()
 
