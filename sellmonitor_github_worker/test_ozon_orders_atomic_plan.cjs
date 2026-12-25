@@ -35,7 +35,8 @@ function setup(count=2){
  };
  const context=vm.createContext({Date:FixedDate,Utilities:{formatDate:()=>to,newBlob:s=>({getBytes:()=>Buffer.from(s)})},sellmonitorGithubSha256Hex_:sha,
   Sheets:{Spreadsheets:Native},sellmonitorGithubWithOzonSummaryLock_:(_c,_a,fn)=>fn()});
- vm.runInContext(core+fast,context);
+ const shadow=src.split('// BEGIN OZON_DOM_CURRENT_ATOMIC_PILOT_V1')[1].split('// END OZON_DOM_CURRENT_ATOMIC_PILOT_V1')[0];
+ vm.runInContext(core+fast+shadow,context);
  let oldRec=[],newRec=[];
  for(let i=1;i<=count;i++){let id=1000+i;oldRec.push(sku(from,id,1,100),sku(to,id,1,100));newRec.push(sku(from,id,2,200),sku(to,id,2,250));}
  let old=payload(oldRec,'2026-12-24T10:00:00Z'),p=context.ozLightParse_(old,'orders');
@@ -103,3 +104,44 @@ test('existing source tag whitespace/order canonical, real unrelated flags retai
 test('external change after plan is rejected before atomic write',()=>{
  let x=setup(2);x.fault.mode='external';assert.throws(()=>x.context.ozLightOrdersAtomicPilotCommit_(x.pilot(x.current)),/OZA_PREWRITE_CHANGED_VALUE/);assert.equal(x.calls.updates,0);assert.equal(x.tabs.get('Дни').data[6][8],1234);
 });
+
+function asPlan(b){return {...b,action:'ozon_dom_current_atomic_orders',mode:'PLAN_ONLY'}}
+function asPilot(b,q){return {...asPlan(b),mode:'ATOMIC_PILOT',pilot_cabinet:'1',expected_source_key:q.source_key}}
+function scopeRows(x,name,day){return x.tabs.get(name).data.filter(r=>r[0]===day).map(r=>r.slice());}
+test('exact mixed partial source repaired atomically, new current SKU append, historical protected',()=>{
+ let x=setup(2),r=x.current.records.map(v=>({...v})),newSku=sku(to,1003,2,400);
+ newSku.order=r.find(v=>v.day===to).order;newSku.posting=r.find(v=>v.day===to).posting;
+ r.push(newSku);const b=asPlan(payload(r));let full=x.context.ozLightParse_(b,'orders');
+ // Mimic real partial source state: SKU latest, shop prior.
+ const s=x.tabs.get('API_Заказы_SKU');s.data=[full.tables[0][1],...full.tables[0][2]].map(r=>Array.from(r));
+ const prior=Object.fromEntries(['Дни','API_Заказы_SKU','API_Заказы_магазин'].map(n=>[n,scopeRows(x,n,from)]));
+ const week=JSON.stringify(x.tabs.get('Недели').data),month=JSON.stringify(x.tabs.get('Месяцы').data);
+ const q=x.context.ozDomCurrentAtomicOrders_(b);assert.equal(x.calls.updates,0);assert.equal(q.current_day_readback,false);
+ const y=x.context.ozDomCurrentAtomicOrders_(asPilot(b,q));assert.equal(y.current_day_readback,true);assert.equal(y.historical_readback,false);assert.equal(y.finance_readback,false);assert.equal(x.calls.updates,1);
+ for(const n of Object.keys(prior))assert.deepEqual(scopeRows(x,n,from),prior[n]);
+ assert.equal(JSON.stringify(x.tabs.get('Недели').data),week);assert.equal(JSON.stringify(x.tabs.get('Месяцы').data),month);
+ const logical=scopeRows(x,'Дни',to),newRow=logical.find(r=>r[2]==='1003'),store=logical.find(r=>r[1]==='МАГАЗИН');
+ assert(newRow);assert.equal(newRow[8],2);assert.equal(newRow[7],4);assert(newRow.slice(10,26).every(v=>v===''||v==null));assert.equal(newRow[27],'');
+ assert.equal(store[7],9);assert.equal(store[8],6);assert.equal(store[9],2);assert.equal(store[28],2);assert.equal(store[10],444);
+ let same=x.context.ozDomCurrentAtomicOrders_(asPilot(b,q));assert.equal(same.native_write,false);assert.equal(same.current_day_readback,true);assert.equal(x.calls.updates,1);
+});
+test('ambiguous commit exact same payload native witness readback, no second mutation',()=>{
+ let x=setup(2),b=asPlan(x.current),q=x.context.ozDomCurrentAtomicOrders_(b);x.fault.mode='after';assert.throws(()=>x.context.ozDomCurrentAtomicOrders_(asPilot(b,q)),/timeout-after/);assert.equal(x.calls.updates,1);const after=x.snapshot();let v=x.context.ozDomCurrentAtomicOrders_(asPilot(b,q));assert.equal(v.native_write,false);assert.equal(v.current_day_readback,true);assert.equal(x.snapshot(),after);assert.equal(x.calls.updates,1);
+});
+test('scope and original whole digest are checked before any write',()=>{
+ let x=setup(2),b=asPlan(x.current);assert.throws(()=>x.context.ozDomCurrentAtomicOrders_({...b,target_cabinet:'2'}),/OZDOM_ATOMIC_SCOPE/);
+ const bad={...b,records:b.records.map(r=>({...r}))};bad.records.find(r=>r.day===from).qty++;assert.throws(()=>x.context.ozDomCurrentAtomicOrders_(bad),/OZON_LIGHT_DIGEST|OZON_LIGHT_PRICE/);assert.equal(x.calls.updates,0);
+ const q=x.context.ozDomCurrentAtomicOrders_(b);assert.throws(()=>x.context.ozDomCurrentAtomicOrders_({...asPilot(b,q),expected_source_key:'wrong'}),/OZDOM_ATOMIC_PILOT_WITNESS/);
+});
+test('partial price fails, prior source and history untouched',()=>{
+ let x=setup(2),rs=x.current.records.map(v=>({...v}));let r=rs.find(v=>v.day===to);r.currency='';r.order_amount_minor=null;r.priced_qty=0;let before=x.snapshot();assert.throws(()=>x.context.ozDomCurrentAtomicOrders_(asPlan(payload(rs))),/OZDOM_ATOMIC_PRICE_PARTIAL/);assert.equal(x.snapshot(),before);assert.equal(x.calls.updates,0);
+});
+test('existing target positive absent source fails closed',()=>{
+ let x=setup(2),rs=x.current.records.filter(r=>!(r.day===to&&r.sku==='1001'));assert.throws(()=>x.context.ozDomCurrentAtomicOrders_(asPlan(payload(rs))),/OZP_ABSENT_RECONCILE/);assert.equal(x.calls.updates,0);
+});
+test('preflight external edit and formula protection unchanged',()=>{
+ let x=setup(2),b=asPlan(x.current);x.rawOverride.set('Дни|6|8','=2+0');assert.throws(()=>x.context.ozDomCurrentAtomicOrders_(b),/OZP_PROTECTED/);assert.equal(x.calls.updates,0);
+ x=setup(2);let q=x.context.ozDomCurrentAtomicOrders_(b);x.calls.get=0;x.fault.mode='external';assert.throws(()=>x.context.ozDomCurrentAtomicOrders_(asPilot(b,q)),/OZA_PREWRITE_CHANGED_VALUE/);assert.equal(x.calls.updates,0);
+});
+
+test('current-only pilot route after existing auth, legacy dormant route untouched',()=>{assert(src.indexOf('sellmonitorGithubWebAuth_(body.token || body.key, action)')<src.indexOf("action === 'ozon_dom_current_atomic_orders'"));assert(!src.includes("action === 'ozon_light_orders_atomic_pilot'"));});
