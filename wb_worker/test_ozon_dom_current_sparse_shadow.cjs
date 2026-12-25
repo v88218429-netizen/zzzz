@@ -31,6 +31,7 @@ function setup(count=2){
       u.rows.forEach((r,i)=>{let at=u.start.rowIndex+i;while(t.data.length<=at)t.data.push([]);r.values.forEach((v,j)=>{let c=u.start.columnIndex+j,e=v.userEnteredValue;t.data[at][c]=e===undefined?'':('numberValue'in e?e.numberValue:'boolValue'in e?e.boolValue:e.stringValue);rawOverride.delete(t.name+'|'+at+'|'+c);});});
     }
     if(fault.mode==='after'){fault.mode='';throw Error('timeout-after-commit');}
+    if(fault.mode==='corrupt'){fault.mode='';tabs.get('Дни').data[6][8]=1234;}
     return {replies:[]};
   }
  };
@@ -94,4 +95,8 @@ test('sparse bounded 146 SKU case materially lowers native read area while retai
  let x=setup(2),r=x.current.records.map(v=>({...v}));r.push(sku(to,1003,1,100));let b=planBody(payload(r));
  let trailing=Array(29).fill('');trailing[10]=777;x.tabs.get('Дни').data.push(trailing);
  let q=invoke(x,b);assert.throws(()=>invoke(x,pilotBody(b,q)),/OZA_PREWRITE_CHANGED_VALUE/);assert.equal(x.calls.updates,0);assert.equal(x.tabs.get('Дни').data.at(-1)[10],777);
-});
+});test('coalesced readback keeps every changed and critical witness, fewer ranges',()=>{
+ let x=setup(146),b=planBody(x.current),q=invoke(x,b),y=invoke(x,pilotBody(b,q));
+ assert.equal(y.current_day_readback,true);assert(y.readback_ranges<y.original_witness_blocks);assert(y.readback_cells<=250000);assert.equal(x.calls.updates,1);
+ console.log('SYNTHETIC_146_SKU_POSTREAD_RANGES: original='+y.original_witness_blocks+' coalesced='+y.readback_ranges);
+});test('coalesced readback detects changed cell corruption',()=>{let x=setup(2),b=planBody(x.current),q=invoke(x,b),marks=[];x.fault.mode='corrupt';assert.throws(()=>invoke(x,pilotBody(b,q),marks),/OZA_SPARSE_READBACK_VALUE/);assert.equal(x.calls.updates,1);assert(marks.some(m=>m.stage==='NATIVE_READBACK'&&m.state==='ERROR'));assert(!marks.some(m=>m.stage==='NATIVE_READBACK'&&m.state==='OK'));});
