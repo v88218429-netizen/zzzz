@@ -102,7 +102,7 @@ class TestAmbiguous(unittest.TestCase):
         self.assertEqual(run("schedule","all","Хозяюшка","source","0")[0],"run=true")
     def test_marker_exact_emission_and_failure_condition(self):
         self.assertIn("matrix.store == 'ДОМ' && steps.publish.outcome == 'failure' && steps.publish.outputs.dom_orders_ambiguous == 'true'",WF)
-        self.assertIn("run: exit 1",WF.split("- name: "+MARKER,1)[1].split("  recover:",1)[0])
+        self.assertIn("run: exit 1",WF.split('- name: "'+MARKER+'"',1)[1].split("  recover:",1)[0])
         scripts=[textwrap.dedent(x.split("\n          PY",1)[0]) for x in WF.split("python - <<'PY'\n")[1:]]
         publish=next(s for s in scripts if "OZON_API_STORE_PUBLISH_FAILED" in s)
         tree=ast.parse(publish)
@@ -115,5 +115,22 @@ class TestAmbiguous(unittest.TestCase):
                     exec(code,{"store_name":store,"publish_error":error,"os":os})
                 self.assertEqual(out.exists(),expected)
                 if expected: self.assertEqual(out.read_text(),"dom_orders_ambiguous=true\n")
+
+
+    def test_actual_yaml_marker_scalar_parses(self):
+        # Prefer installed PyYAML; GitHub Ubuntu runner also has Ruby/Psych.
+        try:
+            import yaml
+        except ImportError:
+            import shutil,subprocess
+            if not shutil.which("ruby"):
+                self.skipTest("No installed YAML parser (PyYAML or Ruby/Psych)")
+            script='require "yaml"; require "json"; doc=YAML.safe_load(STDIN.read, aliases: true); puts JSON.generate(doc["jobs"]["publish"]["steps"].find{|s| s["name"]==ARGV[0]})'
+            marker=json.loads(subprocess.check_output(["ruby","-e",script,MARKER],input=WF,text=True))
+        else:
+            marker=next(s for s in yaml.safe_load(WF)["jobs"]["publish"]["steps"] if s.get("name")==MARKER)
+        self.assertEqual(marker["name"],MARKER)
+        self.assertEqual(marker["run"],"exit 1")
+        self.assertIn("steps.publish.outputs.dom_orders_ambiguous == 'true'",marker["if"])
 
 if __name__=="__main__":unittest.main()
