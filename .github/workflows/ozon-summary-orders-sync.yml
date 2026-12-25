@@ -898,6 +898,9 @@ jobs:
                       print(f"OZON_API_STORE_RETRY=store={store_name};attempt:{attempt+1}/5;after:{publish_error};wait:{delay}s", flush=True)
                       time.sleep(delay)
               if result is None:
+                  if store_name == "ДОМ" and str(publish_error).startswith("AMBIGUOUS_WRITE:"):
+                      with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                          output.write("dom_orders_ambiguous=true\n")
                   failures.append(store_name + ":" + str(publish_error))
                   print("STORE=" + store_name + " OK=false ERROR=" + str(publish_error), flush=True)
                   continue
@@ -1306,6 +1309,10 @@ jobs:
 
           PY
 
+      - name: DOM orders ambiguous write: native receipt required
+        if: ${{ always() && matrix.store == 'ДОМ' && steps.publish.outcome == 'failure' && steps.publish.outputs.dom_orders_ambiguous == 'true' }}
+        run: exit 1
+
   recover:
     needs: publish
     if: ${{ (always() && needs.publish.result == 'failure' && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[ozon-atomic-plan-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.resume_attempt != '5' && !(inputs.resume_store == 'ДОМ' && inputs.resume_phase == 'source' && contains(fromJSON('["3","4","5"]'), inputs.resume_attempt))))) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
@@ -1343,6 +1350,9 @@ jobs:
                   continue
               store = "ДОМ" if name == "Publish Ozon ДОМ" else ("Хозяюшка" if name == "Publish Ozon Хозяюшка" else "")
               if not store:
+                  continue
+              if store == "ДОМ" and any(step.get("name") == "DOM orders ambiguous write: native receipt required" and step.get("conclusion") == "failure" for step in (job.get("steps") or [])):
+                  print("OZON_RECOVERY_SKIPPED=store:ДОМ;reason:ambiguous_orders_write_native_receipt_required", flush=True)
                   continue
               log_text = ""
               log_available = False
