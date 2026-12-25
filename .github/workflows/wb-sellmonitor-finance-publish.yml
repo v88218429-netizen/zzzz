@@ -557,6 +557,14 @@ jobs:
           print("WB_FINANCE_PHASED_PUBLICATION_OK stores=" + str(len(verified)), flush=True)
           PY
 
+      # Publish output survives a failed step; the exact terminal marker is visible
+      # through the Jobs API even when the runner cannot download logs.
+      - name: Sanych legacy daily axis is blocked (no immediate replay)
+        if: ${{ always() && steps.publish.outcome == 'failure' && steps.publish.outputs.resume_store == 'sanych_wb' && steps.publish.outputs.resume_failure_class == 'legacy_ap_axis_blocked' }}
+        run: |
+          echo "::warning::Legacy Sanych daily axis archive missing; leave historical matrix untouched. Next scheduled check remains enabled."
+          exit 1
+
       - name: Current Sanych source is pending (not a verified publication)
         if: steps.publish.outputs.sanych_waiting_source == 'true'
         run: |
@@ -652,7 +660,20 @@ jobs:
                   if (j.get("name") == "publish" or str(j.get("name", "")).startswith("publish ("))
                   and j.get("conclusion") in ("failure", "cancelled", "timed_out")
               ]
-              actionable = [j for j in publish_jobs if not (j.get("name") == "publish (sanych_wb)" and any(s.get("name") == "Current Sanych source is pending (not a verified publication)" and s.get("conclusion") == "failure" for s in (j.get("steps") or [])))]
+              terminal_sanych_steps = {
+                  "Current Sanych source is pending (not a verified publication)",
+                  "Sanych legacy daily axis is blocked (no immediate replay)",
+              }
+              def terminal_sanych_job(job):
+                  return job.get("name") == "publish (sanych_wb)" and any(
+                      step.get("name") in terminal_sanych_steps
+                      and step.get("conclusion") == "failure"
+                      for step in (job.get("steps") or [])
+                  )
+              terminal_jobs = [j for j in publish_jobs if terminal_sanych_job(j)]
+              if terminal_jobs:
+                  print("WB_RECOVERY_SANYCH_TERMINAL_METADATA=skip_immediate_replay;scheduled_check:unchanged", flush=True)
+              actionable = [j for j in publish_jobs if not terminal_sanych_job(j)]
               if publish_jobs and not actionable:
                   print("WB_RECOVERY_WAITING_SOURCE: no immediate replay; scheduled recheck remains enabled", flush=True)
                   raise SystemExit(0)
