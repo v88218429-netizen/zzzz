@@ -1309,7 +1309,7 @@ jobs:
 
           PY
 
-      - name: DOM orders ambiguous write: native receipt required
+      - name: "DOM orders ambiguous write: native receipt required"
         if: ${{ always() && matrix.store == 'ДОМ' && steps.publish.outcome == 'failure' && steps.publish.outputs.dom_orders_ambiguous == 'true' }}
         run: exit 1
 
