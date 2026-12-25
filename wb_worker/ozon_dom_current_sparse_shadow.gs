@@ -56,6 +56,38 @@ function ozaLoadCurrentSparse_(p,emit){
  });
  return {id,by,ids,tables,readMs:Date.now()-started,sparseReadCells:cells,currentRows};
 }
+// Coalesce postread witnesses into one envelope per physical current row,
+// then adjacent envelopes with equal widths. Gaps are READ only and no
+// unrequested values are interpreted as expected. Keep every original
+// changed-cell and critical-store witness, including hidden control.
+function ozaSparseReadback_(plan,loaded){
+ const rows=new Map(),resolve=n=>n===OZA_V1.control?plan.controlId:loaded.tables.get(n).meta.sheetId;
+ for(const b of plan.readBlocks.concat(plan.criticalProof)){
+  const sid=resolve(b.name);
+  b.values.forEach((v,i)=>{const at=b.row+i-1,k=sid+'|'+at;let row=rows.get(k)||{sid,at,expected:new Map()};
+   v.forEach((value,j)=>{let c=b.col+j-1;if(row.expected.has(c)&&!ozaEq_(row.expected.get(c),value))ozaFail_('SPARSE_READBACK_CONFLICT');row.expected.set(c,value);});rows.set(k,row);
+  });
+ }
+ let envelopes=[];
+ for(const row of Array.from(rows.values()).sort((a,b)=>a.sid-b.sid||a.at-b.at)){
+  let cols=Array.from(row.expected.keys()),start=Math.min(...cols),end=Math.max(...cols)+1,prev=envelopes[envelopes.length-1];
+  if(prev&&prev.sid===row.sid&&prev.endRow===row.at&&prev.startCol===start&&prev.endCol===end){prev.rows.push(row);prev.endRow++;}
+  else envelopes.push({sid:row.sid,startRow:row.at,endRow:row.at+1,startCol:start,endCol:end,rows:[row]});
+ }
+ if(envelopes.length>OZA_V1.maxRequests)ozaFail_('SPARSE_READBACK_CAP');
+ let cells=envelopes.reduce((sum,z)=>sum+(z.endRow-z.startRow)*(z.endCol-z.startCol),0);
+ if(cells>OZA_V1.maxReadCells)ozaFail_('SPARSE_READBACK_CELL_CAP');
+ const key=g=>JSON.stringify([g.sheetId,g.startRowIndex||0,g.endRowIndex,g.startColumnIndex||0,g.endColumnIndex]);
+ for(let off=0;off<envelopes.length;off+=80){
+  let part=envelopes.slice(off,off+80),filters=part.map(z=>({gridRange:{sheetId:z.sid,startRowIndex:z.startRow,endRowIndex:z.endRow,startColumnIndex:z.startCol,endColumnIndex:z.endCol}}));
+  let out=Sheets.Spreadsheets.Values.batchGetByDataFilter({dataFilters:filters,valueRenderOption:'UNFORMATTED_VALUE',majorDimension:'ROWS'},plan.id);
+  if(!Array.isArray(out?.valueRanges)||out.valueRanges.length!==part.length)ozaFail_('SPARSE_READBACK_COUNT');
+  let seen=new Map();out.valueRanges.forEach(x=>{if(x.dataFilters?.length!==1||!x.dataFilters[0].gridRange)ozaFail_('SPARSE_READBACK_SCOPE');let k=key(x.dataFilters[0].gridRange);if(seen.has(k))ozaFail_('SPARSE_READBACK_DUP');seen.set(k,x.valueRange?.values||[]);});
+  part.forEach((z,i)=>{let data=seen.get(key(filters[i].gridRange));if(!data)ozaFail_('SPARSE_READBACK_SCOPE');z.rows.forEach(row=>row.expected.forEach((value,c)=>{let cell=data[row.at-z.startRow]?.[c-z.startCol]??'';if(!ozaEq_(cell,value??''))ozaFail_('SPARSE_READBACK_VALUE');}));});
+ }
+ return {verified:true,readback_ranges:envelopes.length,readback_cells:cells,original_witness_blocks:plan.readBlocks.length+plan.criticalProof.length};
+}
+
 function ozDomCurrentAtomicSparseShadow_(body,logger){
  let stage='SCOPE',started=Date.now(),marks=[];
  function emit(name,fn){stage=name;let s=Date.now();let start={stage:name,state:'START'};marks.push(start);if(logger)logger(start);try{let v=fn();let end={stage:name,state:'OK',elapsed_ms:Date.now()-s};marks.push(end);if(logger)logger(end);return v;}catch(e){let code=String(e&&e.message||'').split(' ')[0];if(!/^(OZA_|OZP_|OZDOM_|OZON_LIGHT_)[A-Z_]+$/.test(code))code='NATIVE_STAGE_FAILED';let end={stage:name,state:'ERROR',elapsed_ms:Date.now()-s,error:code};marks.push(end);if(logger)logger(end);throw e;}}
@@ -66,10 +98,10 @@ function ozDomCurrentAtomicSparseShadow_(body,logger){
  if(body.mode!=='ATOMIC_PILOT'||body.pilot_cabinet!=='1'||body.expected_source_key!==p.source)ozaFail_('PILOT_SCOPE');
  return emit('LEASE',()=>sellmonitorGithubWithOzonSummaryLock_(p.c,body.action,function(){
   let {loaded,z}=plan();
-  if(z.witnessMatch){emit('NATIVE_READBACK_NOOP',()=>ozaReadback_(z,loaded));return status(loaded,z,false,true)}
+  if(z.witnessMatch){let v=emit('NATIVE_READBACK_NOOP',()=>ozaSparseReadback_(z,loaded));return {...status(loaded,z,false,true),...v};}
   emit('PREWRITE',()=>ozaPrewrite_(z,loaded));
   emit('ATOMIC_BATCH',()=>Sheets.Spreadsheets.batchUpdate({requests:z.requests},z.id));
-  emit('NATIVE_READBACK',()=>ozaReadback_(z,loaded));
-  return status(loaded,z,true,true);
+  let v=emit('NATIVE_READBACK',()=>ozaSparseReadback_(z,loaded));
+  return {...status(loaded,z,true,true),...v};
  }));
 }
