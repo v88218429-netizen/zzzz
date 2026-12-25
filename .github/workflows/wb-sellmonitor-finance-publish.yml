@@ -675,7 +675,7 @@ jobs:
                   print("WB_RECOVERY_SANYCH_TERMINAL_METADATA=skip_immediate_replay;scheduled_check:unchanged", flush=True)
               actionable = [j for j in publish_jobs if not terminal_sanych_job(j)]
               if publish_jobs and not actionable:
-                  print("WB_RECOVERY_WAITING_SOURCE: no immediate replay; scheduled recheck remains enabled", flush=True)
+                  print("WB_RECOVERY_TERMINAL_CHECKPOINT_ONLY: no immediate replay; scheduled recheck remains enabled", flush=True)
                   raise SystemExit(0)
               publish_jobs = actionable
               failed_job_stores = set()
