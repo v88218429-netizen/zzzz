@@ -28,6 +28,11 @@ on:
         type: string
         required: false
         default: ""
+      dom_current_atomic_pilot:
+        description: Разовый проверенный пилот ДОМ · только текущий день; не штатный сбор
+        type: boolean
+        required: false
+        default: false
       schema_probe:
         description: Разовая диагностика схемы API (не для штатного сбора)
         type: boolean
@@ -67,7 +72,7 @@ jobs:
       group: ozon-summary-${{ matrix.cabinet }}
       queue: max
       cancel-in-progress: false
-    if: ${{ ((github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[skip-ozon-summary]') || contains(github.event.head_commit.message, '[ozon-atomic-plan-only]')))) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[dom-current-atomic-pilot-after-deploy]')) && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[dom-atomic-route-only]')) && ((github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[skip-ozon-summary]') || contains(github.event.head_commit.message, '[ozon-atomic-plan-only]')))) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -87,7 +92,15 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_PHASE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_phase || 'source' }}
           INPUT_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_attempt || '0' }}
+          INPUT_DOM_CURRENT_PILOT: ${{ github.event_name == 'workflow_dispatch' && inputs.dom_current_atomic_pilot == true }}
+          INPUT_SOURCE_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_source_key || '' }}
+          INPUT_SCHEMA_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.schema_probe == true }}
           DEPLOY_MESSAGE: ${{ github.event.workflow_run.head_commit.message || '' }}
+          DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || '' }}
+          CURRENT_SHA: ${{ github.sha }}
+          DEPLOY_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || '' }}
+          CURRENT_RUN_ATTEMPT: ${{ github.run_attempt }}
+          DEPLOY_WORKFLOW_NAME: ${{ github.event.workflow_run.name || '' }}
           DEPLOY_EVENT: ${{ github.event.workflow_run.event || '' }}
           DEPLOY_BRANCH: ${{ github.event.workflow_run.head_branch || '' }}
           DEPLOY_CONCLUSION: ${{ github.event.workflow_run.conclusion || '' }}
@@ -111,6 +124,23 @@ jobs:
           if atomic_marker:
               # No normal publisher or other account for any use of this marker.
               selected = atomic_plan
+          dom_deploy_pilot_marker = os.environ.get('EVENT_NAME') == 'workflow_run' and '[dom-current-atomic-pilot-after-deploy]' in os.environ.get('DEPLOY_MESSAGE','')
+          trusted_dom_deploy_pilot = dom_deploy_pilot_marker and (
+              os.environ.get('DEPLOY_EVENT') == 'push' and os.environ.get('DEPLOY_BRANCH') == 'mainggg'
+              and os.environ.get('DEPLOY_CONCLUSION') == 'success' and os.environ.get('DEPLOY_WORKFLOW_NAME') == 'Sellmonitor GitHub worker deploy'
+              and os.environ.get('DEPLOY_REPOSITORY') == 'v88218429-netizen/zzzz' and os.environ.get('DEPLOY_HEAD_REPOSITORY') == 'v88218429-netizen/zzzz'
+              and os.environ.get('DEPLOY_SHA') and os.environ.get('DEPLOY_SHA') == os.environ.get('CURRENT_SHA')
+              and os.environ.get('DEPLOY_RUN_ATTEMPT') == '1' and os.environ.get('CURRENT_RUN_ATTEMPT') == '1'
+              and '[dom-atomic-route-only]' not in os.environ.get('DEPLOY_MESSAGE','') and not atomic_marker
+          )
+          dom_current_pilot = os.environ.get('INPUT_DOM_CURRENT_PILOT') == 'true'
+          if dom_deploy_pilot_marker:
+              selected = bool(trusted_dom_deploy_pilot and matrix_store == 'ДОМ')
+              dom_current_pilot = selected
+          elif dom_current_pilot:
+              if os.environ.get('EVENT_NAME') != 'workflow_dispatch' or requested != 'ДОМ' or os.environ.get('INPUT_PHASE') != 'source' or os.environ.get('INPUT_ATTEMPT') != '0' or os.environ.get('INPUT_SOURCE_KEY') or os.environ.get('INPUT_SCHEMA_PROBE') == 'true':
+                  raise SystemExit('OZDOM_ATOMIC_PILOT_INVALID_SCOPE')
+              selected = matrix_store == 'ДОМ'
           # DOM source committed before two ambiguous projection responses. Do
           # not spend further historical/current source replays on the same
           # bounded recovery chain. Normal schedule/manual and HZ stay intact.
@@ -127,6 +157,12 @@ jobs:
                   summary.write('ДОМ: повтор источника остановлен после неоднозначной записи; требуется проверка нативной проекции, публикация не подтверждена.\n')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write('run=' + ('true' if selected else 'false') + chr(10))
+              if dom_current_pilot or dom_deploy_pilot_marker or os.environ.get('INPUT_DOM_CURRENT_PILOT') == 'true':
+                  output.write('dom_pilot_requested=true' + chr(10))
+              if dom_deploy_pilot_marker:
+                  output.write('dom_deploy_pilot_marker=true' + chr(10))
+              if dom_current_pilot or dom_deploy_pilot_marker:
+                  output.write('dom_current_pilot=' + ('true' if selected else 'false') + chr(10))
               if atomic_marker:
                   output.write('atomic_marker=true' + chr(10))
                   output.write('atomic_plan=' + ('true' if atomic_plan else 'false') + chr(10))
@@ -150,10 +186,11 @@ jobs:
           echo "OZON_SCHEDULE_SYNC=run;reason=scheduled;защита от пересечений=отдельные очереди по кабинетам"
 
       - name: Check Ozon Seller API secret configuration
-        if: ${{ steps.scope.outputs.atomic_marker != 'true' || steps.scope.outputs.run == 'true' }}
+        if: ${{ (steps.scope.outputs.atomic_marker != 'true' || steps.scope.outputs.run == 'true') && (steps.scope.outputs.dom_pilot_requested != 'true' || steps.scope.outputs.run == 'true') }}
         shell: bash
         env:
           ATOMIC_PLAN_ONLY: ${{ steps.scope.outputs.atomic_plan }}
+          DOM_CURRENT_ATOMIC_PILOT: ${{ steps.scope.outputs.dom_current_pilot }}
           OZON_DOM_CLIENT_ID: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
           OZON_DOM_API_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
           OZON_HOZYAYUSHKA_CLIENT_ID: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID }}
@@ -167,7 +204,7 @@ jobs:
               "OZON_HOZYAYUSHKA_CLIENT_ID",
               "OZON_HOZYAYUSHKA_API_KEY",
           )
-          if os.environ.get("ATOMIC_PLAN_ONLY") == "true":
+          if os.environ.get("ATOMIC_PLAN_ONLY") == "true" or os.environ.get("DOM_CURRENT_ATOMIC_PILOT") == "true":
               names = names[:2] # Probe only DOM configuration; no HZ input read.
           for name in names:
               value = os.environ.get(name, "")
@@ -186,6 +223,8 @@ jobs:
           DEPLOY_SHA: ${{ github.event.workflow_run.head_sha }}
           ATOMIC_MARKER: ${{ steps.scope.outputs.atomic_marker }}
           ATOMIC_PLAN: ${{ steps.scope.outputs.atomic_plan }}
+          DOM_DEPLOY_PILOT_MARKER: ${{ steps.scope.outputs.dom_deploy_pilot_marker }}
+          DOM_CURRENT_PILOT: ${{ steps.scope.outputs.dom_current_pilot }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -198,6 +237,10 @@ jobs:
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
                   f.write("### Проверка запуска Ozon после выпуска\n\n" + reason + "\n")
               print("OZON_DEPLOY_SCOPE=run:" + run + ";phase:" + phase + ";reason:" + reason, flush=True)
+          if os.environ.get("DOM_DEPLOY_PILOT_MARKER") == "true":
+              selected = os.environ.get("DOM_CURRENT_PILOT") == "true"
+              decide("true" if selected else "false", "source", "DOM_CURRENT_ATOMIC_PILOT_AFTER_DEPLOY" if selected else "DOM_CURRENT_PILOT_SCOPE_NOT_SELECTED")
+              raise SystemExit(0)
           if os.environ.get("ATOMIC_MARKER") == "true":
               selected = os.environ.get("ATOMIC_PLAN") == "true"
               decide("true" if selected else "false", "source", "ATOMIC_PLAN_ONLY_DOM" if selected else "ATOMIC_PLAN_SCOPE_NOT_SELECTED")
@@ -275,6 +318,7 @@ jobs:
           RESUME_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_attempt || '0' }}
           RESUME_SOURCE_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_source_key || '' }}
           ATOMIC_PLAN_ONLY: ${{ steps.scope.outputs.atomic_plan }}
+          DOM_CURRENT_ATOMIC_PILOT: ${{ steps.scope.outputs.dom_current_pilot }}
           SCHEMA_PROBE_REQUEST: ${{ github.event_name == 'workflow_dispatch' && inputs.schema_probe == true && inputs.resume_attempt == '0' && (inputs.resume_store == 'ДОМ' || inputs.resume_store == 'Хозяюшка') }}
           OZON_DOM_CLIENT_ID: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
           OZON_DOM_API_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
@@ -286,10 +330,11 @@ jobs:
           import datetime, hashlib, json, os, time, urllib.error, urllib.request, sys
           from decimal import Decimal, InvalidOperation
           atomic_plan_only = os.environ.get("ATOMIC_PLAN_ONLY") == "true"
-          schema_probe_requested = not atomic_plan_only and os.environ.get("SCHEMA_PROBE_REQUEST") == "true" and os.environ.get("RESUME_ATTEMPT","0") == "0"
+          dom_current_atomic_pilot = os.environ.get("DOM_CURRENT_ATOMIC_PILOT") == "true"
+          schema_probe_requested = not atomic_plan_only and os.environ.get("DOM_CURRENT_ATOMIC_PILOT") != "true" and os.environ.get("SCHEMA_PROBE_REQUEST") == "true" and os.environ.get("RESUME_ATTEMPT","0") == "0"
           if not schema_probe_requested:
               print("OZON_SCHEMA_DIAGNOSTICS=skipped;reason=not_explicit_single_cabinet_first_manual_attempt", flush=True)
-          if atomic_plan_only:
+          if atomic_plan_only or dom_current_atomic_pilot:
               # Public workflow logs must not include source records, response
               # bodies, exception arguments or private account data on error.
               sys.excepthook = lambda kind, error, trace: print("OZA_PRIVATE_PLAN_SOURCE_FAILED="+kind.__name__, flush=True)
@@ -314,7 +359,7 @@ jobs:
           target_store_name = os.environ.get("TARGET_STORE", "").strip()
           if {"1":"ДОМ", "2":"Хозяюшка"}.get(target_cabinet) != target_store_name:
               raise SystemExit("INVALID_MATRIX_CABINET")
-          if atomic_plan_only and (target_cabinet != "1" or target_store_name != "ДОМ" or resume_phase != "source" or os.environ.get("RESUME_ATTEMPT","0") != "0" or resume_source_key):
+          if (atomic_plan_only or dom_current_atomic_pilot) and (target_cabinet != "1" or target_store_name != "ДОМ" or resume_phase != "source" or os.environ.get("RESUME_ATTEMPT","0") != "0" or resume_source_key):
               raise SystemExit("OZA_PRIVATE_PLAN_SCOPE")
           if target_cabinet in {"1","2"}:
               # Each Light has its historical archive; replay only recent closed and current dates.
@@ -796,6 +841,38 @@ jobs:
                   "ozon-orders-v3|cabinet=" + cabinet + "|period=" + COVERAGE_FROM + ".." + coverage_to
                   + "|sha256=" + source_digest
               )
+          if dom_current_atomic_pilot:
+              # Explicit current-day pilot: same payload, no old receiver, finance, or auto-dispatch.
+              if target_cabinet != "1" or list(completed_accounts) != ["1"] or list(active_store_jobs) != [("1","ДОМ")] or not records_by_cabinet.get("1"):
+                  raise SystemExit("OZDOM_ATOMIC_PAYLOAD_SCOPE")
+              store_records = records_by_cabinet["1"]
+              source_key = order_source_keys.get("1","")
+              if any(record.get("cabinet") != "1" for record in store_records) or not source_key.startswith("ozon-orders-v3|cabinet=1|"):
+                  raise SystemExit("OZDOM_ATOMIC_PAYLOAD_SCOPE")
+              payload = {"token":os.environ["WEBHOOK_SECRET"],"action":"ozon_dom_current_atomic_orders","mode":"PLAN_ONLY",
+                  "source":"ozon_seller_api","order_schema_version":3,"complete":True,"completed_accounts":["1"],
+                  "target_cabinet":"1","exported_at":exported_at,"coverage_from":COVERAGE_FROM,"coverage_to":coverage_to,
+                  "source_key":source_key,"source_data_sha256":source_key.rsplit("=",1)[1],"records":store_records}
+              def current_pilot_post(p):
+                  req = urllib.request.Request(url,data=json.dumps(p,ensure_ascii=False,separators=(",",":")).encode("utf-8"),
+                      headers={"Content-Type":"application/json"},method="POST")
+                  try:
+                      with urllib.request.urlopen(req,timeout=420) as response:
+                          return json.load(response)
+                  except urllib.error.HTTPError as error:
+                      raise SystemExit("OZDOM_ATOMIC_PILOT_HTTP_"+str(error.code))
+                  except (OSError,ValueError,TimeoutError):
+                      raise SystemExit("OZDOM_ATOMIC_PILOT_RESPONSE_UNVERIFIED")
+              def current_scope(result):
+                  return isinstance(result,dict) and result.get("ok") is True and result.get("action")=="ozon_dom_current_atomic_orders" and result.get("cabinet")=="1" and result.get("day")==coverage_to and result.get("full_source_sha256")==payload["source_data_sha256"] and result.get("historical_readback") is False and result.get("finance_readback") is False
+              plan=current_pilot_post(payload)
+              if not current_scope(plan) or plan.get("native_write") is not False or plan.get("current_day_readback") is not False or not isinstance(plan.get("source_key"),str) or not plan["source_key"].startswith("ozon-dom-current-v1|parent_sha256="+payload["source_data_sha256"]+"|day="+coverage_to+"|scope_sha256="):
+                  raise SystemExit("OZDOM_ATOMIC_PILOT_PLAN_REJECTED")
+              result=current_pilot_post(dict(payload,mode="ATOMIC_PILOT",pilot_cabinet="1",expected_source_key=plan["source_key"]))
+              if not current_scope(result) or result.get("source_key")!=plan["source_key"] or result.get("current_day_readback") is not True:
+                  raise SystemExit("OZDOM_ATOMIC_PILOT_READBACK_REQUIRED")
+              print("OZDOM_ATOMIC_PILOT_CURRENT_VERIFIED=true;historical_readback=false;finance_readback=false",flush=True)
+              raise SystemExit(0) # Current date only; never full rolling acceptance.
           if atomic_plan_only:
               if target_cabinet != "1" or list(completed_accounts) != ["1"] or list(active_store_jobs) != [("1","ДОМ")] or not records_by_cabinet.get("1"):
                   raise SystemExit("OZA_PRIVATE_PLAN_SOURCE_SCOPE")
@@ -1315,7 +1392,7 @@ jobs:
 
   recover:
     needs: publish
-    if: ${{ (always() && needs.publish.result == 'failure' && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[ozon-atomic-plan-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.resume_attempt != '5' && !(inputs.resume_store == 'ДОМ' && inputs.resume_phase == 'source' && contains(fromJSON('["3","4","5"]'), inputs.resume_attempt))))) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
+    if: ${{ !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[dom-current-atomic-pilot-after-deploy]')) && !(github.event_name == 'workflow_dispatch' && inputs.dom_current_atomic_pilot == true) && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[dom-atomic-route-only]')) && (always() && needs.publish.result == 'failure' && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[ozon-atomic-plan-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.resume_attempt != '5' && !(inputs.resume_store == 'ДОМ' && inputs.resume_phase == 'source' && contains(fromJSON('["3","4","5"]'), inputs.resume_attempt))))) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
     runs-on: ubuntu-latest
     permissions:
       actions: write

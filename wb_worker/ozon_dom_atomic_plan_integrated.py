@@ -6,7 +6,7 @@ import ast,hashlib,os,re,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 WF=ROOT/".github/workflows/ozon-summary-orders-sync.yml"
-DIGEST="7a2d21067bb711bc9e1b39f7e5d5497741bbf780e9d03f14407cbca4a9be9551"
+DIGEST="a5b3043e3b49f2263243e8783cae57b2e2a7d706d20ebcf81d776706ec29f2f8"
 def load_plan():
     text=WF.read_text()
     step=text.index("      - name: Fetch Ozon Seller API pages, publish and verify this cabinet")
@@ -22,8 +22,17 @@ def load_plan():
     i=candidates[0];branch=ast.unparse(tree.body[i])
     if not all(token in branch for token in ("atomic_plan_only","ozon_light_orders_atomic_plan","PLAN_ONLY","native_write","raise SystemExit(0)")):
         raise RuntimeError("ATOMIC_PLAN_GUARD")
-    # Strip all following normal publish/finance code, not just rely on an env flag.
-    return compile(ast.Module(body=tree.body[:i+1],type_ignores=[]),"<reviewed-dom-plan-prefix>","exec")
+    # Strip the explicitly named current-day live pilot before compiling the
+    # read-only prefix, as well as all following regular orders/finance code.
+    prefix=tree.body[:i+1]
+    pilots=[n for n in prefix if isinstance(n,ast.If) and isinstance(n.test,ast.Name) and n.test.id=="dom_current_atomic_pilot"]
+    if len(pilots)!=1 or "ozon_dom_current_atomic_orders" not in ast.unparse(pilots[0]):
+        raise RuntimeError("ATOMIC_PILOT_STRIP_GUARD")
+    prefix=[n for n in prefix if n is not pilots[0]]
+    module=ast.Module(body=prefix,type_ignores=[])
+    if any(isinstance(n,ast.Constant) and n.value in ("ozon_dom_current_atomic_orders","ATOMIC_PILOT") for n in ast.walk(module)):
+        raise RuntimeError("ATOMIC_LIVE_ACTION_IN_READONLY_PREFIX")
+    return compile(module,"<reviewed-dom-plan-prefix>","exec")
 def main():
     code=load_plan()
     if sys.argv[1:]==["--check"]:
@@ -37,6 +46,7 @@ def main():
     os.environ.update(WEBAPP_DEPLOYMENT_ID=ids[0],ATOMIC_PLAN_ONLY="true",TARGET_CABINET="1",TARGET_STORE="ДОМ",
                       RESUME_STORE="ДОМ",RESUME_PHASE="source",RESUME_ATTEMPT="0",RESUME_SOURCE_KEY="")
     os.environ["SCHEMA_PROBE_REQUEST"]="false"
+    os.environ["DOM_CURRENT_ATOMIC_PILOT"]="false"
     os.environ.pop("OZON_HOZYAYUSHKA_CLIENT_ID",None);os.environ.pop("OZON_HOZYAYUSHKA_API_KEY",None)
     try:exec(code,{"__name__":"__main__"})
     except SystemExit as exc:
