@@ -3,63 +3,44 @@
   "request": "LOCATION_20261122_1948_SCHEDULED.json",
   "query": "лучшие места для жизни с семьей предпринимателю Россия 2026",
   "knowledge_tag": "LOCATION",
-  "generated_at": "2026-12-25T21:18:33.004754+00:00",
-  "videos": [
-    {
-      "video_id": "c-b9Xh3h0jU",
-      "url": "https://www.youtube.com/watch?v=c-b9Xh3h0jU",
-      "title": "Лучшие страны для переезда в 2023 году",
-      "channel": "Relocode",
-      "duration": 1456,
-      "timestamp": null,
-      "query": "лучшие места для жизни с семьей предпринимателю Россия 2026 shorts",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-25_LOCATION_video_c-b9Xh3h0jU.md",
-      "method": "FreeTranscriptAPI"
-    },
-    {
-      "video_id": "vKP8td6BnF4",
-      "url": "https://www.youtube.com/watch?v=vKP8td6BnF4",
-      "title": "Выбираем город для переезда на Юг. Где лучше жить?",
-      "channel": "ЕЛЕНА ДОРОГОВА - Недвижимость Юга",
-      "duration": 979,
-      "timestamp": null,
-      "query": "лучшие города России для жизни с семьей 2026",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-25_LOCATION_video_vKP8td6BnF4.md",
-      "method": "FreeTranscriptAPI"
-    },
-    {
-      "video_id": "6xTcmAaXeRE",
-      "url": "https://www.youtube.com/watch?v=6xTcmAaXeRE",
-      "title": "Where in Russia has the best climate? Cities ranked by criteria",
-      "channel": "Города и переезды",
-      "duration": 1291,
-      "timestamp": null,
-      "query": "лучшие города России для жизни с семьей 2026",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-25_LOCATION_video_6xTcmAaXeRE.md",
-      "method": "FreeTranscriptAPI"
-    }
-  ],
+  "generated_at": "2026-12-26T20:06:37.560336+00:00",
+  "videos": [],
   "errors": [
+    {
+      "video_id": "5jTAJsYQSo8",
+      "url": "https://www.youtube.com/watch?v=5jTAJsYQSo8",
+      "title": "Entrepreneurs sound the alarm. Police sold a man into war for 100 thousand. In short, Siberia #24",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=5jTAJsYQSo8! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+    },
+    {
+      "video_id": "lW7uTfH1jts",
+      "url": "https://www.youtube.com/watch?v=lW7uTfH1jts",
+      "title": "RESIDENCY PERMIT in ARMENIA from November 1, 2026: what has changed for Russians",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=lW7uTfH1jts! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+    },
+    {
+      "video_id": "vKGexA_T4LU",
+      "url": "https://www.youtube.com/watch?v=vKGexA_T4LU",
+      "title": "Новая жизнь. Первая неделя в Сербии.",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=vKGexA_T4LU! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+    },
     {
       "video_id": "prn0K4V6NzQ",
       "url": "https://www.youtube.com/watch?v=prn0K4V6NzQ",
       "title": "Натухаевская.Дом в станице 108м2 на 5 сотках/т. 8 966 767 6868 Максим/🔽🔽🔽НИЖЕ ПОЛЕЗНАЯ ИНФОРМАЦИЯ🔽🔽🔽",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=prn0K4V6NzQ! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nWays to work around this are explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n\n\nIf you are sure that the described cause is not responsible for this error a"
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=prn0K4V6NzQ! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     },
     {
       "video_id": "kWRoREpyYFk",
       "url": "https://www.youtube.com/watch?v=kWRoREpyYFk",
       "title": "Продажа дома в станице Натухаевская",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=kWRoREpyYFk! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nWays to work around this are explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n\n\nIf you are sure that the described cause is not responsible for this error a"
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=kWRoREpyYFk! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     },
     {
       "video_id": "P5wqob8F_ek",
       "url": "https://www.youtube.com/watch?v=P5wqob8F_ek",
       "title": "Платка Ростов -Краснодар....",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=P5wqob8F_ek! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nWays to work around this are explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n\n\nIf you are sure that the described cause is not responsible for this error a"
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=P5wqob8F_ek! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     }
   ]
 }

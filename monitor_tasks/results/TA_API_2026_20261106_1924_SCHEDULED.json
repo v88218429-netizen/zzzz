@@ -3,51 +3,32 @@
   "request": "TA_API_2026_20261106_1924_SCHEDULED.json",
   "query": "официальный API Wildberries поиск/воронка; Wordstat API; Google Trends API; TikTok и Instagram — источники трендов",
   "knowledge_tag": "TREND_API",
-  "generated_at": "2026-12-25T21:18:44.461796+00:00",
-  "videos": [
-    {
-      "video_id": "uHLELQNZgQE",
-      "url": "https://www.youtube.com/watch?v=uHLELQNZgQE",
-      "title": "Claude Code для маркетплейсов: собираю аналитику и план продаж ВБ и Озон по API без программиста",
-      "channel": "Вадим Кисуркин · Маркетплейсы по цифрам",
-      "duration": 1109,
-      "timestamp": null,
-      "query": "WB Excel/API лимиты",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-25_TA_API_2026_video_uHLELQNZgQE.md",
-      "method": "FreeTranscriptAPI"
-    },
-    {
-      "video_id": "3YxWiBCURZk",
-      "url": "https://www.youtube.com/watch?v=3YxWiBCURZk",
-      "title": "Урок №2: Запуск первой РК на автопилоте WB в AI-MP — 2 ДРР, связка Поиск+Полки и правило 3–5 дней",
-      "channel": "AI - MP | ИИ Бидер для Маркетплейсов",
-      "duration": 738,
-      "timestamp": null,
-      "query": "WB Excel/API лимиты",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-25_TA_API_2026_video_3YxWiBCURZk.md",
-      "method": "FreeTranscriptAPI"
-    },
-    {
-      "video_id": "ociWcAT8x2U",
-      "url": "https://www.youtube.com/watch?v=ociWcAT8x2U",
-      "title": "Wildberries Product Cards in 20 Minutes with Claude (No Designer or Code Required)",
-      "channel": "Артём Максименко ",
-      "duration": 1250,
-      "timestamp": null,
-      "query": "WB Excel/API лимиты",
-      "kind": "video",
-      "transcript": "transcripts/2026-12-25_TA_API_2026_video_ociWcAT8x2U.md",
-      "method": "FreeTranscriptAPI"
-    }
-  ],
+  "generated_at": "2026-12-26T20:06:49.101330+00:00",
+  "videos": [],
   "errors": [
     {
       "video_id": "",
       "url": "",
       "title": "официальный API Wildberries поиск/воронка; Wordstat API; Google Trends API; TikTok и Instagram — источники трендов",
       "error": "no results"
+    },
+    {
+      "video_id": "35yRpoEyeCg",
+      "url": "https://www.youtube.com/watch?v=35yRpoEyeCg",
+      "title": "Ты Используешь Chat GPT на 10%, Пока Не Посмотрел ЭТО Видео – Изучи 98% Codex за 17 минут",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=35yRpoEyeCg! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+    },
+    {
+      "video_id": "o8S5ye4yDXM",
+      "url": "https://www.youtube.com/watch?v=o8S5ye4yDXM",
+      "title": "Новости WILDBERRIES// Логистика // Платная доставка // Возвраты",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=o8S5ye4yDXM! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+    },
+    {
+      "video_id": "JzMFSszap5U",
+      "url": "https://www.youtube.com/watch?v=JzMFSszap5U",
+      "title": "6. 4. 1. Стартовый капитал - источники и накопление",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=JzMFSszap5U! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
     }
   ]
 }
