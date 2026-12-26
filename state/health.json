@@ -1,0 +1,132 @@
+{
+  "generated_at": "2026-12-26T15:40:15.014586+00:00",
+  "health": "degraded",
+  "acceptance_ready": false,
+  "acceptance_status": "not_ready",
+  "acceptance_blockers": [
+    "Саныч: обход рекламы не подтверждён в пределах последних 120 мин. (текущий проход 16/38 кампаний, 60/84 товаров; подтверждённого недавнего полного обхода нет).",
+    "AIR: обход рекламы не подтверждён в пределах последних 120 мин. (текущий проход 0/9 кампаний, 12/64 товаров; подтверждённого недавнего полного обхода нет).",
+    "Хозяюшка: обход рекламы не подтверждён в пределах последних 120 мин. (текущий проход 26/39 кампаний, 82/86 товаров; подтверждённого недавнего полного обхода нет).",
+    "Хозяюшка: юнит-экономика подтверждена для 58/86 рекламируемых товаров по точному nmID и кабинету."
+  ],
+  "optional_data_warnings": [
+    "Поисковые факты неполные: свежих 0/2423, заблокировано 2423; рекламные решения не используют их как обязательное условие."
+  ],
+  "acceptance_economics": {
+    "snapshot_date": "2026-12-26",
+    "age_days": 0,
+    "coverage_by_shop": {
+      "ap": {
+        "advertised_products": 84,
+        "matched_products": 84,
+        "decision_ready_products": 84
+      },
+      "aa": {
+        "advertised_products": 64,
+        "matched_products": 64,
+        "decision_ready_products": 64
+      },
+      "yv": {
+        "advertised_products": 86,
+        "matched_products": 58,
+        "decision_ready_products": 58
+      }
+    }
+  },
+  "acceptance_query_facts": {
+    "status": "blocked",
+    "rows": 2423,
+    "fresh_rows": 0,
+    "blocked_rows": 2423,
+    "ready_query_actions": 0
+  },
+  "connected_cabinets": 3,
+  "clean_cabinets": 3,
+  "expected_cabinets": 3,
+  "sheets_live": true,
+  "dashboard_published": true,
+  "optimizer_state_shops": 3,
+  "optimizer_sweeps_complete": 0,
+  "optimizer_sweep_progress": {
+    "ap": {
+      "sweep_id": 459,
+      "campaigns_seen": 16,
+      "campaigns_total": 38,
+      "products_seen": 60,
+      "products_total": 84,
+      "campaign_product_pairs_seen": 128,
+      "campaign_product_pairs_total": 229,
+      "campaign_product_pairs_scanned": 0,
+      "cursor_before": 12,
+      "cursor_after": 24,
+      "eligible_campaigns": 38,
+      "campaigns_scanned": 12,
+      "scan_error_count": 0,
+      "last_completed_at": null,
+      "complete": false
+    },
+    "aa": {
+      "sweep_id": 636,
+      "campaigns_seen": 0,
+      "campaigns_total": 9,
+      "products_seen": 12,
+      "products_total": 64,
+      "campaign_product_pairs_seen": 18,
+      "campaign_product_pairs_total": 156,
+      "campaign_product_pairs_scanned": 0,
+      "cursor_before": 0,
+      "cursor_after": 0,
+      "eligible_campaigns": 9,
+      "campaigns_scanned": 9,
+      "scan_error_count": 0,
+      "last_completed_at": null,
+      "complete": false
+    },
+    "yv": {
+      "sweep_id": 513,
+      "campaigns_seen": 26,
+      "campaigns_total": 39,
+      "products_seen": 82,
+      "products_total": 86,
+      "campaign_product_pairs_seen": 144,
+      "campaign_product_pairs_total": 193,
+      "campaign_product_pairs_scanned": 0,
+      "cursor_before": 9,
+      "cursor_after": 21,
+      "eligible_campaigns": 39,
+      "campaigns_scanned": 12,
+      "scan_error_count": 0,
+      "last_completed_at": null,
+      "complete": false
+    }
+  },
+  "optimizer_sweep_error_counts": {
+    "ap": 0,
+    "aa": 0,
+    "yv": 0
+  },
+  "query_status": "needs_refresh",
+  "query_facts_status": "blocked",
+  "query_operational_ready": false,
+  "query_rows": 2423,
+  "fresh_query_rows": 0,
+  "blocked_query_rows": 2423,
+  "ready_query_actions": 0,
+  "search_publish": {
+    "air": {
+      "ok": true,
+      "skipped": true,
+      "reason": "wb_search_no_query_rows",
+      "cabinet": "air",
+      "observed_at": "2026-12-26T14:51:52.596228+00:00"
+    },
+    "hozyushka": {
+      "ok": true,
+      "skipped": true,
+      "reason": "wb_search_no_query_rows",
+      "cabinet": "hozyushka",
+      "observed_at": "2026-12-26T14:52:38.796138+00:00"
+    }
+  },
+  "source_error_stages": []
+}
