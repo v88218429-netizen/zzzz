@@ -69,6 +69,10 @@ jobs:
             echo "OZON_PERFORMANCE_ELIGIBLE=$eligible"
           fi
   probe:
+    concurrency:
+      group: ozon-light-private-source-${{ matrix.store == 'DOM' && 'dom' || 'hz' }}
+      queue: max
+      cancel-in-progress: false
     needs: eligible
     if: ${{ needs.eligible.outputs.run == 'true' }}
     strategy:
