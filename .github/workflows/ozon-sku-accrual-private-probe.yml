@@ -7,6 +7,8 @@ on:
       - "sellmonitor_github_worker/ozon_sku_accrual_private_probe.test.cjs"
       - "wb_worker/ozon_sku_accrual_*.py"
       - "wb_worker/test_ozon_sku_accrual_*.py"
+      - "wb_worker/ozon_dom_atomic_plan_integrated.py"
+      - "wb_worker/test_dom_source_recovery_bound.py"
       - ".github/workflows/ozon-sku-accrual-private-probe.yml"
   push:
     branches: [codex/ozon-sku-accrual-private-probe-677, mainggg]
@@ -15,6 +17,8 @@ on:
       - "sellmonitor_github_worker/ozon_sku_accrual_private_probe.test.cjs"
       - "wb_worker/ozon_sku_accrual_*.py"
       - "wb_worker/test_ozon_sku_accrual_*.py"
+      - "wb_worker/ozon_dom_atomic_plan_integrated.py"
+      - "wb_worker/test_dom_source_recovery_bound.py"
       - ".github/workflows/ozon-sku-accrual-private-probe.yml"
   workflow_run:
     workflows: ["Sellmonitor GitHub worker deploy"]
