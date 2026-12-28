@@ -16,7 +16,7 @@
  */
 
 var WB_PUBLIC_PRICE_V4 = {
-  VERSION: '0.1.19',
+  VERSION: '0.1.20',
   SUMMARY_SHEET: 'Сводная',
   SOURCE_SHEET: '_WB_PUBLIC_PRICE_V4',
   SELLER_PRICE_SOURCE_SHEET: 'Цены',
@@ -653,7 +653,10 @@ function wbPriceV4FetchAll_(ids) {
         productPlusLogistics: price.productPlusLogistics,
         totalField: price.totalField,
         quantity:
-          Number(product.totalQuantity || 0) || 0
+          Number(product.totalQuantity || 0) || 0,
+        ratingObservation: wbPriceV4RatingObservation_(
+          product, batches[j], new Date()
+        )
       };
     }
   }
@@ -840,10 +843,56 @@ function wbPriceV4FetchMissingIndividually_(
         quantity:
           Number(
             product.totalQuantity || 0
-          ) || 0
+          ) || 0,
+        ratingObservation: wbPriceV4RatingObservation_(
+          product, [requested], new Date()
+        )
       };
     }
   }
+}
+
+
+/** Capture only raw rating fields from the existing public response.
+ * Do not choose a group/variant rating or publish this as a seller report.
+ * Pricing/fallback behavior is intentionally unchanged.
+ */
+function wbPriceV4RatingObservation_(product, requestedIds, observedAt) {
+  var empty = {
+    reviewRating: '', feedbacks: '', nmReviewRating: '', nmFeedbacks: '',
+    observedAt: '', status: 'UNMATCHED_ID'
+  };
+  product = product || {};
+  var id = product.id === undefined || product.id === null
+    ? '' : String(product.id).trim();
+  var nmId = product.nmId === undefined || product.nmId === null
+    ? '' : String(product.nmId).trim();
+  if ((id && nmId && id !== nmId) || !/^[0-9]+$/.test(id || nmId) ||
+      !Array.isArray(requestedIds) ||
+      !requestedIds.some(function(expected) { return String(expected).trim() === (id || nmId); })) {
+    return empty;
+  }
+  function score_(value) {
+    return typeof value === 'number' && isFinite(value) && value >= 0 && value <= 5
+      ? value : '';
+  }
+  function count_(value) {
+    return typeof value === 'number' && isFinite(value) && value >= 0 && Math.floor(value) === value
+      ? value : '';
+  }
+  var item = {
+    reviewRating: score_(product.reviewRating),
+    feedbacks: count_(product.feedbacks),
+    nmReviewRating: score_(product.nmReviewRating),
+    nmFeedbacks: count_(product.nmFeedbacks),
+    observedAt: observedAt,
+    status: 'EXACT_ID_SCHEMA_CAPTURE'
+  };
+  if (item.reviewRating === '' && item.feedbacks === '' &&
+      item.nmReviewRating === '' && item.nmFeedbacks === '') {
+    item.status = 'EXACT_ID_NO_RATING_FIELDS';
+  }
+  return item;
 }
 
 
@@ -1207,7 +1256,13 @@ function wbPriceV4WriteShadow_(
     'v4_total_field_min',
     'selected_mode',
     'selected_client_price',
-    'calibration_ok'
+    'calibration_ok',
+    'public_raw_reviewRating',
+    'public_raw_feedbacks',
+    'public_raw_nmReviewRating',
+    'public_raw_nmFeedbacks',
+    'public_rating_observed_at',
+    'public_rating_schema_status'
   ]];
 
   var now = new Date();
@@ -1224,6 +1279,10 @@ function wbPriceV4WriteShadow_(
     }
 
     var item = fetched[nmId];
+    var rating = item.ratingObservation || {
+      reviewRating: '', feedbacks: '', nmReviewRating: '', nmFeedbacks: '',
+      observedAt: '', status: 'NO_OBSERVATION'
+    };
 
     rows.push([
       now,
@@ -1241,7 +1300,13 @@ function wbPriceV4WriteShadow_(
       item.totalField,
       calibration.mode,
       wbPriceV4Candidate_(item, calibration.mode),
-      calibration.ok ? 'YES' : 'NO'
+      calibration.ok ? 'YES' : 'NO',
+      rating.reviewRating,
+      rating.feedbacks,
+      rating.nmReviewRating,
+      rating.nmFeedbacks,
+      rating.observedAt,
+      rating.status
     ]);
   }
 
@@ -1288,6 +1353,9 @@ function wbPriceV4WriteShadow_(
 
   sheet
     .getRange(2, 1, Math.max(1, rows.length - 1), 1)
+    .setNumberFormat('dd.MM.yyyy HH:mm:ss');
+  sheet
+    .getRange(2, 17, Math.max(1, rows.length - 1), 1)
     .setNumberFormat('dd.MM.yyyy HH:mm:ss');
 }
 
