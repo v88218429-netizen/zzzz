@@ -2,7 +2,7 @@
 Uses existing store secrets and owner-authenticated receiver, no extra paid runner.
 """
 from __future__ import annotations
-import argparse, base64, hashlib, hmac, json, os, re, sys, urllib.request, uuid
+import argparse, base64, hashlib, hmac, json, os, re, sys, urllib.request, urllib.error, uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,11 +22,16 @@ def account(token):
     need(bool(token),"TOKEN_MISSING")
     p=token.split(".")
     need(len(p)==3,"TOKEN_SCHEMA")
-    d=json.loads(base64.urlsafe_b64decode(p[1]+"="*(-len(p[1])%4)))
-    sid=str(uuid.UUID(str(d["sid"]))).lower()
-    need(uuid.UUID(sid).version==4 and int(d["exp"])>datetime.now(timezone.utc).timestamp()+60,"TOKEN_ID_OR_EXPIRY")
-    acc=int(d.get("acc",0))
-    return sid, bool(int(d["s"])&(1<<2)) and d.get("t") is not True and acc in (1,3,4),acc
+    try:
+        d=json.loads(base64.urlsafe_b64decode(p[1]+"="*(-len(p[1])%4)))
+    except (ValueError,TypeError):raise ValueError("TOKEN_PAYLOAD") from None
+    try: sid=str(uuid.UUID(str(d["sid"]))).lower()
+    except (ValueError,TypeError,KeyError):raise ValueError("TOKEN_SID") from None
+    need(uuid.UUID(sid).version==4,"TOKEN_SID_VERSION")
+    try: exp,acc,scope=int(d["exp"]),int(d.get("acc",0)),int(d["s"])
+    except (ValueError,TypeError,KeyError):raise ValueError("TOKEN_META") from None
+    need(exp>datetime.now(timezone.utc).timestamp()+60,"TOKEN_EXPIRY")
+    return sid, bool(scope&(1<<2)) and d.get("t") is not True and acc in (1,3,4),acc
 def canonical(x):
     return json.dumps(x,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False)
 def proof(secret,alias,sid,receipt):
@@ -81,6 +86,10 @@ def publish(alias,sid,receipt,secret,deployment):
     with urllib.request.build_opener(GoogleResponseRedirect()).open(request,timeout=60) as res:
         body=res.read(32769); need(len(body)<=32768,"RECEIVER_RESPONSE_BOUNDS")
         result=json.loads(body)
+    receiver_codes={"WB_BLOCK_SCOPE","WB_BLOCK_STAMP","WB_BLOCK_STALE","WB_BLOCK_HTTP","WB_BLOCK_COMPLETE_SCHEMA","WB_BLOCK_ROW_SCHEMA","WB_BLOCK_UNKNOWN_SCHEMA","WB_BLOCK_OWNER_SCOPE","WB_BLOCK_ACCOUNT_PROOF","WB_BLOCK_BUSY","WB_BLOCK_READBACK","WB_BLOCK_RECEIPT_SCOPE","WB_BLOCK_TARGET","WB_BLOCK_SCHEMA","WB_BLOCK_CABINET","WB_BLOCK_HISTORY_CORRUPT","WB_BLOCK_BASELINE_DUP","WB_BLOCK_HISTORY_SCHEMA","WB_BLOCK_TRANSITION_CORRUPT","WB_BLOCK_HISTORY_ABSENT","WB_BLOCK_DUP_CONFLICT","WB_BLOCK_EVENT_REPLAY","WB_BLOCK_LEDGER_CORRUPT","WB_BLOCK_STATE_DIVERGENCE","WB_BLOCK_BOUNDS","WB_WATCHDOG_TOKEN_SCOPE","WB_WATCHDOG_TOKEN_MISSING"}
+    if isinstance(result,dict) and result.get("ok") is not True:
+        candidates=re.findall(r"\bWB_(?:BLOCK|WATCHDOG)_[A-Z_]{1,60}\b",str(result.get("error","")))
+        raise ValueError(next((x for x in candidates if x in receiver_codes),"RECEIVER_REJECTED"))
     need(isinstance(result,dict) and result.get("ok") is True and result.get("action")=="wb_blocked_publish_v1" and result.get("alias")==alias and result.get("checkedAt")==receipt["checkedAt"] and result.get("complete") is receipt["complete"] and result.get("readback") is True,"RECEIVER_NOT_VERIFIED")
 def main():
     parser=argparse.ArgumentParser()
@@ -102,8 +111,11 @@ def main():
                 status,applied=f.result()
                 print("WB_BLOCKED_"+alias.upper()+"_"+status+("_RECEIPT" if applied else "_PROBE"),flush=True)
                 failed|=status not in ("VERIFIED","DEFERRED")
-            except Exception:
-                print("WB_BLOCKED_"+alias.upper()+"_NOT_VERIFIED",flush=True);failed=True
+            except Exception as exc:
+                code="INTERNAL_OR_NETWORK"
+                if isinstance(exc,urllib.error.HTTPError):code="RECEIVER_HTTP_"+str(exc.code)
+                elif isinstance(exc,ValueError) and re.fullmatch(r"(?:TOKEN|RECEIVER|WB_BLOCK|WB_WATCHDOG)_[A-Z_]{1,60}",str(exc)):code=str(exc)
+                print("WB_BLOCKED_"+alias.upper()+"_NOT_VERIFIED_"+code,flush=True);failed=True
     return int(failed)
 if __name__=="__main__":
     try:sys.exit(main())
