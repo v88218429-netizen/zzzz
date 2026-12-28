@@ -95,7 +95,6 @@ jobs:
         shell: bash
         env:
           INPUT_STORE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_store || 'all' }}
-          INPUT_CURRENT_RECEIPT_CANARY: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[ozon-current-receipt-canary]') }}
           MATRIX_STORE: ${{ matrix.store }}
           EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
           EVENT_NAME: ${{ github.event_name }}
@@ -122,8 +121,6 @@ jobs:
           requested = os.environ.get('INPUT_STORE', 'all').strip()
           matrix_store = os.environ['MATRIX_STORE'].strip()
           selected = requested == 'all' or matrix_store in {x.strip() for x in requested.split(',') if x.strip()}
-          if os.environ.get('INPUT_CURRENT_RECEIPT_CANARY') == 'true' and matrix_store != 'ДОМ':
-              selected = False
           if os.environ.get('EVENT_NAME') == 'schedule' and os.environ.get('EVENT_SCHEDULE') in {'28 * * * *','58 * * * *'} and matrix_store != 'Хозяюшка':
               selected = False
           atomic_marker = os.environ.get('EVENT_NAME') == 'workflow_run' and '[ozon-atomic-plan-only]' in os.environ.get('DEPLOY_MESSAGE','')
@@ -332,7 +329,7 @@ jobs:
           RESUME_SOURCE_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_source_key || '' }}
           ATOMIC_PLAN_ONLY: ${{ steps.scope.outputs.atomic_plan }}
           DOM_CURRENT_ATOMIC_PILOT: ${{ steps.scope.outputs.dom_current_pilot }}
-          CURRENT_ORDERS_ONLY: ${{ (github.event_name == 'workflow_dispatch' && inputs.current_orders_only == true) || (github.event_name == 'schedule' && matrix.cabinet == '2') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ozon-current-receipt-canary]')) }}
+          CURRENT_ORDERS_ONLY: ${{ (github.event_name == 'workflow_dispatch' && inputs.current_orders_only == true) || github.event_name == 'schedule' }}
           SCHEMA_PROBE_REQUEST: ${{ github.event_name == 'workflow_dispatch' && inputs.schema_probe == true && inputs.resume_attempt == '0' && (inputs.resume_store == 'ДОМ' || inputs.resume_store == 'Хозяюшка') }}
           OZON_DOM_CLIENT_ID: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
           OZON_DOM_API_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
@@ -1458,7 +1455,7 @@ jobs:
 
   recover:
     needs: publish
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.current_orders_only == true) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[ozon-current-receipt-canary]')) && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[dom-current-atomic-pilot-after-deploy]')) && !(github.event_name == 'workflow_dispatch' && inputs.dom_current_atomic_pilot == true) && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[dom-atomic-route-only]')) && (always() && needs.publish.result == 'failure' && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[ozon-atomic-plan-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.resume_attempt != '5' && !(inputs.resume_store == 'ДОМ' && inputs.resume_phase == 'source' && contains(fromJSON('["3","4","5"]'), inputs.resume_attempt))))) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.current_orders_only == true) && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[dom-current-atomic-pilot-after-deploy]')) && !(github.event_name == 'workflow_dispatch' && inputs.dom_current_atomic_pilot == true) && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[dom-atomic-route-only]')) && (always() && needs.publish.result == 'failure' && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[ozon-atomic-plan-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.resume_attempt != '5' && !(inputs.resume_store == 'ДОМ' && inputs.resume_phase == 'source' && contains(fromJSON('["3","4","5"]'), inputs.resume_attempt))))) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -1495,8 +1492,8 @@ jobs:
               store = "ДОМ" if name == "Publish Ozon ДОМ" else ("Хозяюшка" if name == "Publish Ozon Хозяюшка" else "")
               if not store:
                   continue
-              if store == "Хозяюшка" and os.environ.get("RECOVERY_EVENT") == "schedule":
-                  print("OZON_RECOVERY_SKIPPED=store:Хозяюшка;reason:current_native_receipt_required;next=scheduled_current_only", flush=True)
+              if os.environ.get("RECOVERY_EVENT") == "schedule":
+                  print("OZON_RECOVERY_SKIPPED=store:"+store+";reason:current_native_receipt_required;next=scheduled_current_only", flush=True)
                   continue
               if store == "ДОМ" and any(step.get("name") == "DOM orders ambiguous write: native receipt required" and step.get("conclusion") == "failure" for step in (job.get("steps") or [])):
                   print("OZON_RECOVERY_SKIPPED=store:ДОМ;reason:ambiguous_orders_write_native_receipt_required", flush=True)
