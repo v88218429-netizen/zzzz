@@ -19,3 +19,43 @@ assert.throws(()=>call([s(1,{day:'2026-12-26'})],[t('1','fin_Profit',3)]),/SOURC
 p=call([s(1)],[t('1','fin_Profit',3,3),t('SHOP','fin_Profit',4,3)]);
 assert.equal(p.patch.length,0);assert.equal(p.unchanged,2);
 console.log('SANYCH_LIGHT_FIXTURE_PASS');
+
+(function entrypointFixture(){
+  const blankRow=n=>Array(n).fill('');
+  let registry=[blankRow(27),blankRow(27)];
+  Object.assign(registry[1],{0:'part-synthetic',1:'WB',2:store,3:'inner_finance',4:'inner_daily_rows',5:'2026-12-01',9:'source-book',14:'2026-12-28T00:00:00Z',15:1,16:1,19:'checksum-fixture',20:'OK',21:'PASS'});
+  let header=blankRow(46);
+  const fields={store_id:0,period_from:3,period_to_exclusive:4,days:5,nmId:6,profit_rub:30,revenue_rub:14,trust_status:38,source:39,record_key:45};
+  for(let [k,i] of Object.entries(fields))header[i]=k;
+  const fact=blankRow(46);Object.assign(fact,{0:store,3:d,4:'2026-12-26',5:1,6:'1',14:10,30:3,38:'FACTUAL_INNER_ANALYTICS',39:'SELLMONITOR_INNER_MCP',45:store+'|'+d+'|2026-12-26|1'});
+  let source=[header,fact],target=Array.from({length:77},()=>blankRow(15)),formulas=Array.from({length:77},()=>blankRow(15));
+  Object.assign(target[1],{0:'Уровень',5:'nmId',8:'parameter',12:'Текущий срез',13:d,14:'2026-12-24'});
+  Object.assign(target[2],{0:'МАГАЗИН',8:'fin_Profit',12:100,14:99});
+  Object.assign(target[3],{0:'SKU',5:1,8:'fin_Profit',12:8,14:88});
+  Object.assign(target[4],{0:'SKU',5:1,8:'fin_sales_total_sum',13:999});
+  Object.assign(target[5],{0:'SKU',5:1,8:'fin_margin',13:0.1});
+  formulas[5][13]='=KEEP()';
+  const native=data=>({getLastRow:()=>data.length,getLastColumn:()=>data[0].length,getSheetId:()=>7,getRange:(row,col,n=1,m=1)=>({
+    getValues:()=>data.slice(row-1,row-1+n).map(r=>r.slice(col-1,col-1+m)),
+    getFormulas:()=>formulas.slice(row-1,row-1+n).map(r=>r.slice(col-1,col-1+m)),
+    getValue:()=>data[row-1][col-1]
+  })});
+  const books={'registry':registry,'source-book':source,'target-book':target};
+  let props=new Map(),writes=0;
+  Object.assign(ctx,{
+    SMC_WB_INNER_SUMMARY_V1:{registryId:'registry',registrySheet:'parts',stores:{sanych_wb:{id:'target-book'}}},
+    SpreadsheetApp:{openById:id=>({getSheetByName:()=>native(books[id]),getId:()=>id}),flush(){}},
+    Utilities:{formatDate(d,tz,p){return d.toISOString().slice(0,10)},getUuid:()=>'token-fixture'},
+    sellmonitorGithubWbInnerDateKey_:v=>String(v||'').slice(0,10),sellmonitorGithubWbInnerAddDays_:()=> '2026-12-26',
+    PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},
+    LockService:{getUserLock:()=>({tryLock:()=>true,releaseLock(){}})},
+    Sheets:{Spreadsheets:{batchUpdate:(p,id)=>{assert.equal(id,'target-book');writes+=p.requests.length;p.requests.forEach(q=>{let a=q.updateCells;assert.equal(a.start.columnIndex,13);target[a.start.rowIndex][a.start.columnIndex]=a.rows[0].values[0].userEnteredValue.numberValue;});}}}
+  });
+  const a=ctx.sanychLightClosedDayV1_({date:d,store,probe:true});assert.equal(a.status,'PROBE');assert.equal(a.planned,2);assert.equal(writes,0);
+  const b=ctx.sanychLightClosedDayV1_({date:d,store,probe:false});assert.equal(b.verified,true);assert.equal(b.written,2);assert.equal(target[2][13],3);assert.equal(target[3][13],3);assert.equal(target[4][13],999);assert.equal(target[5][13],0.1);assert.equal(target[2][12],100);assert.equal(target[2][14],99);assert.equal(props.size,0);
+  assert.equal(ctx.sanychLightClosedDayV1_({date:d,store,probe:false}).written,0);assert.equal(writes,2);
+  props.set('WB_CURRENT_OPS_LEASE_ap',JSON.stringify({token:'other',expiresAt:Date.now()+60000}));
+  assert.throws(()=>ctx.sanychLightClosedDayV1_({date:d,store,probe:false}),/LEASE_BUSY/);assert.equal(writes,2);
+  props.clear();fact[38]='PARTIAL_COVERAGE';assert.equal(ctx.sanychLightClosedDayV1_({date:d,store,probe:false}).status,'NO_EXACT_SOURCE');assert.equal(writes,2);
+  console.log('SANYCH_LIGHT_NATIVE_ENTRYPOINT_FIXTURE_PASS');
+})();
