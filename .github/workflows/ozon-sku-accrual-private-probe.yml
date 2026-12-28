@@ -138,8 +138,8 @@ jobs:
           OZON_SKU_ACCRUAL_TWO_DAY_READONLY: "yes"
           OZON_SKU_ACCRUAL_SOURCE_ONLY_COMMIT: ${{ (github.event_name == 'schedule' || contains(github.event.head_commit.message, '[ozon-finance-current-source-commit]')) && 'yes' || 'no' }}
           OZON_FINANCE_TARGET_MODE: ${{ github.event_name == 'schedule' && 'SCHEDULED_BOTH' || '' }}
-          OZON_FINANCE_STABLE_REQUIRED: ${{ (github.event_name == 'schedule' || contains(github.event.head_commit.message, '[ozon-bounded-finance-bootstrap]')) && 'yes' || 'no' }}
-          OZON_FINANCE_DOM_FIRST_CANARY: ${{ contains(github.event.head_commit.message, '[ozon-bounded-finance-bootstrap]') && 'yes' || 'no' }}
+          OZON_FINANCE_STABLE_REQUIRED: 'yes'
+          OZON_FINANCE_DOM_FIRST_CANARY: ${{ github.event_name == 'schedule' && 'no' || 'yes' }}
           OZON_STORE: ${{ matrix.store }}
           OZON_DOM_CLIENT_ID: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_CLIENT_ID || '' }}
           OZON_DOM_API_KEY: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_API_KEY || '' }}
