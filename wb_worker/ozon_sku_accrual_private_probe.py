@@ -1,7 +1,7 @@
 """PROBE-only sender, gated by exact post-deploy marker and arm flag.
 No native writes, no data artifacts.
 """
-import os,json,re,datetime as dt
+import os,json,re,hashlib,hmac,datetime as dt
 from pathlib import Path
 import urllib.request,urllib.error,urllib.parse
 import ozon_sku_accrual_source as proof
@@ -23,6 +23,8 @@ def main():
     proof.require(bool(proof.IDENT.fullmatch(client)) and bool(key) and bool(secret) and not os.environ.get(other+"CLIENT_ID") and not os.environ.get(other+"API_KEY"),"IDENTITY")
     def fetch(path,body):return proof.safe_post(client,key,path,body)
     two_days=os.environ.get('OZON_SKU_ACCRUAL_TWO_DAY_READONLY')=='yes'
+    source_commit=os.environ.get('OZON_SKU_ACCRUAL_SOURCE_ONLY_COMMIT')=='yes'
+    proof.require(not source_commit or two_days,'COMMIT_SCOPE')
     roster,catalog_counts,*_=own_roster(fetch,include_archived=two_days)
     now=dt.datetime.now(dt.timezone.utc);today=now.astimezone(dt.timezone(dt.timedelta(hours=3))).date()
     first=today-dt.timedelta(days=1) if two_days else max(dt.date(2026,12,1),today-dt.timedelta(days=30));last=today
@@ -50,14 +52,17 @@ def main():
     source=(Path(__file__).resolve().parents[1]/".github/workflows/wb-fbs-status-only-autonomous.yml").read_text()
     urls=re.findall(r"^\s+GOOGLE_BRIDGE_URL:\s*(https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec)\s*$",source,re.MULTILINE)
     proof.require(len(urls)==1,"BRIDGE_CONFIG")
-    req=urllib.request.Request(urls[0],method="POST",data=json.dumps(payload,ensure_ascii=False,separators=(",",":")).encode(),headers={"Content-Type":"application/json","Accept":"application/json"})
-    try:
-        with urllib.request.build_opener(OwnerBridgeRedirect()).open(req,timeout=355) as response:
-            final=urllib.parse.urlparse(response.geturl())
-            proof.require(final.scheme=="https" and final.hostname in {"script.google.com","script.googleusercontent.com"},"BRIDGE_REDIRECT")
-            result=json.load(response)
-    except urllib.error.HTTPError as ex:raise RuntimeError("OWN_FIN_SHAPE_BRIDGE_HTTP_"+str(ex.code)) from None
-    except (urllib.error.URLError,TimeoutError,OSError,ValueError):raise RuntimeError("OWN_FIN_SHAPE_BRIDGE_NETWORK") from None
+    def send_payload(send):
+        req=urllib.request.Request(urls[0],method="POST",data=json.dumps(send,ensure_ascii=False,separators=(",",":")).encode(),headers={"Content-Type":"application/json","Accept":"application/json"})
+        try:
+            with urllib.request.build_opener(OwnerBridgeRedirect()).open(req,timeout=355) as response:
+                final=urllib.parse.urlparse(response.geturl())
+                proof.require(final.scheme=="https" and final.hostname in {"script.google.com","script.googleusercontent.com"},"BRIDGE_REDIRECT")
+                result=json.load(response)
+        except urllib.error.HTTPError as ex:raise RuntimeError("OWN_FIN_SHAPE_BRIDGE_HTTP_"+str(ex.code)) from None
+        except (urllib.error.URLError,TimeoutError,OSError,ValueError):raise RuntimeError("OWN_FIN_SHAPE_BRIDGE_NETWORK") from None
+        return result
+    result=send_payload(payload)
     if not isinstance(result,dict) or result.get("ok") is not True:
         err=str(result.get("error","")) if isinstance(result,dict) else ""
         code=re.search(r"\b(?:OZON_SKU_PROBE_[A-Z0-9_]+|UNAUTHORIZED|UNKNOWN_ACTION)\b",err)
@@ -65,6 +70,26 @@ def main():
     a=payload["canonical"]
     proof.require(result.get("action")==payload["action"] and result.get("cabinet")==payload["target_cabinet"] and result.get("source_digest")==payload["source_digest"] and result.get("probe") is True and result.get("native_writes")==0 and result.get("roster_verified") is True and result.get("day_rows")==len(a[5]) and result.get("sku_day_rows")==len(a[6]) and result.get("fee_rows")==len(a[7]),"PROBE_RECEIPT")
     print("OZON_SKU_ACCRUAL_PRIVATE_PROBE="+json.dumps({"store":store,"scope_verified":True,"days":result["day_rows"],"sku_day_rows":result["sku_day_rows"],"fee_rows":result["fee_rows"],"source_only_sku_day_rows":result.get("source_only_sku_day_rows"),"native_writes":0},sort_keys=True),flush=True)
+    if source_commit:
+        plan_key=result.get("source_plan_key")
+        proof.require(isinstance(plan_key,str) and re.fullmatch(r"[a-f0-9]{64}",plan_key) is not None,"COMMIT_PLAN_KEY")
+        commit=dict(payload,mode="SOURCE_ONLY_COMMIT",expected_probe_key=plan_key,signature=hmac.new(secret.encode(),(payload["source_digest"]+"|"+payload["observed_at"]+"|SOURCE_ONLY_COMMIT|"+plan_key).encode(),hashlib.sha256).hexdigest())
+        committed=None
+        try:
+            committed=send_payload(commit)
+        except RuntimeError as ex:
+            if str(ex) not in {"OWN_FIN_SHAPE_BRIDGE_NETWORK","OWN_FIN_SHAPE_BRIDGE_HTTP_408","OWN_FIN_SHAPE_BRIDGE_HTTP_425","OWN_FIN_SHAPE_BRIDGE_HTTP_429","OWN_FIN_SHAPE_BRIDGE_HTTP_500","OWN_FIN_SHAPE_BRIDGE_HTTP_502","OWN_FIN_SHAPE_BRIDGE_HTTP_503","OWN_FIN_SHAPE_BRIDGE_HTTP_504"}:raise
+        def exact(result):
+            return isinstance(result,dict) and result.get("ok") is True and result.get("action")==payload["action"] and result.get("cabinet")==payload["target_cabinet"] and result.get("source_digest")==payload["source_digest"] and result.get("roster_verified") is True and result.get("day_rows")==len(a[5]) and result.get("sku_day_rows")==len(a[6]) and result.get("fee_rows")==len(a[7]) and result.get("profit_claimed") is False
+        if not (exact(committed) and committed.get("probe") is False and committed.get("source_only") is True and committed.get("readback") is True and (committed.get("native_writes")==sum(len(a[i]) for i in (5,6,7)) or (committed.get("idempotent") is True and committed.get("native_writes")==0))):
+            # One exact read-only receipt on ambiguous response; never replay a write.
+            if isinstance(committed,dict) and committed.get("ok") is False and not str(committed.get("error","")).startswith("OZON_SKU_PROBE_COMMIT_READBACK"):
+                raise RuntimeError("OWN_FIN_SHAPE_COMMIT_REJECTED")
+            receipt=send_payload(payload)
+            proof.require(exact(receipt) and receipt.get("probe") is True and receipt.get("idempotent") is True and receipt.get("existing_readback_verified") is True and receipt.get("native_writes")==0,"COMMIT_RECEIPT_REQUIRED")
+            committed=receipt
+        print("OZON_FINANCE_SOURCE_COMMIT_VERIFIED="+json.dumps({"store":store,"source_digest":payload["source_digest"],"from":a[2],"to":a[3],"day_rows":len(a[5]),"sku_day_rows":len(a[6]),"fee_rows":len(a[7]),"source_only_sku_day_rows":committed.get("source_only_sku_day_rows"),"native_writes":committed.get("native_writes"),"idempotent":committed.get("idempotent"),"source_only":True,"readback":True,"profit_claimed":False,"retained_buyout_claimed":False},sort_keys=True),flush=True)
+
 if __name__=="__main__":
     try:main()
     except Exception as ex:
