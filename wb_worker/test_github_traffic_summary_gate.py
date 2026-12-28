@@ -101,6 +101,28 @@ class SummaryGateTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             sync._record_summary_result("unknown", True)
 
+    def test_archive_canary_does_not_run_broad_collection(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/wb-traffic-github-sync.yml").read_text()
+        marker = "[sanych-rnp-traffic-canary]"
+        collect = workflow.split("id: collect", 1)[1].split("env:", 1)[0]
+        self.assertIn("!(" , collect)
+        self.assertIn(marker, collect)
+        archive = workflow.split("id: archive", 1)[1].split("env:", 1)[0]
+        self.assertIn("steps.collect.outcome == 'success'", archive)
+        publish = workflow.split("id: publish_summaries", 1)[1].split("env:", 1)[0]
+        self.assertIn("steps.collect.outcome == 'success'", publish)
+        canary = workflow.split("id: sanych_traffic_archive_canary", 1)[1].split(
+            "id: sanych_scoped_refresh", 1)[0]
+        self.assertIn(marker, canary)
+        self.assertIn("steps.restore_history.outcome == 'success'", canary)
+        self.assertIn("--latest-only --probe", canary)
+        self.assertIn("--latest-only --start-date", canary)
+        self.assertIn("vars.SANYCH_RNP_TRAFFIC_REFRESH != '0'", canary)
+        self.assertNotIn("--publish-summaries", canary)
+        self.assertNotIn("git push", canary)
+
+
     def test_workflow_explicit_gate_and_terminal_failure(self):
         workflow = (Path(__file__).resolve().parents[1] /
                     ".github/workflows/wb-traffic-github-sync.yml").read_text()
