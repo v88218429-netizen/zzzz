@@ -12,6 +12,9 @@ on:
           - sample
           - late
           - promote
+  push:
+    branches: ['mainggg']
+    paths: ['.github/workflow-requests/sanych-transit-20261228.txt']
   schedule:
     - cron: '45 20 * * *'
     - cron: '55 20 * * *'
@@ -39,8 +42,17 @@ jobs:
         env:
           REQUESTED_MODE: ${{ inputs.operation }}
           SCHEDULE: ${{ github.event.schedule }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           mode="${REQUESTED_MODE:-late}"
+          if [ "$EVENT_NAME" = push ]; then
+            if [ "$(TZ=Europe/Moscow date +%F)" != '2026-12-28' ]; then
+              echo 'SANYCH_TRANSIT=SKIPPED_EXPIRED_ONE_SHOT'
+              exit 0
+            fi
+            [ "$(cat '.github/workflow-requests/sanych-transit-20261228.txt')" = sample ] || exit 2
+            mode=sample
+          fi
           if [ "$SCHEDULE" = '07 21 * * *' ]; then mode=promote; fi
           case "$mode" in
             probe|sample|late|promote) python3 sanych_cloud/sanych_wb_transit.py "$mode";;
