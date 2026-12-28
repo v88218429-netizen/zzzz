@@ -637,7 +637,7 @@ jobs:
               final=call(key,False)
               if final.get("status")!="EXACT_SPARSE_READBACK" or final.get("verified") is not True or final.get("sourceRows",0)<=0:
                   raise SystemExit("SANYCH_LIGHT_READBACK_UNVERIFIED")
-              print("SANYCH_LIGHT_NATIVE_READBACK=PASS;date="+key+";written="+str(final.get("written"))+";conflicts="+str(final.get("conflict"))+";unknown="+str(final.get("unknown")),flush=True)
+              print("SANYCH_LIGHT_NATIVE_READBACK="+("PASS_ALL_FIELDS" if final.get("fieldComplete") is True else "VERIFIED_PARTIAL_REVIEW")+";date="+key+";written="+str(final.get("written"))+";conflicts="+str(final.get("conflict"))+";unknown="+str(final.get("unknown")),flush=True)
           PY
 
   recover:
