@@ -40,6 +40,20 @@ class Test(unittest.TestCase):
         self.assertEqual(roster,{"11"})
         self.assertEqual(len(accrual_day(fetch,"2026-12-23")),1)
         self.assertEqual(calls,["/v3/product/list","/v3/product/info/list","/v1/finance/accrual/by-day"])
+    def test_native_historical_roster_includes_verified_archived(self):
+        calls=[]
+        def fetch(path,body):
+            if path=="/v3/product/list":
+                visibility=body["filter"]["visibility"];calls.append(visibility)
+                return {"result":{"items":[{"product_id":"21" if visibility=="ALL" else "22"}],"last_id":"","total_items":1}}
+            if path=="/v3/product/info/list":
+                self.assertEqual(set(body["product_id"]),{"21","22"})
+                return {"items":[{"id":"21","sku":"11","sources":[{"sku":"11"}]},{"id":"22","sku":"12","sources":[{"sku":"12"}]}]}
+            raise AssertionError(path)
+        roster,counts,*_=own_roster(fetch,include_archived=True)
+        self.assertEqual(roster,{"11","12"})
+        self.assertEqual(calls,["ALL","ARCHIVED"])
+        self.assertEqual(counts["catalog_archived_products"],1)
     def test_short_page_with_cursor_and_total_is_not_truncated(self):
         def fetch(path,body):
             if path=="/v3/product/list":
