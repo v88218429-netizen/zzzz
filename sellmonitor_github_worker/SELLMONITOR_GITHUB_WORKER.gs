@@ -8856,6 +8856,10 @@ function doPost(e) {
       return sellmonitorGithubWebJson_(sellmonitorGithubPublishOzonSummaryOrders_());
     }
 
+    if (action === 'sanych_light_closed_day_v1') {
+      return sellmonitorGithubWebJson_(sanychLightClosedDayV1_(body));
+    }
+
     if (action === 'publish_wb_inner_periods') {
       var requestedStore = String(body.store || '').trim();
       var requestedPhase = String(body.phase || 'all').trim();

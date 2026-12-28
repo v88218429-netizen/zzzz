@@ -45,6 +45,7 @@ on:
       - "sellmonitor_github_worker/patch_typed_values.py"
   schedule:
     - cron: "17 4 * * *"
+    - cron: "7,37 * * * *"
 
 permissions:
   actions: read
@@ -61,7 +62,7 @@ jobs:
       group: wb-summary-${{ matrix.store }}
       queue: max
       cancel-in-progress: false
-    if: ${{ ((github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[publish-sellmonitor]'))) && !(github.event_name == 'workflow_dispatch' && (inputs.resume_attempt == '2' || inputs.resume_attempt == '3')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-finance-publish]'))) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
+    if: ${{ ((github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[publish-sellmonitor]'))) && !(github.event_name == 'workflow_dispatch' && (inputs.resume_attempt == '2' || inputs.resume_attempt == '3')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-finance-publish]'))) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'schedule' && github.event.schedule == '7,37 * * * *') && !(github.event_name == 'workflow_dispatch' && startsWith(inputs.resume_phase, 'light_')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -80,6 +81,7 @@ jobs:
           INPUT_STORE: ${{ github.event_name == 'workflow_dispatch' && inputs.store || 'all' }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message || github.event.workflow_run.head_commit.message || '' }}
           EVENT_NAME: ${{ github.event_name }}
+          LIGHT_ENABLED: ${{ vars.SANYCH_LIGHT_EXACT_ENABLED }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -95,7 +97,7 @@ jobs:
                       requested = store
                       break
           matrix_store = os.environ["MATRIX_STORE"].strip()
-          selected = requested == "all" or requested == matrix_store
+          selected = (requested == "all" or requested == matrix_store) and not (matrix_store == "sanych_wb" and os.environ.get("LIGHT_ENABLED") == "1")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write("run=" + ("true" if selected else "false") + "\n")
           print("WB_MATRIX_SCOPE=store:" + matrix_store + ";requested:" + requested + ";run:" + str(selected).lower(), flush=True)
@@ -570,6 +572,73 @@ jobs:
         run: |
           echo "::warning::Current Sanych weekly source is not available; next scheduled run will recheck. No manual replay needed."
           exit 1
+
+  sanych-light-closed:
+    # Explicit canary before enabling the recurring owner. No historical matrix writer.
+    if: ${{ (github.event_name == 'schedule' && vars.SANYCH_LIGHT_EXACT_ENABLED == '1' && github.event.schedule == '7,37 * * * *') || (github.event_name == 'workflow_dispatch' && inputs.store == 'sanych_wb' && (startsWith(inputs.resume_phase, 'light_probe_') || (vars.SANYCH_LIGHT_EXACT_ENABLED == '1' && startsWith(inputs.resume_phase, 'light_closed_')))) }}
+    concurrency:
+      group: wb-summary-sanych_wb
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      LIGHT_ENDPOINT: ${{ vars.SANYCH_LIGHT_EXACT_DEPLOYMENT_ID }}
+      WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+      LIGHT_REQUEST: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_phase || 'schedule' }}
+    steps:
+      - name: Read and publish verified closed-day facts only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, re, urllib.request, urllib.error
+          from datetime import date, datetime, timedelta
+          from zoneinfo import ZoneInfo
+          alias=os.environ.get("LIGHT_ENDPOINT","")
+          secret=os.environ.get("WEBHOOK_SECRET","")
+          if not secret or not re.fullmatch(r"[A-Za-z0-9_-]{30,200}",alias):
+              raise SystemExit("SANYCH_LIGHT_CONFIG_NOT_READY")
+          endpoint="https://script.google.com/macros/s/"+alias+"/exec"
+          def call(day, probe):
+              request=urllib.request.Request(endpoint, data=json.dumps({
+                  "token":secret,"action":"sanych_light_closed_day_v1",
+                  "store":"sanych_wb","date":day,"probe":probe
+              }).encode(),headers={"Content-Type":"application/json"},method="POST")
+              try:
+                  with urllib.request.urlopen(request,timeout=420) as response:
+                      data=json.load(response)
+              except (OSError,ValueError):
+                  raise SystemExit("SANYCH_LIGHT_TRANSPORT_UNVERIFIED_NO_REPEAT")
+              if data.get("ok") is not True or data.get("action")!="sanych_light_closed_day_v1" or data.get("date")!=day:
+                  raise SystemExit("SANYCH_LIGHT_ROUTE_REJECTED")
+              return data
+          mode=os.environ["LIGHT_REQUEST"]
+          today=datetime.now(ZoneInfo("Europe/Moscow")).date()
+          if mode=="schedule":
+              days=[today-timedelta(days=i) for i in range(1,5)]
+              probe_only=False
+          else:
+              match=re.fullmatch(r"light_(probe|closed)_(\d{4})_(\d{2})_(\d{2})",mode)
+              if not match: raise SystemExit("SANYCH_LIGHT_INVALID_SCOPE")
+              days=[date(*map(int,match.groups()[1:]))]
+              probe_only=match.group(1)=="probe"
+          for day in days:
+              if not date(2026,12,22)<=day<today: raise SystemExit("SANYCH_LIGHT_OUTSIDE_CLOSED_SCOPE")
+              key=day.isoformat()
+              first=call(key,True)
+              if first.get("status") in {"NO_SOURCE_DATA","NO_EXACT_SOURCE"}:
+                  print("SANYCH_LIGHT_PENDING_DATE="+key+";status="+first["status"],flush=True)
+                  continue
+              if first.get("status")!="PROBE" or first.get("sourceRows",0)<=0:
+                  raise SystemExit("SANYCH_LIGHT_PROBE_NOT_VERIFIED")
+              if probe_only:
+                  print("SANYCH_LIGHT_PROBE=PASS;date="+key,flush=True)
+                  continue
+              final=call(key,False)
+              if final.get("status")!="EXACT_SPARSE_READBACK" or final.get("verified") is not True or final.get("sourceRows",0)<=0:
+                  raise SystemExit("SANYCH_LIGHT_READBACK_UNVERIFIED")
+              print("SANYCH_LIGHT_NATIVE_READBACK="+("PASS_ALL_FIELDS" if final.get("fieldComplete") is True else "VERIFIED_PARTIAL_REVIEW")+";date="+key+";written="+str(final.get("written"))+";conflicts="+str(final.get("conflict"))+";unknown="+str(final.get("unknown")),flush=True)
+          PY
 
   recover:
     needs: publish
