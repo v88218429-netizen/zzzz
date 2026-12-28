@@ -24,6 +24,8 @@ on:
       - "wb_worker/ozon_dom_atomic_plan_integrated.py"
       - "wb_worker/test_dom_source_recovery_bound.py"
       - ".github/workflows/ozon-sku-accrual-private-probe.yml"
+  schedule:
+    - cron: "0 */3 * * *" # shared Moscow 3h boundary; cabinet jobs remain isolated
   workflow_run:
     workflows: ["Sellmonitor GitHub worker deploy"]
     types: [completed]
@@ -118,7 +120,7 @@ jobs:
           test "$DOM" = success && test "$HZ" = success
 
   current-two-day-source:
-    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'push' && github.ref == 'refs/heads/mainggg' && (contains(github.event.head_commit.message, '[ozon-finance-current-readonly]') || contains(github.event.head_commit.message, '[ozon-finance-current-source-commit]')) && !contains(github.event.head_commit.message, '[ozon-current-stock-readonly]') }}
+    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.ref == 'refs/heads/mainggg' && (github.event_name == 'schedule' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-finance-current-readonly]') || contains(github.event.head_commit.message, '[ozon-finance-current-source-commit]')) && !contains(github.event.head_commit.message, '[ozon-current-stock-readonly]'))) }}
     needs: offline
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -134,7 +136,10 @@ jobs:
         env:
           OZON_SKU_ACCRUAL_PROBE_ARMED: "yes"
           OZON_SKU_ACCRUAL_TWO_DAY_READONLY: "yes"
-          OZON_SKU_ACCRUAL_SOURCE_ONLY_COMMIT: ${{ contains(github.event.head_commit.message, '[ozon-finance-current-source-commit]') && 'yes' || 'no' }}
+          OZON_SKU_ACCRUAL_SOURCE_ONLY_COMMIT: ${{ (github.event_name == 'schedule' || contains(github.event.head_commit.message, '[ozon-finance-current-source-commit]')) && 'yes' || 'no' }}
+          OZON_FINANCE_TARGET_MODE: ${{ github.event_name == 'schedule' && 'SCHEDULED_BOTH' || '' }}
+          OZON_FINANCE_STABLE_REQUIRED: ${{ (github.event_name == 'schedule' || contains(github.event.head_commit.message, '[ozon-bounded-finance-bootstrap]')) && 'yes' || 'no' }}
+          OZON_FINANCE_DOM_FIRST_CANARY: ${{ contains(github.event.head_commit.message, '[ozon-bounded-finance-bootstrap]') && 'yes' || 'no' }}
           OZON_STORE: ${{ matrix.store }}
           OZON_DOM_CLIENT_ID: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_CLIENT_ID || '' }}
           OZON_DOM_API_KEY: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_API_KEY || '' }}
