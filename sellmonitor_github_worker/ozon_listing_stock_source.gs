@@ -38,7 +38,7 @@ function ozListingStockPlan_(validated,old,ctx){
   let rows=old.map(r=>r.slice()),map=new Map(),changed=0;
   for(let i=0;i<rows.length;i++){
     const r=rows[i],k=r[0];
-    need(Array.isArray(r)&&r.length===11&&typeof k==='string'&&k===r.slice(2,7).join('|')&&r[1]===ctx.cabinet&&r[2]===ctx.today&&Number.isSafeInteger(r[7])&&r[7]>=0&&Number.isFinite(Date.parse(r[8]))&&!map.has(k),'EXISTING_ROW');map.set(k,i);
+    need(Array.isArray(r)&&r.length===11&&typeof k==='string'&&k===r.slice(2,7).join('|')&&r[1]===ctx.cabinet&&r[2]===ctx.today&&/^[1-9][0-9]{0,19}$/.test(r[3])&&/^[1-9][0-9]{0,19}$/.test(r[4])&&['FBO','FBS'].includes(r[5])&&['present','reserved','available'].includes(r[6])&&Number.isSafeInteger(r[7])&&r[7]>=0&&r[7]<=1000000000&&Number.isFinite(Date.parse(r[8]))&&new Date(Date.parse(r[8])+3*3600000).toISOString().slice(0,10)===ctx.today&&/^[a-f0-9]{64}$/.test(r[9])&&['NATIVE_RNP_SKU','SOURCE_ACCOUNT_ONLY_NOT_MAIN_RNP'].includes(r[10])&&!map.has(k),'EXISTING_ROW');map.set(k,i);
   }
   for(const r of validated.cells){
     const i=map.get(r[0]);
