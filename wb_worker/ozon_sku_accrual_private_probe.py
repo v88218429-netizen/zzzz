@@ -83,9 +83,16 @@ def main():
             return isinstance(result,dict) and result.get("ok") is True and result.get("action")==payload["action"] and result.get("cabinet")==payload["target_cabinet"] and result.get("source_digest")==payload["source_digest"] and result.get("roster_verified") is True and result.get("day_rows")==len(a[5]) and result.get("sku_day_rows")==len(a[6]) and result.get("fee_rows")==len(a[7]) and result.get("profit_claimed") is False
         if not (exact(committed) and committed.get("probe") is False and committed.get("source_only") is True and committed.get("readback") is True and (committed.get("native_writes")==sum(len(a[i]) for i in (5,6,7)) or (committed.get("idempotent") is True and committed.get("native_writes")==0))):
             # One exact read-only receipt on ambiguous response; never replay a write.
-            if isinstance(committed,dict) and committed.get("ok") is False and not str(committed.get("error","")).startswith("OZON_SKU_PROBE_COMMIT_READBACK"):
-                raise RuntimeError("OWN_FIN_SHAPE_COMMIT_REJECTED")
+            # Even an explicit rejection may be reported after a native commit.
+            # Log only an allow-listed class, never response body/finance data.
+            reason="AMBIGUOUS_RESPONSE"
+            if isinstance(committed,dict):
+                m=re.search(r"\b(OZON_SKU_PROBE_[A-Z0-9_]{1,60}|OZON_SUMMARY_WRITER_LOCK_BUSY|UNAUTHORIZED|UNKNOWN_ACTION)\b",str(committed.get("error","")))
+                reason=m.group(1) if m else "REJECTED_OR_INVALID"
+            print("OZON_FINANCE_COMMIT_RECEIPT_CHECK=store="+store+";reason="+reason+";write_replayed=false",flush=True)
             receipt=send_payload(payload)
+            if exact(receipt) and receipt.get("probe") is True and receipt.get("planned_only") is True and receipt.get("native_writes")==0 and receipt.get("idempotent") is False:
+                raise RuntimeError("OWN_FIN_SHAPE_SNAPSHOT_NOT_CONFIRMED:"+reason)
             proof.require(exact(receipt) and receipt.get("probe") is True and receipt.get("idempotent") is True and receipt.get("existing_readback_verified") is True and receipt.get("native_writes")==0,"COMMIT_RECEIPT_REQUIRED")
             committed=receipt
         print("OZON_FINANCE_SOURCE_COMMIT_VERIFIED="+json.dumps({"store":store,"source_digest":payload["source_digest"],"from":a[2],"to":a[3],"day_rows":len(a[5]),"sku_day_rows":len(a[6]),"fee_rows":len(a[7]),"source_only_sku_day_rows":committed.get("source_only_sku_day_rows"),"native_writes":committed.get("native_writes"),"idempotent":committed.get("idempotent"),"source_only":True,"readback":True,"profit_claimed":False,"retained_buyout_claimed":False},sort_keys=True),flush=True)
