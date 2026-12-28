@@ -242,16 +242,17 @@ class TestIntegratedReadOnlyFence(unittest.TestCase):
                 else:yield item
         values=list(constants(mod.load_plan()))
         self.assertIn("ozon_light_orders_atomic_plan",values)
-        self.assertNotIn("ozon_dom_current_atomic_orders",values);self.assertNotIn("ATOMIC_PILOT",values)
+        self.assertNotIn("ozon_dom_current_atomic_orders",values);self.assertNotIn("ozon_current_atomic_orders",values);self.assertNotIn("ozon_current_atomic_orders_receipt",values);self.assertNotIn("ATOMIC_PILOT",values);self.assertNotIn("publish_ozon_api_orders",values);self.assertNotIn("publish_ozon_summary_orders",values);self.assertNotIn("publish_ozon_api_finance",values)
     def test_structural_guard_rejects_live_literal_even_if_digest_recomputed(self):
         import hashlib
         mod=self.module()
-        wf=WF.replace('          if atomic_plan_only:\n              if target_cabinet != "1"', '          if atomic_plan_only:\n              unsafe_action = "ozon_dom_current_atomic_orders"\n              if target_cabinet != "1"',1)
-        step=wf.index("      - name: Fetch Ozon Seller API pages, publish and verify this cabinet")
-        marker="          python - <<'PY'\n";start=wf.index(marker,step)+len(marker);end=wf.index("\n          PY",start)
-        exact="\n".join(line[10:] if line.startswith(" "*10) else line for line in wf[start:end].split("\n"))+"\n"
-        with patch.object(mod,"WF",type("Read",(),{"read_text":lambda self:wf})()),patch.object(mod,"DIGEST",hashlib.sha256(exact.encode()).hexdigest()):
-            with self.assertRaisesRegex(RuntimeError,"ATOMIC_LIVE_ACTION_IN_READONLY_PREFIX"):mod.load_plan()
+        for action in ("ozon_dom_current_atomic_orders","ozon_current_atomic_orders","ozon_current_atomic_orders_receipt","publish_ozon_api_orders","publish_ozon_summary_orders","publish_ozon_api_finance"):
+            wf=WF.replace('          if atomic_plan_only:\n              if target_cabinet != "1"', '          if atomic_plan_only:\n              unsafe_action = '+repr(action)+'\n              if target_cabinet != "1"',1)
+            step=wf.index("      - name: Fetch Ozon Seller API pages, publish and verify this cabinet")
+            marker="          python - <<'PY'\n";start=wf.index(marker,step)+len(marker);end=wf.index("\n          PY",start)
+            exact="\n".join(line[10:] if line.startswith(" "*10) else line for line in wf[start:end].split("\n"))+"\n"
+            with patch.object(mod,"WF",type("Read",(),{"read_text":lambda self:wf})()),patch.object(mod,"DIGEST",hashlib.sha256(exact.encode()).hexdigest()):
+                with self.assertRaisesRegex(RuntimeError,"ATOMIC_LIVE_ACTION_IN_READONLY_PREFIX"):mod.load_plan()
 
 
 class TestDomPilotFanout(unittest.TestCase):
