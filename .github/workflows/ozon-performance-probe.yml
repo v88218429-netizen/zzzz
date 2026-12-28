@@ -7,6 +7,11 @@ on:
         type: boolean
         required: false
         default: false
+      current_only_publish:
+        description: Текущая московская дата рекламы · предварительно, только дневные источники
+        type: boolean
+        required: false
+        default: false
   push:
     branches: [mainggg]
     paths:
@@ -27,7 +32,7 @@ permissions:
   contents: read
 jobs:
   eligible:
-    if: ${{ (github.event_name != 'push' || contains(github.event.head_commit.message, '[ozon-performance-current-readonly]')) && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
+    if: ${{ (github.event_name != 'push' || contains(github.event.head_commit.message, '[ozon-performance-current-publish]')) && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -72,7 +77,8 @@ jobs:
     timeout-minutes: 30
     env:
       OZON_STORE: ${{ matrix.store }}
-      OZON_CURRENT_ONLY_PROBE: ${{ (github.event_name == 'workflow_dispatch' && inputs.current_only_probe == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ozon-performance-current-readonly]')) }}
+      OZON_CURRENT_ONLY_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.current_only_probe == true }}
+      OZON_CURRENT_ONLY_PUBLISH: ${{ (github.event_name == 'workflow_dispatch' && inputs.current_only_publish == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ozon-performance-current-publish]')) }}
       OZON_PERF_CLIENT_ID: ${{ matrix.client_id }}
       OZON_PERF_CLIENT_SECRET: ${{ matrix.secret_name == 'OZON_PERF_DOM_SECRET' && secrets.OZON_PERF_DOM_SECRET || secrets.OZON_PERF_HOZYAIKA_SECRET }}
       OZON_PUBLISH_WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}

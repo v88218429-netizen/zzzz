@@ -436,8 +436,9 @@ def perf_rows(bundle, key):
 
 def post_publish(payload):
     expected_action = str(payload.get("action") or "publish_ozon_performance_daily")
+    current_only = payload.get('current_only') is True
     if expected_action == "publish_ozon_performance_sku_daily":
-        required_readbacks = ("daily_readback", "weekly_readback", "monthly_readback", "coverage_readback", "sku_readback")
+        required_readbacks = ("daily_readback", "coverage_readback", "sku_readback") if current_only else ("daily_readback", "weekly_readback", "monthly_readback", "coverage_readback", "sku_readback")
     else:
         required_readbacks = ("readback", "daily_readback", "period_readback", "store_readback")
     deployment = os.getenv("WEBAPP_DEPLOYMENT_ID", "").strip()
@@ -465,6 +466,7 @@ def post_publish(payload):
                 and result.get("target") == "LIGHT"
                 and result.get("checked_readback") is True
                 and all(result.get(field) is True for field in required_readbacks)
+                and (not current_only or (result.get("current_only") is True and result.get("current_day_preliminary") is True and result.get("closed_periods_written") is False and result.get("store")==payload.get("store") and result.get("coverage_from")==result.get("coverage_to")== (payload.get("date") or payload.get("coverage_from")) and (result.get("source_rows")==len(payload.get("sku_rows") or []) and result.get("weekly_readback") is False and result.get("monthly_readback") is False if expected_action=="publish_ozon_performance_sku_daily" else result.get("source_daily_rows")==len(payload.get("daily_rows") or []) and result.get("source_period_rows")==len(payload.get("period_rows") or []))))
             ):
                 return result
             # The scoped server lease rejected this request before any write.
@@ -493,10 +495,14 @@ def post_publish(payload):
             raise RuntimeError("OZON_PUBLISH_INVALID_READBACK_RESPONSE:" + str(safe_result.get("error") or safe_result.get("top_level_keys")))
         except urllib.error.HTTPError as exc:
             last = "HTTP_" + str(exc.code)
+            if current_only:
+                raise RuntimeError("OZON_CURRENT_PERFORMANCE_RECEIPT_REQUIRED:"+last) from None
             if exc.code not in {408, 425, 429, 500, 502, 503, 504} or attempt == 5:
                 raise RuntimeError("OZON_PUBLISH_FAILED:" + last)
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, json.JSONDecodeError) as exc:
             last = type(exc).__name__
+            if current_only:
+                raise RuntimeError("OZON_CURRENT_PERFORMANCE_RECEIPT_REQUIRED:"+last) from None
             if attempt == 5:
                 raise RuntimeError("OZON_PUBLISH_FAILED:" + last)
         delay = min(10 * (2 ** (attempt - 1)), 120)
@@ -508,18 +514,20 @@ def post_publish(payload):
 def main():
     global FIRST_DATE
     probe_current = os.getenv('OZON_CURRENT_ONLY_PROBE', 'false').lower() == 'true'
+    publish_current = os.getenv('OZON_CURRENT_ONLY_PUBLISH', 'false').lower() == 'true'
+    if probe_current and publish_current: raise RuntimeError('OZON_PERFORMANCE_CURRENT_MODE_CONFLICT')
     store = os.getenv("OZON_STORE", "UNKNOWN")
-    if probe_current and store not in {'DOM','HOZYAIKA'}:
+    if (probe_current or publish_current) and store not in {'DOM','HOZYAIKA'}:
         raise RuntimeError('OZON_PERFORMANCE_CURRENT_SCOPE')
     client_id = os.getenv("OZON_PERF_CLIENT_ID", "")
     secret = os.getenv("OZON_PERF_CLIENT_SECRET", "")
     today = dt.datetime.now(dt.timezone.utc).astimezone(dt.timezone(dt.timedelta(hours=3))).date()
-    last_date = today if probe_current else today - dt.timedelta(days=1)
-    if probe_current:
+    last_date = today if (probe_current or publish_current) else today - dt.timedelta(days=1)
+    if probe_current or publish_current:
         FIRST_DATE = today  # bounded one-day scope, never backfill in a read-only probe
     exported_at = dt.datetime.now(dt.timezone.utc).isoformat()
     bundle = collect_store(store, client_id, secret, last_date)
-    if probe_current:
+    if probe_current or publish_current:
         day = today.isoformat()
         daily = perf_rows(bundle, "daily")
         periods = perf_rows(bundle, "campaign_product")
@@ -544,8 +552,10 @@ def main():
                   "campaign_list_complete":complete_campaign_list,"errors":errors,"native_writes":0,
                   "current_day_preliminary":True,"daily_fields":{k:sum(1 for x in daily if x.get(k) is not None and x.get(k)!="") for k in ("views","clicks","moneySpent","orders","ordersMoney","toCart")},
                   "sku_fields":{k:sum(1 for x in sku if x.get(k) is not None and x.get(k)!="") for k in ("views","clicks","expense","orders","sales","toCart")}}
-        print("OZON_PERFORMANCE_CURRENT_READONLY="+json.dumps(report,ensure_ascii=False,separators=(",",":"),sort_keys=True),flush=True)
-        return 0 if scope_ok and daily and complete_campaign_list and not errors else 4 # never publish or print raw values
+        print(("OZON_PERFORMANCE_CURRENT_READONLY=" if probe_current else "OZON_PERFORMANCE_CURRENT_PREFLIGHT=")+json.dumps(report,ensure_ascii=False,separators=(",",":"),sort_keys=True),flush=True)
+        ready=bool(scope_ok and daily and periods and complete_campaign_list and not errors and bundle.get("sku_complete") is True)
+        if probe_current: return 0 if ready else 4 # never publish or print raw values
+        if not ready: raise RuntimeError("OZON_CURRENT_PERFORMANCE_SOURCE_INCOMPLETE_PRESERVE")
     source_errors = [
         {
             "stage": item.get("stage"),
@@ -676,6 +686,7 @@ def main():
         "daily_rows": daily_rows,
         "period_rows": period_rows,
     }
+    if publish_current: payload["current_only"]=True
     result = post_publish(payload)
     print(
         "OZON_PERF_PUBLISH=success;schema=2"
@@ -713,6 +724,7 @@ def main():
         "sku_rows": bundle.get("sku_rows") or [],
         "sku_errors": bundle.get("sku_errors") or [],
     }
+    if publish_current: sku_payload["current_only"]=True
     sku_result = post_publish(sku_payload)
     print(
         "OZON_PERF_SKU_PUBLISH="
@@ -731,6 +743,8 @@ def main():
         + ";error_codes=" + json.dumps([e.get("code") for e in (bundle.get("sku_errors") or [])], ensure_ascii=False, separators=(",", ":")),
         flush=True,
     )
+    if publish_current:
+        print("OZON_PERFORMANCE_CURRENT_PUBLISHED=store="+store+";date="+today.isoformat()+";daily_rows="+str(len(daily_rows))+";sku_rows="+str(len(sku_payload["sku_rows"]))+";readback=true;current_day_preliminary=true;closed_periods_written=false",flush=True)
     if bundle.get("sku_errors"):
         print("OZON_PERF_SKU_RETRY_REQUIRED=yes;next_scheduled_run_will_retry=true", flush=True)
         return 5
