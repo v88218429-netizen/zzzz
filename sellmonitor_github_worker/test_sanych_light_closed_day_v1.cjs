@@ -10,7 +10,8 @@ function call(source,targets){return ctx.sanychLightPlanV1_(source,targets,d,sto
 let records=[s(1),s(2,{profit_rub:5,revenue_rub:'',returns_revenue_rub:2})];
 let p=call(records,[t('1','fin_Profit',3),t('1','fin_sales_total_sum',4,99),t('1','fin_SPP_Rate',5),t('2','newfin_retail_price_withdisc_return',6),t('2','fin_Profit',7,'','=KEEP()'),t('SHOP','fin_Profit',8),t('SHOP','fin_sales_total_sum',9),t('1','pcs_ordersCount',10),t('1','ctr_ads_unknown',11)]);
 assert.deepEqual(JSON.parse(JSON.stringify(p.patch)),[{row:3,value:3},{row:6,value:2},{row:8,value:8}]);
-assert.equal(p.conflict,1);assert.equal(p.protected,1);assert.equal(p.unknown,2);
+assert.equal(p.conflict,1);assert.equal(p.protected,1);assert.equal(p.unknown,2);assert.equal(p.coverage.fin_Profit.planned,2);assert.equal(p.coverage.fin_Profit.protected,1);
+const excluded=call([s(1,{stock_qty_snapshot:999,stock_prime_cost_snapshot_rub:123,orders_qty:10,net_sales_qty:2})],[t('1','fin_Profit',3),t('1','stocks_quantity',4),t('1','stock_purch',5),t('1','reductOrdToSale',6)]);assert.equal(excluded.patch.length,1);assert.equal(excluded.unsupported,3);
 assert.throws(()=>call([s(1),s(1)],[t('1','fin_Profit',3)]),/SOURCE_KEY/);
 assert.throws(()=>call([s(1,{trust_status:'PARTIAL_COVERAGE'})],[t('1','fin_Profit',3)]),/SOURCE_NOT_EXACT/);
 assert.throws(()=>call(records,[t('1','fin_Profit',3)]),/UNMAPPED_SOURCE_SKU/);
