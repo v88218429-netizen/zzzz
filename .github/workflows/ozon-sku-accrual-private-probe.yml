@@ -7,6 +7,8 @@ on:
       - "sellmonitor_github_worker/ozon_sku_accrual_private_probe.test.cjs"
       - "wb_worker/ozon_sku_accrual_*.py"
       - "wb_worker/test_ozon_sku_accrual_*.py"
+      - "wb_worker/ozon_current_stock_*.py"
+      - "sellmonitor_github_worker/ozon_listing_stock_source.*"
       - "wb_worker/ozon_dom_atomic_plan_integrated.py"
       - "wb_worker/test_dom_source_recovery_bound.py"
       - ".github/workflows/ozon-sku-accrual-private-probe.yml"
@@ -17,6 +19,8 @@ on:
       - "sellmonitor_github_worker/ozon_sku_accrual_private_probe.test.cjs"
       - "wb_worker/ozon_sku_accrual_*.py"
       - "wb_worker/test_ozon_sku_accrual_*.py"
+      - "wb_worker/ozon_current_stock_*.py"
+      - "sellmonitor_github_worker/ozon_listing_stock_source.*"
       - "wb_worker/ozon_dom_atomic_plan_integrated.py"
       - "wb_worker/test_dom_source_recovery_bound.py"
       - ".github/workflows/ozon-sku-accrual-private-probe.yml"
@@ -43,6 +47,8 @@ jobs:
           persist-credentials: false
       - run: |
           node --test sellmonitor_github_worker/ozon_sku_accrual_marker_selection.test.cjs sellmonitor_github_worker/ozon_sku_accrual_private_probe.test.cjs sellmonitor_github_worker/integrated_private_probes.test.cjs sellmonitor_github_worker/ozon_receipt_cohort_aggregate.test.cjs sellmonitor_github_worker/test_ozon_native_freshness_probe.cjs sellmonitor_github_worker/wb_current_ops.test.cjs sellmonitor_github_worker/wb_current_watchdog.test.cjs sellmonitor_github_worker/wb_campaign_v3_candidate.test.cjs sellmonitor_github_worker/wb_mature_cohort_private.test.cjs
+          node --test sellmonitor_github_worker/ozon_listing_stock_source.test.cjs
+          python3 -m py_compile wb_worker/ozon_current_stock_probe.py wb_worker/ozon_current_stock_sender.py
           python3 wb_worker/test_ozon_sku_accrual_aggregate.py
           python3 wb_worker/test_ozon_sku_accrual_payload.py
           python3 wb_worker/test_dom_source_recovery_bound.py
@@ -138,7 +144,7 @@ jobs:
         run: python3 wb_worker/ozon_sku_accrual_private_probe.py
 
   stock-current-readonly:
-    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'push' && github.ref == 'refs/heads/mainggg' && contains(github.event.head_commit.message, '[ozon-finance-current-readonly]') && contains(github.event.head_commit.message, '[ozon-current-stock-readonly]') && !contains(github.event.head_commit.message, '[ozon-finance-current-source-commit]') }}
+    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'push' && github.ref == 'refs/heads/mainggg' && contains(github.event.head_commit.message, '[ozon-finance-current-readonly]') && contains(github.event.head_commit.message, '[ozon-current-stock-readonly]') && !contains(github.event.head_commit.message, '[ozon-finance-current-source-commit]') && !contains(github.event.head_commit.message, '[ozon-current-stock-native-commit]') }}
     needs: offline
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -159,3 +165,28 @@ jobs:
           OZON_HOZYAYUSHKA_CLIENT_ID: ${{ matrix.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID || '' }}
           OZON_HOZYAYUSHKA_API_KEY: ${{ matrix.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY || '' }}
         run: python3 wb_worker/ozon_current_stock_probe.py
+
+  stock-native-source-commit:
+    if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'push' && github.ref == 'refs/heads/mainggg' && contains(github.event.head_commit.message, '[ozon-finance-current-readonly]') && contains(github.event.head_commit.message, '[ozon-current-stock-readonly]') && !contains(github.event.head_commit.message, '[ozon-finance-current-source-commit]') && contains(github.event.head_commit.message, '[ozon-current-stock-native-commit]') }}
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 17
+    strategy:
+      fail-fast: false
+      matrix:
+        store: [DOM, HOZYAYUSHKA]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Own Ozon authenticated exact stock source-only commit
+        env:
+          OZON_LISTING_STOCK_NATIVE_ARMED: "yes"
+          OZON_LISTING_STOCK_NATIVE_COMMIT: "yes"
+          OZON_STORE: ${{ matrix.store }}
+          OZON_DOM_CLIENT_ID: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_CLIENT_ID || '' }}
+          OZON_DOM_API_KEY: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_API_KEY || '' }}
+          OZON_HOZYAYUSHKA_CLIENT_ID: ${{ matrix.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID || '' }}
+          OZON_HOZYAYUSHKA_API_KEY: ${{ matrix.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY || '' }}
+          GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python3 wb_worker/ozon_current_stock_sender.py
