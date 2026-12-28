@@ -24,7 +24,8 @@ def main():
     def fetch(path,body):return proof.safe_post(client,key,path,body)
     roster,*_=own_roster(fetch)
     now=dt.datetime.now(dt.timezone.utc);today=now.astimezone(dt.timezone(dt.timedelta(hours=3))).date()
-    first=max(dt.date(2026,12,1),today-dt.timedelta(days=30));last=today
+    two_days=os.environ.get('OZON_SKU_ACCRUAL_TWO_DAY_READONLY')=='yes'
+    first=today-dt.timedelta(days=1) if two_days else max(dt.date(2026,12,1),today-dt.timedelta(days=30));last=today
     proof.require(first<=last and (last-first).days<31,"DATE_RANGE")
     daily=[];seen_accrual_ids=set()
     for i in range((last-first).days+1):
@@ -58,6 +59,12 @@ def main():
     a=payload["canonical"]
     proof.require(result.get("action")==payload["action"] and result.get("cabinet")==payload["target_cabinet"] and result.get("source_digest")==payload["source_digest"] and result.get("probe") is True and result.get("native_writes")==0 and result.get("roster_verified") is True and result.get("day_rows")==len(a[5]) and result.get("sku_day_rows")==len(a[6]) and result.get("fee_rows")==len(a[7]),"PROBE_RECEIPT")
     print("OZON_SKU_ACCRUAL_PRIVATE_PROBE="+json.dumps({"store":store,"scope_verified":True,"days":result["day_rows"],"sku_day_rows":result["sku_day_rows"],"fee_rows":result["fee_rows"],"source_only_sku_day_rows":result.get("source_only_sku_day_rows"),"native_writes":0},sort_keys=True),flush=True)
+    if two_days:
+        for report in daily:
+            products=report["sku_rows"]
+            fields={k:sum(1 for x in products if x.get(k) is not None) for k in ("sale_amount","commission","delivery")}
+            counts={k:sum(int(x.get(k,0)) for x in products) for k in ("posting_rows","sale_amount_rows","commission_rows","delivery_rows","positive_sale_qty_missing","negative_sale_qty_missing","partial_component_rows","delivery_only_rows","commission_only_rows","residual_rows","item_groups","item_leaves")}
+            print("OZON_FINANCE_CURRENT_READONLY="+json.dumps({"store":store,"date":report["date"],"preliminary_today":report["date"]==today.isoformat(),"source_rows":report["source_rows"],"unallocated_reasons":report["unallocated_reasons"],"sku_rows":len(products),"sku_fields_present":fields,"component_coverage":counts,"own_roster_verified":True,"native_writes":0,"profit_claimed":False,"retained_buyout_claimed":False},sort_keys=True),flush=True)
 if __name__=="__main__":
     try:main()
     except Exception as ex:
