@@ -25,6 +25,21 @@ def main():
     two_days=os.environ.get('OZON_SKU_ACCRUAL_TWO_DAY_READONLY')=='yes'
     source_commit=os.environ.get('OZON_SKU_ACCRUAL_SOURCE_ONLY_COMMIT')=='yes'
     proof.require(not source_commit or two_days,'COMMIT_SCOPE')
+    if source_commit:
+        event=os.getenv('GITHUB_EVENT_NAME','')
+        focus=os.getenv('OZON_FINANCE_TARGET_MODE','')
+        if event=='push' and not focus:
+            event_file=os.getenv('GITHUB_EVENT_PATH','')
+            proof.require(bool(event_file),'RELEASE_EVENT_REQUIRED_NO_WRITE')
+            label=str((json.loads(Path(event_file).read_text()).get('head_commit') or {}).get('message') or '')
+            choices=[name for name,tag in (('DOM','[ozon-stable-canary-dom]'),('HOZYAYUSHKA','[ozon-stable-canary-hz]')) if tag in label]
+            proof.require(len(choices)==1,'RELEASE_FOCUS_REQUIRED_NO_WRITE')
+            focus=choices[0]
+        elif not (event=='schedule' and focus=='SCHEDULED_BOTH'):
+            raise RuntimeError('OWN_FIN_SHAPE_RELEASE_FOCUS_REQUIRED_NO_WRITE')
+        if focus not in {store,'SCHEDULED_BOTH'}:
+            source_commit=False  # source + read-only native proof, no write in the other cabinet
+
     roster,catalog_counts,*_=own_roster(fetch,include_archived=two_days)
     now=dt.datetime.now(dt.timezone.utc);today=now.astimezone(dt.timezone(dt.timedelta(hours=3))).date()
     first=today-dt.timedelta(days=1) if two_days else max(dt.date(2026,12,1),today-dt.timedelta(days=30));last=today
