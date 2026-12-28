@@ -128,7 +128,6 @@ jobs:
         env:
           OZON_SKU_ACCRUAL_PROBE_ARMED: "yes"
           OZON_SKU_ACCRUAL_TWO_DAY_READONLY: "yes"
-          OZON_SKU_ACCRUAL_SOURCE_ONLY_COMMIT: ${{ contains(github.event.head_commit.message, '[ozon-finance-source-only-commit]') && 'yes' || 'no' }}
           OZON_SKU_ACCRUAL_SOURCE_ONLY_COMMIT: ${{ contains(github.event.head_commit.message, '[ozon-finance-current-source-commit]') && 'yes' || 'no' }}
           OZON_STORE: ${{ matrix.store }}
           OZON_DOM_CLIENT_ID: ${{ matrix.store == 'DOM' && secrets.OZON_SELLER_DOM_CLIENT_ID || '' }}
