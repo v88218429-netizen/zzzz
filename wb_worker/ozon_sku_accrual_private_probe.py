@@ -71,7 +71,7 @@ def main():
     proof.require(result.get("action")==payload["action"] and result.get("cabinet")==payload["target_cabinet"] and result.get("source_digest")==payload["source_digest"] and result.get("probe") is True and result.get("native_writes")==0 and result.get("roster_verified") is True and result.get("day_rows")==len(a[5]) and result.get("sku_day_rows")==len(a[6]) and result.get("fee_rows")==len(a[7]),"PROBE_RECEIPT")
     print("OZON_SKU_ACCRUAL_PRIVATE_PROBE="+json.dumps({"store":store,"scope_verified":True,"days":result["day_rows"],"sku_day_rows":result["sku_day_rows"],"fee_rows":result["fee_rows"],"source_only_sku_day_rows":result.get("source_only_sku_day_rows"),"native_writes":0},sort_keys=True),flush=True)
     if source_commit:
-        stable=os.getenv('OZON_FINANCE_STABLE_REQUIRED','no')=='yes'
+        stable=os.getenv('OZON_FINANCE_STABLE_REQUIRED','yes')=='yes'
         if stable:
             proof.require(result.get('latest_by_date') is True,"STABLE_RECEIVER_REQUIRED_NO_WRITE")
             if result.get('idempotent') is True:
@@ -79,7 +79,7 @@ def main():
                 print("OZON_FINANCE_SOURCE_ALREADY_VERIFIED=store="+store+";from="+a[2]+";to="+a[3]+";native_writes=0;readback=true",flush=True)
                 return
             proof.require(result.get('planned_only') is True and result.get('idempotent') is False,"STABLE_PLAN_REQUIRED_NO_WRITE")
-            if store=='DOM' and os.getenv('OZON_FINANCE_DOM_FIRST_CANARY','no')=='yes':
+            if store=='DOM' and os.getenv('OZON_FINANCE_DOM_FIRST_CANARY','yes')=='yes':
                 # Prior ambiguous snapshot: first native write is authorized only
                 # after the read-only owner plan shows all three source tabs new.
                 proof.require(result.get('new_tabs')==3,"DOM_FIRST_CANARY_REQUIRES_THREE_ABSENT_TABS_NO_WRITE")
