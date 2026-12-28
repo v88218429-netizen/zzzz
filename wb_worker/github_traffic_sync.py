@@ -97,6 +97,16 @@ def _publish() -> None:
 
 
 
+def _record_summary_result(alias: str, verified: bool) -> None:
+    """Emit only fixed, non-sensitive cabinet verification flags to Actions."""
+    if alias not in ("ap", "aa", "yv"):
+        raise ValueError("Invalid WB cabinet alias")
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as stream:
+            stream.write(f"{alias}_verified={str(verified).lower()}\n")
+
+
 def _publish_summaries() -> None:
     """Send verified per-store traffic facts to the existing Apps Script publisher."""
     import http.client
@@ -166,12 +176,18 @@ def _publish_summaries() -> None:
             try:
                 with urllib.request.urlopen(request, timeout=420) as response:
                     result = json.loads(response.read().decode("utf-8"))
-                view = (((result or {}).get("partitions") or {}).get("daily_view") or {})
-                lite = view.get("lite_tables") or {}
+                envelope = result if isinstance(result, dict) else {}
+                partitions = envelope.get("partitions")
+                partitions = partitions if isinstance(partitions, dict) else {}
+                view = partitions.get("daily_view")
+                view = view if isinstance(view, dict) else {}
+                lite = view.get("lite_tables")
+                lite = lite if isinstance(lite, dict) else {}
                 published_date = str(view.get("max_date") or "")[:10]
                 if (isinstance(result, dict) and result.get("ok") is True
                         and view.get("ok") is True and lite.get("ok") is True
-                        and store_name in (lite.get("stores") or [])
+                        and isinstance(lite.get("stores"), list)
+                        and store_name in lite["stores"]
                         and published_date >= expected_max):
                     print(
                         "WB_TRAFFIC_SUMMARY_STORE=" + store_name
@@ -182,6 +198,7 @@ def _publish_summaries() -> None:
                         + " MAX_DATE=" + published_date
                         + " READBACK=yes"
                     )
+                    _record_summary_result(alias, True)
                     break
                 last_error = json.dumps({
                     "ok": result.get("ok") if isinstance(result, dict) else None,
@@ -196,6 +213,7 @@ def _publish_summaries() -> None:
             if attempt < 3:
                 time.sleep(15 * attempt)
         else:
+            _record_summary_result(alias, False)
             failures.append(store_name + ": " + (last_error or "publisher readback did not match"))
             print("WB_TRAFFIC_SUMMARY_STORE=" + store_name + " OK=no ERROR=" + failures[-1])
 
