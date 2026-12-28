@@ -12,14 +12,20 @@ on:
         type: boolean
         required: false
         default: false
+      closed_day_only_publish:
+        description: Только вчера МСК, дневные источники без изменения недель и месяцев
+        type: boolean
+        default: false
+      archive_explicit:
+        description: Явно запустить тяжёлое обновление истории и периодов вместо дневного
+        type: boolean
+        default: false
   workflow_run:
     workflows: ["Sellmonitor GitHub worker deploy"]
     types: [completed]
     branches: [mainggg]
   schedule:
-    - cron: "23 */4 * * *" # previous closed dates
-    - cron: "7 * * * *" # current provisional D + SKU only
-    - cron: "37 * * * *"
+    - cron: "0 */3 * * *" # 00,03,06,09,12,15,18,21 Moscow; independent current & previous scope
 concurrency:
   group: sellmonitor-summary-writers
   queue: max
@@ -71,11 +77,13 @@ jobs:
             client_id: "104833980-1790097716038@advertising.performance.ozon.ru"
             secret_name: OZON_PERF_HOZYAIKA_SECRET
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       OZON_STORE: ${{ matrix.store }}
       OZON_CURRENT_ONLY_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.current_only_probe == true }}
-      OZON_CURRENT_ONLY_PUBLISH: ${{ (github.event_name == 'workflow_dispatch' && inputs.current_only_publish == true) || (github.event_name == 'schedule' && (github.event.schedule == '7 * * * *' || github.event.schedule == '37 * * * *')) }}
+      OZON_CURRENT_ONLY_PUBLISH: ${{ (github.event_name == 'workflow_dispatch' && inputs.current_only_publish == true) || github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.closed_day_only_publish && !inputs.archive_explicit && !inputs.current_only_probe) }}
+      OZON_CLOSED_DAY_ONLY_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.closed_day_only_publish == true }}
+      OZON_ARCHIVE_EXPLICIT: ${{ github.event_name == 'workflow_dispatch' && inputs.archive_explicit == true }}
       OZON_PERF_CLIENT_ID: ${{ matrix.client_id }}
       OZON_PERF_CLIENT_SECRET: ${{ matrix.secret_name == 'OZON_PERF_DOM_SECRET' && secrets.OZON_PERF_DOM_SECRET || secrets.OZON_PERF_HOZYAIKA_SECRET }}
       OZON_PUBLISH_WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
@@ -127,8 +135,19 @@ jobs:
           else:
               finish('true', 'LOCK_FREE: активных заданий WB не найдено в четырёх проверках.')
           PY
+      - name: Не отмечать пропущенную запись как успешную
+        if: ${{ steps.writer_lock.outputs.run != 'true' }}
+        run: exit 1
       - name: Install API and encryption libraries
         run: pip install requests cryptography
       - name: Pull and encrypt Ozon statistics
         if: ${{ steps.writer_lock.outputs.run == 'true' }}
+        run: python ozon_performance_radar/worker.py
+      - name: Предыдущий день МСК, независимо от результата текущего
+        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.writer_lock.outputs.run == 'true' }}
+        env:
+          OZON_CURRENT_ONLY_PROBE: 'false'
+          OZON_CURRENT_ONLY_PUBLISH: 'false'
+          OZON_CLOSED_DAY_ONLY_PUBLISH: 'true'
+          OZON_ARCHIVE_EXPLICIT: 'false'
         run: python ozon_performance_radar/worker.py
