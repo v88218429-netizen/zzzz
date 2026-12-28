@@ -506,12 +506,46 @@ def post_publish(payload):
 
 
 def main():
+    global FIRST_DATE
+    probe_current = os.getenv('OZON_CURRENT_ONLY_PROBE', 'false').lower() == 'true'
     store = os.getenv("OZON_STORE", "UNKNOWN")
+    if probe_current and store not in {'DOM','HOZYAIKA'}:
+        raise RuntimeError('OZON_PERFORMANCE_CURRENT_SCOPE')
     client_id = os.getenv("OZON_PERF_CLIENT_ID", "")
     secret = os.getenv("OZON_PERF_CLIENT_SECRET", "")
-    last_date = dt.datetime.now(dt.timezone.utc).astimezone(dt.timezone(dt.timedelta(hours=3))).date() - dt.timedelta(days=1)
+    today = dt.datetime.now(dt.timezone.utc).astimezone(dt.timezone(dt.timedelta(hours=3))).date()
+    last_date = today if probe_current else today - dt.timedelta(days=1)
+    if probe_current:
+        FIRST_DATE = today  # bounded one-day scope, never backfill in a read-only probe
     exported_at = dt.datetime.now(dt.timezone.utc).isoformat()
     bundle = collect_store(store, client_id, secret, last_date)
+    if probe_current:
+        day = today.isoformat()
+        daily = perf_rows(bundle, "daily")
+        periods = perf_rows(bundle, "campaign_product")
+        sku = bundle.get("sku_rows") or []
+        req = set(bundle.get("sku_requested_campaign_ids") or [])
+        conf = set(bundle.get("sku_confirmed_campaign_ids") or [])
+        daily_keys = [(str(x.get("date") or ""),str(x.get("id") or "")) for x in daily]
+        period_keys = [(str(x.get("from") or ""),str(x.get("to") or ""),str(x.get("id") or "")) for x in periods]
+        sku_keys = [(str(x.get("date") or ""),str(x.get("campaignId") or ""),str(x.get("sku") or "")) for x in sku]
+        scope_ok = (all(d == day and cid for d,cid in daily_keys)
+                    and all(f == day and t == day and cid for f,t,cid in period_keys)
+                    and all(d == day and cid in conf and sku_id for d,cid,sku_id in sku_keys)
+                    and conf.issubset(req)
+                    and len(set(daily_keys)) == len(daily_keys)
+                    and len(set(period_keys)) == len(period_keys)
+                    and len(set(sku_keys)) == len(sku_keys))
+        errors = [{"stage":x.get("stage"),"status":x.get("status")} for x in bundle.get("errors",[]) if isinstance(x,dict)]
+        complete_campaign_list = (bundle.get("sku_campaign_diagnostic") or {}).get("complete") is True
+        report = {"store":store,"date":day,"scope_verified":bool(scope_ok),"daily_rows":len(daily),"period_rows":len(periods),
+                  "daily_campaigns":len({k[1] for k in daily_keys}),"sku_campaigns_requested":len(req),
+                  "sku_campaigns_confirmed":len(conf),"sku_rows":len(sku),"sku_state":bundle.get("sku_state"),
+                  "campaign_list_complete":complete_campaign_list,"errors":errors,"native_writes":0,
+                  "current_day_preliminary":True,"daily_fields":{k:sum(1 for x in daily if x.get(k) is not None and x.get(k)!="") for k in ("views","clicks","moneySpent","orders","ordersMoney","toCart")},
+                  "sku_fields":{k:sum(1 for x in sku if x.get(k) is not None and x.get(k)!="") for k in ("views","clicks","expense","orders","sales","toCart")}}
+        print("OZON_PERFORMANCE_CURRENT_READONLY="+json.dumps(report,ensure_ascii=False,separators=(",",":"),sort_keys=True),flush=True)
+        return 0 if scope_ok and daily and complete_campaign_list and not errors else 4 # never publish or print raw values
     source_errors = [
         {
             "stage": item.get("stage"),
