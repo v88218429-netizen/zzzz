@@ -1,6 +1,17 @@
 name: Ozon Performance API probe
 on:
   workflow_dispatch:
+    inputs:
+      current_only_probe:
+        description: Только чтение рекламы за текущую московскую дату; без публикации
+        type: boolean
+        required: false
+        default: false
+  push:
+    branches: [mainggg]
+    paths:
+      - ".github/workflows/ozon-performance-probe.yml"
+      - "ozon_performance_radar/worker.py"
   workflow_run:
     workflows: ["Sellmonitor GitHub worker deploy"]
     types: [completed]
@@ -16,7 +27,7 @@ permissions:
   contents: read
 jobs:
   eligible:
-    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
+    if: ${{ (github.event_name != 'push' || contains(github.event.head_commit.message, '[ozon-performance-current-readonly]')) && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -61,6 +72,7 @@ jobs:
     timeout-minutes: 30
     env:
       OZON_STORE: ${{ matrix.store }}
+      OZON_CURRENT_ONLY_PROBE: ${{ (github.event_name == 'workflow_dispatch' && inputs.current_only_probe == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ozon-performance-current-readonly]')) }}
       OZON_PERF_CLIENT_ID: ${{ matrix.client_id }}
       OZON_PERF_CLIENT_SECRET: ${{ matrix.secret_name == 'OZON_PERF_DOM_SECRET' && secrets.OZON_PERF_DOM_SECRET || secrets.OZON_PERF_HOZYAIKA_SECRET }}
       OZON_PUBLISH_WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
@@ -89,6 +101,9 @@ jobs:
               with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
                   f.write('### Межпоточная блокировка публикации\n\n' + reason + '\n')
               print('SELLMONITOR_WRITER_LOCK=' + run + ';reason=' + reason, flush=True)
+          if os.environ.get('OZON_CURRENT_ONLY_PROBE') == 'true':
+              finish('true', 'READ_ONLY: текущая дата Ozon, без native publication; existing workflow concurrency retained.')
+              raise SystemExit(0)
           for attempt in range(4):
               try:
                   with urllib.request.urlopen(request, timeout=20) as response:
