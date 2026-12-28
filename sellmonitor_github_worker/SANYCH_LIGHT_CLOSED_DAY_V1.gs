@@ -2,8 +2,8 @@
 function sanychLightPlanV1_(source, targets, dateKey, store) {
   function need(ok, msg) { if(!ok) throw Error(msg); }
   var exact = Object.create(null), seen = Object.create(null), mapped = Object.create(null);
-  var direct = {fin_Profit:'profit_rub',fin_sales_total_sum:'revenue_rub',fin_sales_total_qnt:'net_sales_qty',newfin_sales_qnt:'net_sales_qty',newfin_retail_price_withdisc:'revenue_rub',newfin_return_qnt:'returns_qty',newfin_retail_price_withdisc_return:'returns_revenue_rub',stocks_quantity:'stock_qty_snapshot',stock_purch:'stock_prime_cost_snapshot_rub',expAdCosts:'ad_rub',fin_Costs:'expenses_total_rub',fin_purchase:'prime_cost_rub',fin_comis:'commission_rub',fin_logistics:'logistic_rub',storage_warehousePrice:'storage_rub',acceptance_total:'paid_acceptance_rub',newfin_penalty:'fines_rub',fin_taxpay:'tax_rub',newfin_deductions:'deduction_rub',newfin_delivery_sum:'delivery_logistic_rub',newfin_delivery_return_sum:'return_logistic_rub'};
-  var ratios = {fin_margin:['profit_rub','revenue_rub'],fin_roi:['profit_rub','expenses_total_rub'],reductOrdToSale:['orders_qty','net_sales_qty'],fin_avgBillSPP:['customer_revenue_rub','net_sales_qty'],fin_avgBillnoSPP:['revenue_rub','net_sales_qty'],fin_SPP_Rate:['marketplace_discount_rub','revenue_rub'],fin_DRR:['ad_rub','revenue_rub'],expCostsByUnit:['expenses_total_rub','net_sales_qty'],ext_purchase_unit:['prime_cost_rub','net_sales_qty'],fin_logisticsByUnit:['logistic_rub','net_sales_qty'],fin_storagesByUnit:['storage_rub','net_sales_qty']};
+  var direct = {fin_Profit:'profit_rub',fin_sales_total_sum:'revenue_rub',fin_sales_total_qnt:'net_sales_qty',newfin_sales_qnt:'net_sales_qty',newfin_retail_price_withdisc:'revenue_rub',newfin_return_qnt:'returns_qty',newfin_retail_price_withdisc_return:'returns_revenue_rub',expAdCosts:'ad_rub',fin_Costs:'expenses_total_rub',fin_purchase:'prime_cost_rub',fin_comis:'commission_rub',fin_logistics:'logistic_rub',storage_warehousePrice:'storage_rub',acceptance_total:'paid_acceptance_rub',newfin_penalty:'fines_rub',fin_taxpay:'tax_rub',newfin_deductions:'deduction_rub',newfin_delivery_sum:'delivery_logistic_rub',newfin_delivery_return_sum:'return_logistic_rub'};
+  var ratios = {fin_margin:['profit_rub','revenue_rub'],fin_roi:['profit_rub','expenses_total_rub'],fin_avgBillSPP:['customer_revenue_rub','net_sales_qty'],fin_avgBillnoSPP:['revenue_rub','net_sales_qty'],fin_SPP_Rate:['marketplace_discount_rub','revenue_rub'],fin_DRR:['ad_rub','revenue_rub'],expCostsByUnit:['expenses_total_rub','net_sales_qty'],ext_purchase_unit:['prime_cost_rub','net_sales_qty'],fin_logisticsByUnit:['logistic_rub','net_sales_qty'],fin_storagesByUnit:['storage_rub','net_sales_qty']};
   function known(v){return typeof v==='number'&&isFinite(v);}
   function blank(v){return v===''||v==null;}
   function same(a,b){return known(a)&&known(b)?Math.abs(a-b)<0.000001:a===b;}
@@ -15,7 +15,7 @@ function sanychLightPlanV1_(source, targets, dateKey, store) {
     seen[s.record_key]=true;exact[nm]=s;
   }
   var skus=Object.keys(exact);need(skus.length>0,'SOURCE_EMPTY');
-  var targetKeys=Object.create(null), out=[], conflict=0, protectedCount=0, unknown=0, unchanged=0, unsupported=0;
+  var coverage=Object.create(null), targetKeys=Object.create(null), out=[], conflict=0, protectedCount=0, unknown=0, unchanged=0, unsupported=0;
   targets.forEach(function(t){
     if(t.level!=='SKU'&&t.level!=='МАГАЗИН')return;
     if(!direct[t.metric]&&!ratios[t.metric]){unsupported++;return;}
@@ -23,6 +23,7 @@ function sanychLightPlanV1_(source, targets, dateKey, store) {
     if(nm!=='SHOP'&&!exact[nm])return;
     var k=nm+'|'+t.metric;need(!targetKeys[k],'TARGET_DUPLICATE_KEY');targetKeys[k]=true;
     if(nm!=='SHOP')mapped[nm]=true;
+    var c=coverage[t.metric]||(coverage[t.metric]={observed:0,unknown:0,conflict:0,protected:0,unchanged:0,planned:0});
     function field(name){
       if(nm!=='SHOP')return known(exact[nm][name])?exact[nm][name]:null;
       // Do not turn missing numeric fields into zero, even when a SKU has zero sales.
@@ -32,15 +33,15 @@ function sanychLightPlanV1_(source, targets, dateKey, store) {
     var value=null;
     if(direct[t.metric])value=field(direct[t.metric]);
     else{var a=field(ratios[t.metric][0]),b=field(ratios[t.metric][1]);if(known(a)&&known(b)&&b!==0)value=a/b;}
-    if(!known(value)){unknown++;return;}
-    if(t.formula){protectedCount++;return;}
-    if(same(t.value,value)){unchanged++;return;}
+    if(!known(value)){unknown++;c.unknown++;return;} c.observed++;
+    if(t.formula){protectedCount++;c.protected++;return;}
+    if(same(t.value,value)){unchanged++;c.unchanged++;return;}
     // An existing numeric value, including zero, is not overwritten without per-cell authority.
-    if(!blank(t.value)){conflict++;return;}
+    if(!blank(t.value)){conflict++;c.conflict++;return;} c.planned++;
     out.push({row:t.row,value:value});
   });
   need(skus.every(function(n){return mapped[n];}),'UNMAPPED_SOURCE_SKU');
-  return {patch:out,sourceRows:skus.length,unknown:unknown,conflict:conflict,protected:protectedCount,unchanged:unchanged,unsupported:unsupported};
+  return {patch:out,sourceRows:skus.length,unknown:unknown,conflict:conflict,protected:protectedCount,unchanged:unchanged,unsupported:unsupported,coverage:coverage};
 }
 
 function sanychLightClosedDayV1_(body){
@@ -97,7 +98,7 @@ function sanychLightClosedDayV1_(body){
     rows.forEach(function(r,i){if(i>1)targets.push({row:i+1,level:r[0],nmId:r[5],metric:r[8],value:old[i],formula:form[i]});});
     var plan=sanychLightPlanV1_(source,targets,dateKey,store);
     need(typeof Sheets!=='undefined'&&Sheets.Spreadsheets&&typeof Sheets.Spreadsheets.batchUpdate==='function','SHEETS_ADVANCED_SERVICE_UNAVAILABLE');
-    if(body.probe===true)return {ok:true,action:'sanych_light_closed_day_v1',date:dateKey,status:'PROBE',sourceRows:plan.sourceRows,planned:plan.patch.length,unknown:plan.unknown,conflict:plan.conflict,protected:plan.protected,verified:false};
+    if(body.probe===true)return {ok:true,action:'sanych_light_closed_day_v1',date:dateKey,status:'PROBE',sourceRows:plan.sourceRows,sourceStamp:receipt.stamp,planned:plan.patch.length,unknown:plan.unknown,conflict:plan.conflict,protected:plan.protected,coverage:plan.coverage,excluded:['FF stock quantity and cost - different source scope','orders/sales ratio - different source order count'],verified:false};
     assertLease();
     need(JSON.stringify(sourceReceipt())===JSON.stringify(receipt),'SOURCE_NEWER');
     need(sellmonitorGithubWbInnerDateKey_(sh.getRange(2,col).getValue(),tz)===dateKey&&sh.getLastRow()===last,'AXIS_MOVED');
@@ -111,6 +112,6 @@ function sanychLightClosedDayV1_(body){
     var check=SpreadsheetApp.openById(cfg.id).getSheetByName('01_Дни').getRange(1,col,last,1),after=check.getValues().map(function(x){return x[0];}),formulaAfter=check.getFormulas().map(function(x){return x[0];}),changed=Object.create(null);
     plan.patch.forEach(function(p){changed[p.row-1]=p.value;});
     for(var i=0;i<last;i++){var expect=Object.prototype.hasOwnProperty.call(changed,i)?changed[i]:old[i];need(formulaAfter[i]===form[i],'FORMULA_CHANGED');if(!form[i])need(typeof expect==='number'&&typeof after[i]==='number'?Math.abs(expect-after[i])<0.000001:JSON.stringify(expect)===JSON.stringify(after[i]),'NATIVE_READBACK');}
-    return {ok:true,action:'sanych_light_closed_day_v1',date:dateKey,status:'EXACT_SPARSE_READBACK',sourceRows:plan.sourceRows,verified:true,written:plan.patch.length,unknown:plan.unknown,conflict:plan.conflict,protected:plan.protected,unchanged:plan.unchanged};
+    return {ok:true,action:'sanych_light_closed_day_v1',date:dateKey,status:'EXACT_SPARSE_READBACK',sourceRows:plan.sourceRows,sourceStamp:receipt.stamp,verified:true,written:plan.patch.length,unknown:plan.unknown,conflict:plan.conflict,protected:plan.protected,unchanged:plan.unchanged,coverage:plan.coverage,excluded:['FF stock quantity and cost - different source scope','orders/sales ratio - different source order count'],fieldComplete:plan.conflict===0&&plan.unknown===0&&plan.protected===0};
   }finally{if(claimed&&lock.tryLock(5000)){try{keys.forEach(function(k){var p=JSON.parse(props.getProperty(k)||'null');if(p&&p.token===leaseToken)props.deleteProperty(k);});}finally{lock.releaseLock();}}}
 }
