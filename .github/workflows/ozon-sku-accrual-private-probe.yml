@@ -120,6 +120,10 @@ jobs:
           test "$DOM" = success && test "$HZ" = success
 
   current-two-day-source:
+    concurrency:
+      group: ozon-light-private-source-${{ matrix.store == 'DOM' && 'dom' || 'hz' }}
+      queue: max
+      cancel-in-progress: false
     if: ${{ github.repository == 'v88218429-netizen/zzzz' && github.ref == 'refs/heads/mainggg' && (github.event_name == 'schedule' || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-finance-current-readonly]') || contains(github.event.head_commit.message, '[ozon-finance-current-source-commit]')) && !contains(github.event.head_commit.message, '[ozon-current-stock-readonly]'))) }}
     needs: offline
     runs-on: ubuntu-latest
