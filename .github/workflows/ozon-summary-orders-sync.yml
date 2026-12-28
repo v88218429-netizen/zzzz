@@ -28,6 +28,11 @@ on:
         type: string
         required: false
         default: ""
+      current_orders_only:
+        description: Текущее московское число · заказы и подтверждённая сумма, без закрытых периодов и финансов
+        type: boolean
+        required: false
+        default: false
       dom_current_atomic_pilot:
         description: Разовый проверенный пилот ДОМ · только текущий день; не штатный сбор
         type: boolean
@@ -319,6 +324,7 @@ jobs:
           RESUME_SOURCE_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_source_key || '' }}
           ATOMIC_PLAN_ONLY: ${{ steps.scope.outputs.atomic_plan }}
           DOM_CURRENT_ATOMIC_PILOT: ${{ steps.scope.outputs.dom_current_pilot }}
+          CURRENT_ORDERS_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.current_orders_only == true }}
           SCHEMA_PROBE_REQUEST: ${{ github.event_name == 'workflow_dispatch' && inputs.schema_probe == true && inputs.resume_attempt == '0' && (inputs.resume_store == 'ДОМ' || inputs.resume_store == 'Хозяюшка') }}
           OZON_DOM_CLIENT_ID: ${{ secrets.OZON_SELLER_DOM_CLIENT_ID }}
           OZON_DOM_API_KEY: ${{ secrets.OZON_SELLER_DOM_API_KEY }}
@@ -331,7 +337,10 @@ jobs:
           from decimal import Decimal, InvalidOperation
           atomic_plan_only = os.environ.get("ATOMIC_PLAN_ONLY") == "true"
           dom_current_atomic_pilot = os.environ.get("DOM_CURRENT_ATOMIC_PILOT") == "true"
+          current_orders_only = os.environ.get("CURRENT_ORDERS_ONLY") == "true"
           schema_probe_requested = not atomic_plan_only and os.environ.get("DOM_CURRENT_ATOMIC_PILOT") != "true" and os.environ.get("SCHEMA_PROBE_REQUEST") == "true" and os.environ.get("RESUME_ATTEMPT","0") == "0"
+          if current_orders_only and (atomic_plan_only or dom_current_atomic_pilot or schema_probe_requested or os.environ.get("RESUME_PHASE") != "source" or os.environ.get("RESUME_ATTEMPT","0") != "0" or os.environ.get("RESUME_SOURCE_KEY")):
+              raise SystemExit("OZON_CURRENT_ORDERS_INVALID_SCOPE")
           if not schema_probe_requested:
               print("OZON_SCHEMA_DIAGNOSTICS=skipped;reason=not_explicit_single_cabinet_first_manual_attempt", flush=True)
           if atomic_plan_only or dom_current_atomic_pilot:
@@ -365,6 +374,8 @@ jobs:
               # Each Light has its historical archive; replay only recent closed and current dates.
               # Re-fetch overlaps for corrections without repeatedly loading 26k old orders.
               COVERAGE_FROM=max("2026-12-23",(now.astimezone(MOSCOW).date()-datetime.timedelta(days=3)).isoformat())
+              if current_orders_only:
+                  COVERAGE_FROM=coverage_to
               since=datetime.datetime.combine(datetime.date.fromisoformat(COVERAGE_FROM),datetime.time.min,tzinfo=MOSCOW).astimezone(UTC).isoformat().replace("+00:00","Z")
           checkpoint_header_written = False
           def checkpoint(phase, store, state, source_version="pending", readback="pending", next_action=""):
@@ -1058,6 +1069,11 @@ jobs:
               raise SystemExit("OZON_API_STORE_PUBLISH_FAILED:" + json.dumps(failures, ensure_ascii=False)[:2400])
           if expected_order_stores - set(published):
               raise SystemExit("OZON_API_ORDER_READBACK_REQUIRED:" + json.dumps(sorted(expected_order_stores - set(published)), ensure_ascii=False))
+          if current_orders_only:
+              if set(published)!=expected_order_stores or not published:
+                  raise SystemExit("OZON_CURRENT_ORDER_READBACK_REQUIRED")
+              print("OZON_CURRENT_ORDERS_VERIFIED=store="+target_store_name+";day="+coverage_to+";orders_readback=true;finance_readback=false;closed_periods=false",flush=True)
+              raise SystemExit(0)
           if active_store_jobs:
               ordered_keys = [order_source_keys[cabinet] for cabinet, store_name in active_store_jobs if store_name in published]
               order_batch_digest = hashlib.sha256(json.dumps(sorted(ordered_keys), ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
@@ -1392,7 +1408,7 @@ jobs:
 
   recover:
     needs: publish
-    if: ${{ !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[dom-current-atomic-pilot-after-deploy]')) && !(github.event_name == 'workflow_dispatch' && inputs.dom_current_atomic_pilot == true) && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[dom-atomic-route-only]')) && (always() && needs.publish.result == 'failure' && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[ozon-atomic-plan-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.resume_attempt != '5' && !(inputs.resume_store == 'ДОМ' && inputs.resume_phase == 'source' && contains(fromJSON('["3","4","5"]'), inputs.resume_attempt))))) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.current_orders_only == true) && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[dom-current-atomic-pilot-after-deploy]')) && !(github.event_name == 'workflow_dispatch' && inputs.dom_current_atomic_pilot == true) && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[dom-atomic-route-only]')) && (always() && needs.publish.result == 'failure' && !(github.event_name == 'workflow_run' && contains(github.event.workflow_run.head_commit.message, '[ozon-atomic-plan-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.resume_attempt != '5' && !(inputs.resume_store == 'ДОМ' && inputs.resume_phase == 'source' && contains(fromJSON('["3","4","5"]'), inputs.resume_attempt))))) && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.head_commit.message, '[fbs-capacity-guard-only]'))) && !(github.event_name == 'workflow_run' && (contains(github.event.workflow_run.head_commit.message, '[ozon-sku-accrual-private-probe-readonly]') || contains(github.event.workflow_run.head_commit.message, '[integrated-native-readonly-probes]') || contains(github.event.workflow_run.head_commit.message, '[fbs-capacity-guard-only]'))) }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
