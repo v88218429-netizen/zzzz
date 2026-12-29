@@ -3,7 +3,7 @@
   "request": "IMRAM_20261123_1910_SCHEDULED.json",
   "query": "Имрам как правильно формулировать желание конечный результат",
   "knowledge_tag": "IMRAM",
-  "generated_at": "2026-12-29T00:37:20.109028+00:00",
+  "generated_at": "2026-12-29T22:12:26.684470+00:00",
   "videos": [],
   "errors": [
     {
@@ -13,10 +13,16 @@
       "error": "no results"
     },
     {
-      "video_id": "csn4fiGYdPQ",
-      "url": "https://www.youtube.com/watch?v=csn4fiGYdPQ",
-      "title": "Крийя – это путь к Высшему Я / Мини-ретрит \"Имрам Крийя\", 2024",
-      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=csn4fiGYdPQ! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nThere are two things you can do to work around this:\n1. Use proxies to hide your IP address, as explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n2. (NOT REC"
+      "video_id": "pKyp2TCeRFM",
+      "url": "https://www.youtube.com/watch?v=pKyp2TCeRFM",
+      "title": "Натали Османн, Имрам, Хадижа. Женская энергия. Семейные ценности. Карьера и цель жизни / Часть 1",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=pKyp2TCeRFM! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nWays to work around this are explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n\n\nIf you are sure that the described cause is not responsible for this error a"
+    },
+    {
+      "video_id": "cSniq0k6tSE",
+      "url": "https://www.youtube.com/watch?v=cSniq0k6tSE",
+      "title": "🕉️ Музыка, открывающая сердца… #музыка",
+      "error": "youtube_captions: \nCould not retrieve a transcript for the video https://www.youtube.com/watch?v=cSniq0k6tSE! This is most likely caused by:\n\nYouTube is blocking requests from your IP. This usually is due to one of the following reasons:\n- You have done too many requests and your IP has been blocked by YouTube\n- You are doing requests from an IP belonging to a cloud provider (like AWS, Google Cloud Platform, Azure, etc.). Unfortunately, most IPs from cloud providers are blocked by YouTube.\n\nWays to work around this are explained in the \"Working around IP bans\" section of the README (https://github.com/jdepoix/youtube-transcript-api?tab=readme-ov-file#working-around-ip-bans-requestblocked-or-ipblocked-exception).\n\n\nIf you are sure that the described cause is not responsible for this error a"
     }
   ]
 }
