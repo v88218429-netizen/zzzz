@@ -172,7 +172,7 @@ jobs:
               recent_months = {today.strftime("%Y_%m")} if targeted_recent else {today.strftime("%Y_%m"), previous_month.strftime("%Y_%m")}
               months = [p for p in months if p.removeprefix("rnp_day_") in recent_months]
               print("WB_SCHEDULE_INCREMENTAL=lookback_days:14;from:" + schedule_cutoff.isoformat() + ";air_months:" + ",".join(sorted(recent_months)), flush=True)
-          # Publish each Monday-Sunday summary separately; the worker reads only those seven dates.
+          # One supported worker call refreshes day/week/month facts and appends the fact journal.
           summary_week_phases = []
           summary_week_cursor = date(2026, 8, 31)
           while summary_week_cursor <= today:
@@ -230,7 +230,7 @@ jobs:
           for store_index, store_id in enumerate(expected):
               daily_phases = hozyayushka_chunks if store_id == "hozyayushka_wb" else sanych_chunks
               monthly_summary_phases = [f"summary_{grain}_{month.removeprefix('rnp_day_')}" for grain in ("month", "day") for month in months]
-              summary_phases = [*summary_week_phases, *monthly_summary_phases]
+              summary_phases = ["summary"]
               all_phases = [*summary_phases, *daily_phases, *week_phases, "rnp_month", "dashboard"]
               store_result = {"store_id": store_id}
               candidate_resume_phase = resume_phase
