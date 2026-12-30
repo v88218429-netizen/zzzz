@@ -2,7 +2,7 @@
 Uses existing store secrets and owner-authenticated receiver, no extra paid runner.
 """
 from __future__ import annotations
-import argparse, base64, hashlib, hmac, json, os, re, sys, urllib.request, urllib.error, uuid
+import argparse, base64, hashlib, hmac, json, os, re, sys, time, urllib.request, urllib.error, uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -91,6 +91,31 @@ def publish(alias,sid,receipt,secret,deployment):
         candidates=re.findall(r"\bWB_(?:BLOCK|WATCHDOG)_[A-Z_]{1,60}\b",str(result.get("error","")))
         raise ValueError(next((x for x in candidates if x in receiver_codes),"RECEIVER_REJECTED"))
     need(isinstance(result,dict) and result.get("ok") is True and result.get("action")=="wb_blocked_publish_v1" and result.get("alias")==alias and result.get("checkedAt")==receipt["checkedAt"] and result.get("complete") is receipt["complete"] and result.get("readback") is True,"RECEIVER_NOT_VERIFIED")
+def publish_busy_retry(alias,sid,receipt,secret,deployment,delays=(2,5)):
+    """Retry only the authenticated receiver's explicit pre-write BUSY reply.
+    Never retry a timeout or unknown receipt, and never fetch WB again.
+    """
+    for attempt in range(len(delays)+1):
+        try:
+            return publish(alias,sid,receipt,secret,deployment)
+        except ValueError as exc:
+            if str(exc)!="WB_BLOCK_BUSY" or attempt==len(delays):
+                raise
+            time.sleep(delays[attempt])
+
+def source_diagnostic(alias,receipt):
+    """No card metadata, credentials, IDs, URL or payload in public CI logs."""
+    if receipt is None:
+        return "WB_BLOCKED_"+alias.upper()+"_SOURCE_DEFERRED_BASE"
+    h=receipt.get("http")
+    status=str(h) if type(h) is int and 100<=h<=599 else "NONE"
+    complete=receipt.get("complete") is True
+    if complete:
+        return "WB_BLOCKED_"+alias.upper()+"_SOURCE_HTTP_"+status+"_COMPLETE_ROWS_"+str(len(receipt["report"]))
+    reason=str(receipt.get("reason",""))
+    if not re.fullmatch(r"WB_[A-Z0-9_]{1,60}",reason): reason="WB_SOURCE_UNKNOWN"
+    return "WB_BLOCKED_"+alias.upper()+"_SOURCE_HTTP_"+status+"_UNKNOWN_"+reason
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--apply",action="store_true")
@@ -99,16 +124,20 @@ def main():
     args=parser.parse_args()
     secret=os.environ.get("WEBHOOK_SECRET",""); deployment=os.environ.get("WEBAPP_DEPLOYMENT_ID","")
     aliases=list(dict.fromkeys(args.stores)); failed=False
-    def run(alias):
-        sid,r=source(alias,os.environ.get(SHOP[alias],""),args.skip_base)
-        if r is None:return "DEFERRED",False
-        if args.apply:publish(alias,sid,r,secret,deployment)
-        return ("VERIFIED" if r["complete"] else "UNKNOWN"),args.apply
+    def run_source(alias):
+        return source(alias,os.environ.get(SHOP[alias],""),args.skip_base)
     with ThreadPoolExecutor(max_workers=len(aliases)) as ex:
-        futs={a:ex.submit(run,a) for a in aliases}
+        futs={a:ex.submit(run_source,a) for a in aliases}
+        # Fetch distinct accounts in parallel; serialize the shared GAS receiver.
         for alias,f in futs.items():
             try:
-                status,applied=f.result()
+                sid,r=f.result()
+                print(source_diagnostic(alias,r),flush=True)
+                if r is None:
+                    status,applied="DEFERRED",False
+                else:
+                    if args.apply: publish_busy_retry(alias,sid,r,secret,deployment)
+                    status,applied=("VERIFIED" if r["complete"] else "UNKNOWN"),args.apply
                 print("WB_BLOCKED_"+alias.upper()+"_"+status+("_RECEIPT" if applied else "_PROBE"),flush=True)
                 failed|=status not in ("VERIFIED","DEFERRED")
             except Exception as exc:
