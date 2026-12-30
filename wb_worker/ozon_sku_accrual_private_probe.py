@@ -28,9 +28,13 @@ def main():
     latest_readonly=os.environ.get('OZON_FINANCE_LATEST_READONLY_PROBE')=='yes'
     if latest_readonly:proof.require(two_days and not source_commit,'LATEST_READONLY_SCOPE')
     if source_commit:
-        from ozon_selected_source_commit_guard import scope as selected_scope, cooldown as selected_cooldown
-        expected_tabs,source_observation=selected_scope(os.environ,store)
-        selected_cooldown(source_observation,dt.datetime.now(dt.timezone.utc))
+        if os.environ.get("OZON_FINANCE_RECURRING_SOURCE_ONLY")=="yes":
+            from ozon_recurring_source_guard import recurring_scope
+            expected_tabs=recurring_scope(os.environ,store,dt.datetime.now(dt.timezone.utc))
+        else:
+            from ozon_selected_source_commit_guard import scope as selected_scope, cooldown as selected_cooldown
+            expected_tabs,source_observation=selected_scope(os.environ,store)
+            selected_cooldown(source_observation,dt.datetime.now(dt.timezone.utc))
     roster,catalog_counts,*_=own_roster(fetch,include_archived=two_days)
     now=dt.datetime.now(dt.timezone.utc);today=now.astimezone(dt.timezone(dt.timedelta(hours=3))).date()
     first=today-dt.timedelta(days=1) if two_days else max(dt.date(2026,12,1),today-dt.timedelta(days=30));last=today

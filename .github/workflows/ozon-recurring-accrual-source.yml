@@ -1,0 +1,54 @@
+name: Ozon recurring accrual source-only (proved cabinets)
+on:
+  pull_request:
+    paths:
+      - "wb_worker/ozon_recurring_source_guard.py"
+      - "wb_worker/test_ozon_recurring_source_guard.py"
+      - ".github/workflows/ozon-recurring-accrual-source.yml"
+  schedule:
+    - cron: "0 */3 * * *"
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s wb_worker -p test_ozon_recurring_source_guard.py
+  hz-finance:
+    if: github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'schedule' && github.ref == 'refs/heads/mainggg'
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    concurrency:
+      group: ozon-light-private-source-hz
+      queue: max
+      cancel-in-progress: false
+    env:
+      OZON_STORE: HOZYAYUSHKA
+      OZON_FINANCE_RECURRING_SOURCE_ONLY: "yes"
+      OZON_SELECTED_COMMIT_STORE: HOZYAYUSHKA
+      OZON_RECURRING_CANARY_RUN: "52765016793"
+      OZON_RECURRING_CANARY_DIGEST: "e622ab257e85135c51e48d6c367175a51a225911dfdfe003da8a06bf7bd629b4"
+      OZON_RECURRING_CRON: ${{ github.event.schedule }}
+      OZON_SKU_ACCRUAL_SOURCE_ONLY_COMMIT: "yes"
+      OZON_SKU_ACCRUAL_TWO_DAY_READONLY: "yes"
+      OZON_FINANCE_LATEST_READONLY_PROBE: "no"
+      OZON_LISTING_STOCK_NATIVE_COMMIT: "no"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Proved selected cabinet and scheduled slot only
+        run: python3 wb_worker/ozon_recurring_source_guard.py
+      - name: Own signed source-only plan and native readback
+        env:
+          OZON_SKU_ACCRUAL_PROBE_ARMED: "yes"
+          OZON_HOZYAYUSHKA_CLIENT_ID: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID }}
+          OZON_HOZYAYUSHKA_API_KEY: ${{ secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY }}
+          OZON_DOM_CLIENT_ID: ""
+          OZON_DOM_API_KEY: ""
+          GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python3 wb_worker/ozon_sku_accrual_private_probe.py
