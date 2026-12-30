@@ -665,7 +665,6 @@ jobs:
           recovery_stores = ["all"]
           failed_stores = set()
           phase_by_store = {}
-          exact_phase_stores = set()
           phase = "summary"
           try:
               jobs_payload = json.loads(api_get("https://api.github.com/repos/"+repo+"/actions/runs/"+os.environ["RECOVERY_RUN_ID"]+"/jobs?per_page=100"))
@@ -714,12 +713,7 @@ jobs:
                   failed_store = match.group(1).strip()
                   if failed_store in blocked_stores:
                       continue
-                  matched_phase = match.group(2).strip()
-                  if failed_store in phase_by_store and phase_by_store[failed_store] != matched_phase:
-                      recovery_open("conflicting_phase", attempt, failed_store, "unknown")
-                      raise SystemExit(0)
-                  phase_by_store[failed_store] = matched_phase
-                  exact_phase_stores.add(failed_store)
+                  phase_by_store[failed_store] = match.group(2).strip()
                   if phase == "summary":
                       phase = match.group(2).strip()
                   if failed_store in {"air_wb", "hozyayushka_wb", "sanych_wb"}:
@@ -783,10 +777,16 @@ jobs:
               except ValueError:
                   return False
               return date(2026,9,1) <= first <= today and first == last
+          phase_witnesses = {}
+          for match in globals().get("failures", []):
+              failed_store, failed_phase = match.group(1).strip(), match.group(2).strip()
+              if failed_store not in globals().get("blocked_stores", set()):
+                  phase_witnesses.setdefault(failed_store, set()).add(failed_phase)
           for recovery_store in recovery_stores:
               candidate = phase_by_store.get(recovery_store)
-              if recovery_store not in exact_phase_stores:
-                  recovery_open("exact_store_phase_unproven", attempt, recovery_store, candidate or "unknown")
+              observed_phases = phase_witnesses.get(recovery_store, set())
+              if observed_phases != {candidate} or not candidate:
+                  recovery_open("conflicting_phase" if len(observed_phases)>1 else "exact_store_phase_unproven", attempt, recovery_store, "unknown")
                   raise SystemExit(0)
               if not eligible_recovery_phase(recovery_store, candidate, date.today()):
                   recovery_open("unsupported_or_unbounded_phase", attempt, recovery_store, candidate or "unknown")
