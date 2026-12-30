@@ -1,0 +1,74 @@
+name: Ozon selected owner PROBE only
+on:
+  pull_request:
+    paths:
+      - "wb_worker/ozon_selected_owner_probe_guard.py"
+      - "wb_worker/test_ozon_selected_owner_probe_guard.py"
+      - ".github/workflows/ozon-selected-owner-readonly-probe.yml"
+  workflow_dispatch:
+    inputs:
+      store:
+        required: true
+        type: choice
+        options: [DOM, HOZYAYUSHKA]
+      probe:
+        required: true
+        type: choice
+        options: [finance, listing_stock]
+      source_observed_at_utc:
+        description: "Exact recent independently verified source observation; wait >=15 min"
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s wb_worker -p test_ozon_selected_owner_probe_guard.py
+  selected-probe:
+    if: github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg'
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    concurrency:
+      group: ozon-light-private-source-${{ inputs.store == 'DOM' && 'dom' || 'hz' }}
+      queue: max
+      cancel-in-progress: false
+    env:
+      OZON_SKU_ACCRUAL_SOURCE_ONLY_COMMIT: "no"
+      OZON_LISTING_STOCK_NATIVE_COMMIT: "no"
+      OZON_STORE: ${{ inputs.store }}
+      SELECTED_PROBE: ${{ inputs.probe }}
+      SOURCE_OBSERVED_AT: ${{ inputs.source_observed_at_utc }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reject wrong scope, early repeat, or mutation mode before secrets
+        run: python3 wb_worker/ozon_selected_owner_probe_guard.py "$OZON_STORE" "$SELECTED_PROBE" "$SOURCE_OBSERVED_AT"
+      - name: Exact selected finance owner PROBE only
+        if: inputs.probe == 'finance'
+        env:
+          OZON_SKU_ACCRUAL_PROBE_ARMED: "yes"
+          OZON_SKU_ACCRUAL_TWO_DAY_READONLY: "yes"
+          OZON_FINANCE_LATEST_READONLY_PROBE: "yes"
+          OZON_DOM_CLIENT_ID: ${{ inputs.store == 'DOM' && secrets.OZON_SELLER_DOM_CLIENT_ID || '' }}
+          OZON_DOM_API_KEY: ${{ inputs.store == 'DOM' && secrets.OZON_SELLER_DOM_API_KEY || '' }}
+          OZON_HOZYAYUSHKA_CLIENT_ID: ${{ inputs.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID || '' }}
+          OZON_HOZYAYUSHKA_API_KEY: ${{ inputs.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY || '' }}
+          GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python3 wb_worker/ozon_sku_accrual_private_probe.py
+      - name: Exact selected listing-stock owner PROBE only
+        if: inputs.probe == 'listing_stock'
+        env:
+          OZON_LISTING_STOCK_NATIVE_ARMED: "yes"
+          OZON_DOM_CLIENT_ID: ${{ inputs.store == 'DOM' && secrets.OZON_SELLER_DOM_CLIENT_ID || '' }}
+          OZON_DOM_API_KEY: ${{ inputs.store == 'DOM' && secrets.OZON_SELLER_DOM_API_KEY || '' }}
+          OZON_HOZYAYUSHKA_CLIENT_ID: ${{ inputs.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID || '' }}
+          OZON_HOZYAYUSHKA_API_KEY: ${{ inputs.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY || '' }}
+          GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python3 wb_worker/ozon_current_stock_sender.py
