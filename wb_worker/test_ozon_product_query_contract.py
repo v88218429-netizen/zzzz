@@ -3,7 +3,7 @@ from ozon_product_query_contract import *
 NOW=dt.datetime(2026,12,30,15,tzinfo=dt.timezone.utc)
 ITEMS=[{"cabinet":"2","sku":"123","offer_id":"A"},{"cabinet":"2","sku":"456","offer_id":"B"}]
 DIG=hashlib.sha256(json.dumps([["123","A"],["456","B"]],ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
-RECEIPT={"cabinet":"2","native_roster_verified":True,"digest":DIG}
+RECEIPT={"cabinet":"2","native_roster_verified":True,"source_id":RNP["HOZYAYUSHKA"],"roster_count":2,"observed_at":NOW.isoformat(),"digest":DIG}
 RATE={"cabinet":"2","endpoint":"/v1/analytics/product-queries","remaining":19,"observed_at":NOW.isoformat()}
 def scope(first="2026-12-27",last="2026-12-27"):return selected_scope("HOZYAYUSHKA",first,last,ITEMS,RECEIPT,NOW)
 def page(items=None,count=1,index=0,cab="2",period=None,total=1,remaining=18):
@@ -34,5 +34,7 @@ class ContractTests(unittest.TestCase):
  def test_roster_receipt(self):
   with self.assertRaises(ValueError):selected_scope("DOM","2026-12-27","2026-12-27",ITEMS,RECEIPT,NOW)
   with self.assertRaises(ValueError):selected_scope("HOZYAYUSHKA","2026-12-27","2026-12-27",ITEMS,dict(RECEIPT,digest="a"*64),NOW)
+  with self.assertRaises(ValueError):selected_scope("HOZYAYUSHKA","2026-12-27","2026-12-27",ITEMS,dict(RECEIPT,source_id=RNP["DOM"]),NOW)
+  with self.assertRaises(ValueError):selected_scope("HOZYAYUSHKA","2026-12-27","2026-12-27",ITEMS,dict(RECEIPT,observed_at="2026-12-30T10:00:00Z"),NOW)
   with self.assertRaises(ValueError):selected_scope("HOZYAYUSHKA","2026-12-27","2026-12-27",ITEMS+[ITEMS[0]],RECEIPT,NOW)
 if __name__=="__main__":unittest.main()
