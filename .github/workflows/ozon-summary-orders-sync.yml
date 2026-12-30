@@ -869,11 +869,11 @@ jobs:
                   "source":"ozon_seller_api","order_schema_version":3,"complete":True,"completed_accounts":[target_cabinet],
                   "target_cabinet":target_cabinet,"exported_at":exported_at,"coverage_from":COVERAGE_FROM,"coverage_to":coverage_to,
                   "source_key":source_key,"source_data_sha256":source_key.rsplit("=",1)[1],"records":store_records}
-              def current_pilot_post(p):
+              def current_pilot_post(p,timeout=420):
                   req = urllib.request.Request(url,data=json.dumps(p,ensure_ascii=False,separators=(",",":")).encode("utf-8"),
                       headers={"Content-Type":"application/json"},method="POST")
                   try:
-                      with urllib.request.urlopen(req,timeout=420) as response:
+                      with urllib.request.urlopen(req,timeout=timeout) as response:
                           return json.load(response)
                   except urllib.error.HTTPError as error:
                       raise SystemExit("OZCURRENT_ATOMIC_PILOT_HTTP_"+str(error.code))
@@ -893,8 +893,27 @@ jobs:
                   result=None
               if not current_scope(result) or result.get("source_key")!=plan["source_key"] or result.get("current_day_readback") is not True:
                   print("OZCURRENT_ATOMIC_COMMIT_RECEIPT_REQUIRED=true;cabinet="+target_cabinet+";no_write_retry=true",flush=True)
-                  result=current_pilot_post(dict(payload,action="ozon_current_atomic_orders_receipt",mode="READBACK_ONLY",expected_source_key=plan["source_key"]))
-                  if not current_scope(result,"ozon_current_atomic_orders_receipt") or result.get("source_key")!=plan["source_key"] or result.get("current_day_readback") is not True or result.get("receipt_only") is not True or result.get("native_write") is not False or not isinstance(result.get("verified_day_rows"),int) or result["verified_day_rows"]<2:
+                  receipt_payload=dict(payload,action="ozon_current_atomic_orders_receipt",mode="READBACK_ONLY",expected_source_key=plan["source_key"])
+                  def receipt_verified(result):
+                      return current_scope(result,"ozon_current_atomic_orders_receipt") and result.get("source_key")==plan["source_key"] and result.get("current_day_readback") is True and result.get("receipt_only") is True and result.get("native_write") is False and isinstance(result.get("verified_day_rows"),int) and result["verified_day_rows"]>=2
+                  receipt_transient={"OZCURRENT_ATOMIC_PILOT_RESPONSE_UNVERIFIED","OZCURRENT_ATOMIC_PILOT_HTTP_408","OZCURRENT_ATOMIC_PILOT_HTTP_425","OZCURRENT_ATOMIC_PILOT_HTTP_429","OZCURRENT_ATOMIC_PILOT_HTTP_500","OZCURRENT_ATOMIC_PILOT_HTTP_502","OZCURRENT_ATOMIC_PILOT_HTTP_503","OZCURRENT_ATOMIC_PILOT_HTTP_504"}
+                  retry_receipt=False
+                  try:
+                      result=current_pilot_post(receipt_payload)
+                  except SystemExit as exc:
+                      if target_cabinet!="1" or str(exc) not in receipt_transient:
+                          raise
+                      result=None
+                      retry_receipt=True
+                  if target_cabinet=="1" and not receipt_verified(result) and isinstance(result,dict) and str(result.get("error","")).startswith("GoogleJsonResponseException"):
+                      retry_receipt=True
+                  if retry_receipt:
+                      # The first commit can finish after the receipt times out on the large DOM sheet.
+                      # Recheck the SAME signed scope once, read-only, without another seller API call or write.
+                      print("OZCURRENT_ATOMIC_RECEIPT_RECHECK=store=DOM;delay_seconds=45;no_write_retry=true",flush=True)
+                      time.sleep(45)
+                      result=current_pilot_post(receipt_payload,timeout=180)
+                  if not receipt_verified(result):
                       raise SystemExit("OZCURRENT_ATOMIC_PILOT_READBACK_REQUIRED:"+str(result.get("error","")).split(" ")[0][:80] if isinstance(result,dict) else "OZCURRENT_ATOMIC_PILOT_READBACK_REQUIRED")
                   print("OZCURRENT_ATOMIC_RECEIPT_ONLY_VERIFIED=true;cabinet="+target_cabinet+";verified_day_rows="+str(result["verified_day_rows"])+";source_key="+result["source_key"],flush=True)
               print("OZCURRENT_ATOMIC_PILOT_CURRENT_VERIFIED=true;cabinet="+target_cabinet+";day="+coverage_to+";source_rows="+str(result.get("source_rows"))+";changed_cells="+str(result.get("changed_cells"))+";native_write="+str(result.get("native_write"))+";source_key="+result["source_key"]+";historical_readback=false;finance_readback=false",flush=True)
