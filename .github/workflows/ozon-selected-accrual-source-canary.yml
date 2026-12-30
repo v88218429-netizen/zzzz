@@ -1,0 +1,65 @@
+name: Ozon selected accrual source-only canary
+on:
+  pull_request:
+    paths:
+      - "wb_worker/ozon_selected_source_commit_guard.py"
+      - "wb_worker/test_ozon_selected_source_commit_guard.py"
+      - ".github/workflows/ozon-selected-accrual-source-canary.yml"
+  workflow_dispatch:
+    inputs:
+      store:
+        required: true
+        type: choice
+        options: [DOM, HOZYAYUSHKA]
+      prior_probe_run:
+        description: "Exact approved native latest_by_date read-only PROBE run"
+        required: true
+        type: string
+      source_observed_at_utc:
+        description: "Exact last owner source timestamp; wait >=15 min"
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s wb_worker -p test_ozon_selected_source_commit_guard.py
+  selected-source:
+    if: github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg'
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    concurrency:
+      group: ozon-light-private-source-${{ inputs.store == 'DOM' && 'dom' || 'hz' }}
+      queue: max
+      cancel-in-progress: false
+    env:
+      OZON_STORE: ${{ inputs.store }}
+      OZON_FINANCE_SELECTED_SOURCE_COMMIT: "yes"
+      OZON_SELECTED_COMMIT_STORE: ${{ inputs.store }}
+      OZON_SELECTED_COMMIT_PROBE_RUN: ${{ inputs.prior_probe_run }}
+      OZON_SELECTED_SOURCE_OBSERVED_AT: ${{ inputs.source_observed_at_utc }}
+      OZON_SKU_ACCRUAL_SOURCE_ONLY_COMMIT: "yes"
+      OZON_SKU_ACCRUAL_TWO_DAY_READONLY: "yes"
+      OZON_FINANCE_LATEST_READONLY_PROBE: "no"
+      OZON_LISTING_STOCK_NATIVE_COMMIT: "no"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact selected canary, no bulk/early commit
+        run: python3 wb_worker/ozon_selected_source_commit_guard.py
+      - name: One selected own source collection, signed native plan and source-only atomic readback
+        env:
+          OZON_SKU_ACCRUAL_PROBE_ARMED: "yes"
+          OZON_DOM_CLIENT_ID: ${{ inputs.store == 'DOM' && secrets.OZON_SELLER_DOM_CLIENT_ID || '' }}
+          OZON_DOM_API_KEY: ${{ inputs.store == 'DOM' && secrets.OZON_SELLER_DOM_API_KEY || '' }}
+          OZON_HOZYAYUSHKA_CLIENT_ID: ${{ inputs.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_CLIENT_ID || '' }}
+          OZON_HOZYAYUSHKA_API_KEY: ${{ inputs.store == 'HOZYAYUSHKA' && secrets.OZON_SELLER_HOZYAYUSHKA_API_KEY || '' }}
+          GOOGLE_BRIDGE_KEY: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+        run: python3 wb_worker/ozon_sku_accrual_private_probe.py
