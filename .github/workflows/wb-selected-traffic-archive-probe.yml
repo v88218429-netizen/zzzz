@@ -1,0 +1,54 @@
+name: WB selected archived traffic coverage (read-only)
+on:
+  pull_request:
+    paths:
+      - "wb_worker/wb_selected_traffic_archive_probe.py"
+      - "wb_worker/test_wb_selected_traffic_archive_probe.py"
+      - ".github/workflows/wb-selected-traffic-archive-probe.yml"
+  workflow_dispatch:
+    inputs:
+      store:
+        description: "Exact seller; only dates 28–30 December"
+        required: true
+        type: choice
+        options: [air_wb, hozyayushka_wb]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s wb_worker -p test_wb_selected_traffic_archive_probe.py
+  selected-read:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg'
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: traffic-state
+          path: .wb-encrypted-archive
+          persist-credentials: false
+      - name: Read exact selected source from existing encrypted archive
+        env:
+          STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          SELECTED_STORE: ${{ inputs.store }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          runtime="$(mktemp -d "$RUNNER_TEMP/wb-selected-traffic-XXXXXX")"
+          trap 'rm -rf -- "$runtime"' EXIT
+          test -n "$STATE_SECRET"
+          case "$SELECTED_STORE" in air_wb|hozyayushka_wb) ;; *) exit 1 ;; esac
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_SECRET \
+            -in .wb-encrypted-archive/state/traffic.tar.gz.enc -out "$runtime/traffic.tar.gz"
+          unset STATE_SECRET
+          python3 wb_worker/wb_selected_traffic_archive_probe.py "$runtime/traffic.tar.gz" "$SELECTED_STORE"
