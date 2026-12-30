@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "wb_worker"))
 from wb_daily_private_trigger import (
-    ARCHIVE, COLLECT, PUBLISH, WORKFLOW, Denied, approved_window, verify_status,
+    ARCHIVE, COLLECT, PUBLISH, TERMINAL, WORKFLOW, Denied, approved_window, verify_status,
 )
 
 REPO = "owner/repo"
@@ -57,6 +57,58 @@ class ProducerGuardTest(unittest.TestCase):
         e, j, s = sample("failure")
         a, b = approved_window(e, j, REPO)
         verify_status(s, a, b, now=NOW)
+
+    def terminal_sample(self):
+        e, j, s = sample("failure")
+        steps = j["jobs"][0]["steps"]
+        steps[2]["conclusion"] = "success"
+        steps.append(step(TERMINAL, "failure", "2026-12-25T07:26:01Z",
+                          "2026-12-25T07:26:02Z"))
+        return e, j, s
+
+    def test_exact_terminal_publication_failure_allows_archive_verification(self):
+        e, j, s = self.terminal_sample()
+        a, b = approved_window(e, j, REPO)
+        verify_status(s, a, b, now=NOW)
+
+    def test_terminal_failure_does_not_allow_incomplete_private_store(self):
+        e, j, s = self.terminal_sample()
+        s["shops"]["aa"]["ok"] = False
+        a, b = approved_window(e, j, REPO)
+        with self.assertRaises(Denied):
+            verify_status(s, a, b, now=NOW)
+
+    def test_terminal_duplicate_denied(self):
+        e, j, s = self.terminal_sample()
+        steps = j["jobs"][0]["steps"]
+        steps.append(copy.deepcopy(steps[-1]))
+        with self.assertRaises(Denied):
+            approved_window(e, j, REPO)
+
+    def test_terminal_with_unrelated_failure_denied(self):
+        e, j, s = self.terminal_sample()
+        j["jobs"][0]["steps"].append(step("Unrelated failure", "failure",
+            "2026-12-25T07:26:03Z", "2026-12-25T07:26:04Z"))
+        with self.assertRaises(Denied):
+            approved_window(e, j, REPO)
+
+    def test_terminal_not_completed_denied(self):
+        e, j, s = self.terminal_sample()
+        j["jobs"][0]["steps"][-1]["status"] = "in_progress"
+        with self.assertRaises(Denied):
+            approved_window(e, j, REPO)
+
+    def test_terminal_bad_timing_denied(self):
+        e, j, s = self.terminal_sample()
+        j["jobs"][0]["steps"][-1]["started_at"] = "2026-12-25T07:25:00Z"
+        with self.assertRaises(Denied):
+            approved_window(e, j, REPO)
+
+    def test_terminal_archive_failure_denied(self):
+        e, j, s = self.terminal_sample()
+        j["jobs"][0]["steps"][1]["conclusion"] = "failure"
+        with self.assertRaises(Denied):
+            approved_window(e, j, REPO)
 
     def test_collect_failure_denied(self):
         self.assert_denied(lambda e, j, s: j["jobs"][0]["steps"][0].update(conclusion="failure"))

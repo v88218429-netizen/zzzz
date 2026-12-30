@@ -17,6 +17,7 @@ WORKFLOW = ".github/workflows/wb-traffic-github-sync.yml"
 COLLECT = "Collect advertising and funnel facts from WB"
 ARCHIVE = "Validate and save encrypted GitHub traffic history"
 PUBLISH = "Publish verified daily traffic to WB summary books"
+TERMINAL = "Fail incomplete per-cabinet publication after scoped refresh"
 ALIASES = {"aa", "yv", "ap"}
 MOS = ZoneInfo("Europe/Moscow")
 
@@ -77,8 +78,29 @@ def approved_window(event, jobs_payload, repository):
         need(s.get("status") == "completed" and s.get("conclusion") == "success",
              "COLLECTION_OR_ARCHIVE_NOT_VERIFIED")
     p = selected[PUBLISH]
-    need(p.get("status") == "completed" and p.get("conclusion") == w["conclusion"],
+    need(p.get("status") == "completed", "UNRELATED_PRODUCER_FAILURE")
+    need(all(s.get("status") == "completed" and
+             s.get("conclusion") in {"success", "skipped", "failure"} for s in steps),
          "UNRELATED_PRODUCER_FAILURE")
+    failures = [s for s in steps if s.get("conclusion") == "failure"]
+    if w["conclusion"] == "success":
+        need(p.get("conclusion") == "success" and not failures,
+             "UNRELATED_PRODUCER_FAILURE")
+    elif p.get("conclusion") == "failure":
+        # Legacy producer: summary publication itself was the only failure.
+        need(failures == [p], "UNRELATED_PRODUCER_FAILURE")
+    else:
+        # The producer now reports incomplete cabinet publication in a separate
+        # terminal step. This only permits verification of the private archive;
+        # it does not assert that any business-sheet publication succeeded.
+        terminal = [s for s in steps if s.get("name") == TERMINAL]
+        need(p.get("conclusion") == "success" and len(terminal) == 1 and
+             terminal[0].get("status") == "completed" and
+             failures == terminal, "UNRELATED_PRODUCER_FAILURE")
+        t = terminal[0]
+        need(steps.index(p) < steps.index(t) and
+             stamp(p.get("completed_at")) <= stamp(t.get("started_at")) <=
+             stamp(t.get("completed_at")), "BAD_STEP_WINDOW")
     c, a = selected[COLLECT], selected[ARCHIVE]
     start, finish = stamp(c.get("started_at")), stamp(c.get("completed_at"))
     archive_start, archive_finish = stamp(a.get("started_at")), stamp(a.get("completed_at"))
