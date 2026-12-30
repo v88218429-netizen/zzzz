@@ -24,6 +24,8 @@ WB119_HEADER = ("Дата", "Кабинет", "nmId", "Артикул WB", "На
                 "Каталог цен ожидает SKU", "Воронка вернула SKU",
                 "Свежие показатели", "Есть в РНП", "Покрытие", "Источник")
 WB_METRICS = {"orders_units": 5, "orders_rub": 6, "opens": 7, "carts": 8}
+WB_AUTHORITIES = {"WB_ANALYTICS_PRODUCTS_PERIOD_V1":"WB119_121",
+                  "WB_ANALYTICS_PRODUCTS_HISTORY_V3_ARCHIVE":"WB119_121_ARCHIVE_V3"}
 COLLAR_HEADER = ("date_nm", "date_msk", "nmId", "fbs_new_waiting",
                  "fbs_not_shipped_waiting", "feedback_rating", "five_star_total",
                  "four_star_total", "three_star_total", "two_star_total",
@@ -174,8 +176,11 @@ def wb119_receipts(alias: str, day: date, hour: int, raw_header: Sequence[Any],
                    raw_rows: Iterable[Sequence[Any]], projection_header: Sequence[Any],
                    projection_rows: Iterable[Sequence[Any]], native: Iterable[NativeCell],
                    bindings: Mapping[CellKey,str], owner_failure: str = "",
-                   source_book_ref: str = "", expected_book_ref: str = "") -> Batch:
+                   source_book_ref: str = "", expected_book_ref: str = "",
+                   expected_source_authority: str = "WB_ANALYTICS_PRODUCTS_PERIOD_V1") -> Batch:
     issues: list[str] = []
+    if expected_source_authority not in WB_AUTHORITIES:
+        return Batch(alias,day,hour,(),("WB_SOURCE_AUTHORITY_UNVERIFIED",))
     if not expected_book_ref or source_book_ref != expected_book_ref:
         return Batch(alias,day,hour,(),("WB_SOURCE_WORKBOOK_UNVERIFIED",))
     if alias not in WB or hour not in SLOT_HOURS or tuple(raw_header) != WB119_HEADER or tuple(projection_header) != WB119_HEADER:
@@ -190,7 +195,7 @@ def wb119_receipts(alias: str, day: date, hour: int, raw_header: Sequence[Any],
                 if row[1] != alias:
                     issues.append("FOREIGN_WB_SOURCE_CABINET")
                     continue
-                if row[16] != "WB_ANALYTICS_PRODUCTS_PERIOD_V1":
+                if row[16] != expected_source_authority:
                     issues.append("WB_SOURCE_AUTHORITY_MISMATCH")
                     continue
                 if sku in result:
@@ -219,7 +224,7 @@ def wb119_receipts(alias: str, day: date, hour: int, raw_header: Sequence[Any],
             source_key = wb_row_source_key(alias, day, row)
             for metric, col in WB_METRICS.items():
                 key = CellKey(alias, sku, metric, "day", day)
-                out.append(_receipt(key,"WB119_121",day,hour,observed,source_key,row[col],
+                out.append(_receipt(key,WB_AUTHORITIES[expected_source_authority],day,hour,observed,source_key,row[col],
                                     fresh and exact_proj and _numeric(row[col]),targets.get(key),owner_failure))
         except (TypeError, ValueError, OverflowError):
             issues.append("WB_OBSERVATION_INVALID")
@@ -456,7 +461,7 @@ def wb_native_formula_cell(alias: str, day: date, metric: str,
                            independently_bound_target: str,
                            visible_day: Any, spreadsheet_timezone: str, visible_formula: str,
                            visible_effective_value: Any, readback_at: datetime,
-                           receipt_id: str) -> NativeCell:
+                           receipt_id: str, expected_source_authority: str = "WB_ANALYTICS_PRODUCTS_PERIOD_V1") -> NativeCell:
     """Bind exact raw119/121 and native effective cell, not a workflow log.
 
     row_metadata is native F:I. visible_day is the native M2 current-slice label;
@@ -477,7 +482,7 @@ def wb_native_formula_cell(alias: str, day: date, metric: str,
         _date(raw_row[0])!=day or visible_day!="Текущий срез" or spreadsheet_timezone!="Etc/GMT" or
         not isinstance(readback_at,datetime) or readback_at.tzinfo is None or readback_at.astimezone(MSK).date()!=day or
         _sku(row_metadata[0])!=_sku(raw_row[2]) or row_metadata[1]!=raw_row[3] or
-        row_metadata[2]!=raw_row[4] or raw_row[16]!="WB_ANALYTICS_PRODUCTS_PERIOD_V1" or
+        row_metadata[2]!=raw_row[4] or expected_source_authority not in WB_AUTHORITIES or raw_row[16]!=expected_source_authority or
         raw_row[13] is not True):
         raise ValueError("WB_NATIVE_SOURCE_OR_ROW_MISMATCH")
     if visible_formula!=wb_current_formula(alias,row_number,col):
