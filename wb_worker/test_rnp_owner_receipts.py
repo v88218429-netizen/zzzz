@@ -17,13 +17,13 @@ def at(hour,minute=0,second=0):
 def wb_row(alias="aa",sku=123,obs=at(16,6,58),check=at(16,6,58),fresh=True):
     # Synthetic values, actual 30-Dec AA commit-observation timestamp.
     return [DAY.isoformat(),alias,sku,"seller","name",0,0,1,0,obs,check,
-            True,True,fresh,True,"OBSERVED","official"]
+            True,True,fresh,True,"OBSERVED","WB_ANALYTICS_PRODUCTS_PERIOD_V1"]
 
 
 def wb_native(alias,row,read=at(16,10),target_prefix="own-rnp"):
     key=wb_row_source_key(alias,DAY,row)
     cells=[NativeCell(CellKey(alias,str(row[2]),m,"day",DAY),target_prefix+"|01_Дни|"+m,
-                      row[col],read,True,key,"native-proof") for m,col in WB_METRICS.items()]
+                      row[col],read,True,key,"native-proof","wb-book-"+alias) for m,col in WB_METRICS.items()]
     return cells,{c.key:c.target_ref for c in cells}
 
 
@@ -32,7 +32,7 @@ def wb_batch(alias,row,projection=None,native=None,bindings=None,owner_failure="
         native,bindings=wb_native(alias,row)
     return wb119_receipts(alias,DAY,hour,WB119_HEADER, raw if raw is not None else [row],
                            WB119_HEADER, [row] if projection is None else projection,
-                           native,bindings or {},owner_failure)
+                           native,bindings or {},owner_failure,source_book_ref="wb-book-"+alias,expected_book_ref="wb-book-"+alias)
 
 
 def collar_row(coverage=False):
@@ -86,6 +86,13 @@ class OwnerAdapterTests(unittest.TestCase):
         self.assertIn("DUPLICATE_WB_DATE_CABINET_SKU",b.issues)
         self.assertIn("FOREIGN_WB_SOURCE_CABINET",b.issues)
 
+    def test_wb_source_q_must_match_native_authority(self):
+        row=wb_row()
+        row[16]="OTHER_SOURCE"
+        b=wb_batch("aa",row)
+        self.assertIn("WB_SOURCE_AUTHORITY_MISMATCH",b.issues)
+        self.assertFalse(b.receipts)
+
     def test_missing_or_changed_121_never_uses_119_alone(self):
         row=wb_row()
         changed=list(row);changed[5]=2
@@ -110,6 +117,15 @@ class OwnerAdapterTests(unittest.TestCase):
         self.assertIn("FOREIGN_NATIVE_CABINET",r.issues)
         self.assertIn("DUPLICATE_NATIVE_KEY_OR_TARGET",r.issues)
 
+    def test_foreign_source_or_native_workbook(self):
+        row=wb_row()
+        cells,b=wb_native("aa",row)
+        out=wb119_receipts("aa",DAY,15,WB119_HEADER,[row],WB119_HEADER,[row],cells,b,
+                           source_book_ref="ap-book",expected_book_ref="aa-book")
+        self.assertIn("WB_SOURCE_WORKBOOK_UNVERIFIED",out.issues)
+        out=wb_batch("aa",row,native=[replace(cells[0],workbook_ref="other")],bindings=b)
+        self.assertIn("FOREIGN_OR_UNVERIFIED_NATIVE_WORKBOOK",out.issues)
+
     def test_target_binding_and_wrong_source_key(self):
         row=wb_row()
         cells,b=wb_native("aa",row)
@@ -129,8 +145,8 @@ class OwnerAdapterTests(unittest.TestCase):
         row=collar_row()
         key=CellKey("collar","123","ad_direct_spend_observed","day",DAY)
         c=NativeCell(key,"own|direct",0,at(15,40),True,
-                     collar_row_source_key(DAY,row,key.metric),"native")
-        b=collar_receipts(DAY,15,COLLAR_HEADER,[row],[c],{key:c.target_ref})
+                     collar_row_source_key(DAY,row,key.metric),"native","collar-book")
+        b=collar_receipts(DAY,15,COLLAR_HEADER,[row],[c],{key:c.target_ref},source_book_ref="collar-book",expected_book_ref="collar-book")
         d={r.key.metric:r for r in b.receipts}
         self.assertTrue(d["ad_direct_spend_observed"].source_complete)
         self.assertFalse(d["ad_orders_rub_full"].source_complete)
@@ -139,7 +155,7 @@ class OwnerAdapterTests(unittest.TestCase):
     def test_collar_separate_metric_stamps(self):
         row=collar_row()
         row[11]=at(14);row[12]=at(15,10)
-        d={r.key.metric:r.source_at for r in collar_receipts(DAY,15,COLLAR_HEADER,[row],[],{}).receipts}
+        d={r.key.metric:r.source_at for r in collar_receipts(DAY,15,COLLAR_HEADER,[row],[],{},source_book_ref="collar-book",expected_book_ref="collar-book").receipts}
         self.assertEqual(d["fbs_new_waiting"],at(14))
         self.assertEqual(d["rating"],at(15,10))
         self.assertEqual(d["ad_direct_spend_observed"],at(15,35,32))
@@ -147,7 +163,7 @@ class OwnerAdapterTests(unittest.TestCase):
     def test_collar_invalid_key_or_duplicate(self):
         row=collar_row()
         bad=list(row);bad[0]="different"
-        b=collar_receipts(DAY,15,COLLAR_HEADER,[row,row,bad],[],{})
+        b=collar_receipts(DAY,15,COLLAR_HEADER,[row,row,bad],[],{},source_book_ref="collar-book",expected_book_ref="collar-book")
         self.assertIn("DUPLICATE_COLLAR_DATE_SKU",b.issues)
         self.assertIn("COLLAR_SOURCE_ROW_INVALID",b.issues)
 
@@ -157,9 +173,9 @@ class OwnerAdapterTests(unittest.TestCase):
         key=CellKey(alias,"123","orders_units","day",DAY)
         source=[OzonSourceCell(key,0,True)] if cells is None else cells
         n=NativeCell(key,"own|day|I",0,at(14,32),True,
-                     ozon_cell_source_key(r["source_key"],key),"atomic-native")
+                     ozon_cell_source_key(r["source_key"],key),"atomic-native","ozon-book-"+alias)
         return ozon_current_receipts(alias,DAY,12,at(14,31),rec,r["source_key"],
-                                     r["current_source_sha256"],source,[n],{key:n.target_ref},request_mode=request_mode)
+                                     r["current_source_sha256"],source,[n],{key:n.target_ref},request_mode=request_mode, expected_book_ref="ozon-book-"+alias)
 
     def test_ozon_hz_atomic_current_day_receipt_only(self):
         b=self.ozon_batch()
