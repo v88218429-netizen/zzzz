@@ -85,7 +85,7 @@ def main():
         print("OZON_LATEST_OWNER_READONLY_PROBE="+json.dumps({"store":store,"cabinet":result["cabinet"],"latest_by_date":True,"native_writes":0,"new_tabs":result.get("new_tabs"),"idempotent":result.get("idempotent"),"days":result["day_rows"],"sku_day_rows":result["sku_day_rows"],"fee_rows":result["fee_rows"]},sort_keys=True),flush=True)
     print("OZON_SKU_ACCRUAL_PRIVATE_PROBE="+json.dumps({"store":store,"scope_verified":True,"days":result["day_rows"],"sku_day_rows":result["sku_day_rows"],"fee_rows":result["fee_rows"],"source_only_sku_day_rows":result.get("source_only_sku_day_rows"),"native_writes":0},sort_keys=True),flush=True)
     if source_commit:
-        from ozon_selected_source_commit_guard import plan_guard
+        from ozon_selected_source_commit_guard import plan_guard, public_day_receipt
         state=plan_guard(result,expected_tabs)
         if state=="ALREADY_VERIFIED":
             print("OZON_FINANCE_SOURCE_ALREADY_VERIFIED=store="+store+";from="+a[2]+";to="+a[3]+";native_writes=0;readback=true",flush=True)
@@ -115,8 +115,7 @@ def main():
             proof.require(exact(receipt) and receipt.get("probe") is True and receipt.get("idempotent") is True and receipt.get("existing_readback_verified") is True and receipt.get("native_writes")==0,"COMMIT_RECEIPT_REQUIRED")
             committed=receipt
         for report in daily:
-            amounts=report["amounts"]
-            print("OZON_FINANCE_SOURCE_DAY_RECONCILED="+json.dumps({"store":store,"date":report["date"],"source_rows":report["source_rows"]["source_rows"],"sku_rows":len(report["sku_rows"]),"store_accrual":amounts.get("store_top","0"),"posting_attributed":amounts.get("POSTING_attributed","0"),"item_attributed":amounts.get("ITEM_attributed","0"),"non_item_unallocated":amounts.get("NON_ITEM_unallocated","0"),"other_unallocated":amounts.get("OTHER_unallocated","0"),"posting_unallocated":amounts.get("POSTING_unallocated","0"),"item_unallocated":amounts.get("ITEM_unallocated","0"),"source_readback":True,"profit_claimed":False,"retained_buyout_claimed":False},sort_keys=True),flush=True)
+            print("OZON_FINANCE_SOURCE_DAY_RECONCILED="+json.dumps(public_day_receipt(store,report),sort_keys=True),flush=True)
         print("OZON_FINANCE_SOURCE_COMMIT_VERIFIED="+json.dumps({"store":store,"source_digest":payload["source_digest"],"from":a[2],"to":a[3],"day_rows":len(a[5]),"sku_day_rows":len(a[6]),"fee_rows":len(a[7]),"source_only_sku_day_rows":committed.get("source_only_sku_day_rows"),"native_writes":committed.get("native_writes"),"idempotent":committed.get("idempotent"),"source_only":True,"readback":True,"profit_claimed":False,"retained_buyout_claimed":False},sort_keys=True),flush=True)
 
 if __name__=="__main__":
