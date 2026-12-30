@@ -6,6 +6,8 @@ on:
       - '.github/workflows/sanych-wb-order-date-cohort.yml'
       - 'wb_worker/sanych_order_cohort_publish.py'
       - 'wb_worker/test_sanych_order_cohort_publish.py'
+      - 'wb_worker/sanych_order_cohort_merge.cjs'
+      - 'wb_worker/test_sanych_order_cohort_merge.cjs'
   workflow_dispatch:
     inputs:
       resume_only:
@@ -27,6 +29,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Offline completed order-date cohort denominator tests
+        run: node --test wb_worker/test_sanych_order_cohort_merge.cjs
       - name: Offline publisher timeout and retry-contract tests
         run: python3 -m unittest discover -s wb_worker -p test_sanych_order_cohort_publish.py -v
   publish:
