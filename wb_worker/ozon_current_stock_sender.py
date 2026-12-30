@@ -70,7 +70,15 @@ def run():
     except RuntimeError as ex:
         if str(ex) not in {"OWN_FIN_SHAPE_STOCK_BRIDGE_NETWORK","OWN_FIN_SHAPE_STOCK_BRIDGE_HTTP_408","OWN_FIN_SHAPE_STOCK_BRIDGE_HTTP_425","OWN_FIN_SHAPE_STOCK_BRIDGE_HTTP_429","OWN_FIN_SHAPE_STOCK_BRIDGE_HTTP_500","OWN_FIN_SHAPE_STOCK_BRIDGE_HTTP_502","OWN_FIN_SHAPE_STOCK_BRIDGE_HTTP_503","OWN_FIN_SHAPE_STOCK_BRIDGE_HTTP_504"}:raise
     if not(exact(committed,b) and committed.get("probe") is False and committed.get("readback") is True and isinstance(committed.get("native_writes"),int)):
-        if isinstance(committed,dict) and committed.get("ok") is False and "OZST_COMMIT_READBACK" not in str(committed.get("error","")):reject(committed)
+        # A generic error can occur after actual native mutation. HZ 29.12
+        # proved exactly that (368 matching rows); do not infer failed write.
+        # Only sanitized error classes; never raw provider response.
+        reason="AMBIGUOUS_RESPONSE"
+        if isinstance(committed,dict):
+            m=re.search(r"\b(OZST_[A-Z0-9_]{1,60}|OZON_SUMMARY_WRITER_[A-Z0-9_]{1,60}|UNKNOWN_ACTION|UNAUTHORIZED)\b",str(committed.get("error","")))
+            reason=m.group(1) if m else "REJECTED_OR_INVALID"
+        if reason in {"UNAUTHORIZED","UNKNOWN_ACTION","OZST_AUTH","OZST_CABINET","OZST_TARGET"}:reject(committed)
+        print("OZON_LISTING_STOCK_COMMIT_RECEIPT_CHECK=store="+store+";reason="+reason+";write_replayed=false",flush=True)
         receipt=send(b)  # only read-only verification, never replay a commit
         proof.require(exact(receipt,b) and receipt.get("probe") is True and receipt.get("idempotent") is True and receipt.get("existing_readback_verified") is True and receipt.get("native_writes")==0,"STOCK_COMMIT_RECEIPT")
         committed=receipt
