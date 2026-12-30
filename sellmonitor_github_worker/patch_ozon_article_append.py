@@ -123,7 +123,30 @@ def patch_worker_text(source):
         source = replace_once(source, "if(!sameView&&!appendOnly){", "if(!sameView&&!appendOnly&&!replaceOpenPeriod){", "OZON_ARTICLE_OPEN_PERIOD_FULL_REBUILD")
         source = source.replace("function sellmonitorGithubPublishOzonSummaryOrdersUnlocked_(", "/* " + ozon_tail_marker + " */\nfunction sellmonitorGithubPublishOzonSummaryOrdersUnlocked_(", 1)
     wb_marker = "WB_INNER_RANGE_FILTER_V1"
-    if wb_marker not in source:
+    modern_summary = "var summaryMatch=phase.match(/^summary_(day|week|month)_" in source
+    if modern_summary and wb_marker not in source:
+        modern_build = "var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),summaryMatch?summaryMatch[1]:!!(dayMonthMatch||dayRangeMatch));"
+        modern_required = [
+            "if(summaryMatch&&onlyStore!=='sanych_wb')throw new Error('WB_INNER_SUMMARY_PHASE_SANYCH_ONLY:'+phase);",
+            "allRows=allRows.filter(function(r){var d=sellmonitorGithubWbInnerDateKey_(r[summaryDateIx],Session.getScriptTimeZone());return d>=summaryPeriodStart&&d<=summaryPeriodEnd;});",
+            "var periodRangeStart=weekRangeMatch?weekRangeStart:dayRangeStart;",
+            "var periodRangeEnd=weekRangeMatch?weekRangeEnd:dayRangeEnd;",
+            "sellmonitorGithubWbInnerWriteJournal_(ss,cfg,res,built,sourceIds,phase);",
+        ]
+        for anchor in modern_required:
+            if source.count(anchor)!=1:
+                raise SystemExit("WB modern range contract mismatch: "+anchor[:100])
+        modern_replacement = """/* WB_INNER_RANGE_FILTER_V1 */
+      var buildRows=allRows;
+      if(!summaryMatch&&(dayRangeMatch||weekRangeMatch)){
+        var sourceDayIx=headers.indexOf('period_from');
+        if(sourceDayIx<0)throw new Error('WB_INNER_FACTS_SCHEMA_MISMATCH');
+        buildRows=allRows.filter(function(row){var d=sellmonitorGithubWbInnerDateKey_(row[sourceDayIx],Session.getScriptTimeZone());return d&&d>=periodRangeStart&&d<=periodRangeEnd;});
+      }
+      var buildGrain=summaryMatch?summaryMatch[1]:((dayMonthMatch||dayRangeMatch)?'day':(weekRangeMatch||phase==='rnp_week'?'week':phase==='rnp_month'?'month':''));
+      var built=sellmonitorGithubWbInnerBuildRows_(buildRows,headers,shop,Session.getScriptTimeZone(),buildGrain);"""
+        source=replace_once(source,modern_build,modern_replacement,"WB_INNER_MODERN_RANGE_FILTER")
+    elif not modern_summary and wb_marker not in source:
         wb_anchor = "var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),summaryGrainMatch?summaryGrainMatch[1]:!!(dayMonthMatch||dayRangeMatch));"
         if wb_anchor not in source:
             wb_anchor = "var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),!!(dayMonthMatch||dayRangeMatch));"
@@ -143,10 +166,10 @@ def patch_worker_text(source):
         source = source.replace("function sellmonitorGithubPublishWbInnerPeriodsUnlocked_(", "/* " + wb_marker + " */\nfunction sellmonitorGithubPublishWbInnerPeriodsUnlocked_(", 1)
     stale_grain = "var onlyGrain=(dayMonthMatch||dayRangeMatch)?'day':(phase==='rnp_week'?'week':phase==='rnp_month'?'month':'');"
     fixed_grain = "var onlyGrain=summaryGrainMatch?summaryGrainMatch[1]:((dayMonthMatch||dayRangeMatch)?'day':(phase==='rnp_week'?'week':phase==='rnp_month'?'month':''));"
-    if stale_grain in source:
+    if not modern_summary and stale_grain in source:
         source = replace_once(source, stale_grain, fixed_grain, "WB_INNER_SUMMARY_GRAIN_FILTER")
     week_upsert_marker = "WB_INNER_TARGETED_WEEK_UPSERT_V1"
-    if week_upsert_marker not in source:
+    if not modern_summary and week_upsert_marker not in source:
         week_call = "res.week=sellmonitorGithubWbInnerUpsert_(ss,week,head,summaryWeekRows,cfg.name);"
         if week_call in source:
             targeted_call = "res.week=targetWeekStart?sellmonitorGithubWbInnerUpsertWeekApi_(cfg.id,head,summaryWeekRows,cfg.name,targetWeekStart):sellmonitorGithubWbInnerUpsert_(ss,week,head,summaryWeekRows,cfg.name);"
