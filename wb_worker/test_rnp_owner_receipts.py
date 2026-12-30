@@ -125,6 +125,18 @@ class OwnerAdapterTests(unittest.TestCase):
         self.assertIn("DUPLICATE_WB_DATE_CABINET_SKU",b.issues)
         self.assertIn("FOREIGN_WB_SOURCE_CABINET",b.issues)
 
+    def test_archive_v3_is_distinct_authority_never_current_period_v1(self):
+        row=wb_row("ap",obs=at(13,10,4),check=at(13,10,4))
+        row[16]="WB_ANALYTICS_PRODUCTS_HISTORY_V3_ARCHIVE"
+        b=wb_batch("ap",row)
+        self.assertIn("WB_SOURCE_AUTHORITY_MISMATCH",b.issues)
+        b=wb119_receipts("ap",DAY,15,WB119_HEADER,[row],WB119_HEADER,[row],[],{},
+                         "WB_WATCHDOG_INTERNAL",source_book_ref="ap-book",expected_book_ref="ap-book",
+                         expected_source_authority="WB_ANALYTICS_PRODUCTS_HISTORY_V3_ARCHIVE")
+        self.assertEqual({r.source_family for r in b.receipts},{"WB119_121_ARCHIVE_V3"})
+        self.assertEqual(b.receipts[0].source_at,at(13,10,4))
+        self.assertFalse(any(r.native_readback for r in b.receipts))
+
     def test_wb_source_q_must_match_native_authority(self):
         row=wb_row()
         row[16]="OTHER_SOURCE"
