@@ -59,6 +59,7 @@ class NativeCell:
     # or the official atomic native receipt. It is not a caller-supplied guess.
     source_key: str
     receipt_id: str
+    workbook_ref: str = ""
 
 
 @dataclass(frozen=True)
@@ -134,13 +135,15 @@ def collar_row_source_key(day: date, row: Sequence[Any], metric: str) -> str:
 
 
 def _target_map(cabinet: str, cells: Iterable[NativeCell],
-                bindings: Mapping[CellKey, str]) -> tuple[dict[CellKey,NativeCell], list[str]]:
+                bindings: Mapping[CellKey, str], expected_book_ref: str) -> tuple[dict[CellKey,NativeCell], list[str]]:
     index = {}
     issues = []
     used_refs = set()
     for c in cells:
         if c.key.cabinet != cabinet:
             issues.append("FOREIGN_NATIVE_CABINET")
+        elif not expected_book_ref or c.workbook_ref != expected_book_ref:
+            issues.append("FOREIGN_OR_UNVERIFIED_NATIVE_WORKBOOK")
         elif c.key in index or c.target_ref in used_refs:
             issues.append("DUPLICATE_NATIVE_KEY_OR_TARGET")
         elif not c.target_ref or bindings.get(c.key) != c.target_ref:
@@ -170,8 +173,11 @@ def _receipt(key: CellKey, family: str, day: date, hour: int, stamp: datetime,
 def wb119_receipts(alias: str, day: date, hour: int, raw_header: Sequence[Any],
                    raw_rows: Iterable[Sequence[Any]], projection_header: Sequence[Any],
                    projection_rows: Iterable[Sequence[Any]], native: Iterable[NativeCell],
-                   bindings: Mapping[CellKey,str], owner_failure: str = "") -> Batch:
+                   bindings: Mapping[CellKey,str], owner_failure: str = "",
+                   source_book_ref: str = "", expected_book_ref: str = "") -> Batch:
     issues: list[str] = []
+    if not expected_book_ref or source_book_ref != expected_book_ref:
+        return Batch(alias,day,hour,(),("WB_SOURCE_WORKBOOK_UNVERIFIED",))
     if alias not in WB or hour not in SLOT_HOURS or tuple(raw_header) != WB119_HEADER or tuple(projection_header) != WB119_HEADER:
         return Batch(alias, day, hour, (), ("WB119_SCHEMA_OR_SCOPE",))
     def rows_index(rows: Iterable[Sequence[Any]]) -> dict[str, Sequence[Any]]:
@@ -184,6 +190,9 @@ def wb119_receipts(alias: str, day: date, hour: int, raw_header: Sequence[Any],
                 if row[1] != alias:
                     issues.append("FOREIGN_WB_SOURCE_CABINET")
                     continue
+                if row[16] != "WB_ANALYTICS_PRODUCTS_PERIOD_V1":
+                    issues.append("WB_SOURCE_AUTHORITY_MISMATCH")
+                    continue
                 if sku in result:
                     issues.append("DUPLICATE_WB_DATE_CABINET_SKU")
                     continue
@@ -192,7 +201,7 @@ def wb119_receipts(alias: str, day: date, hour: int, raw_header: Sequence[Any],
                 issues.append("WB_SOURCE_ROW_INVALID")
         return result
     raw, proj = rows_index(raw_rows), rows_index(projection_rows)
-    targets, more = _target_map(alias, native, bindings)
+    targets, more = _target_map(alias, native, bindings, expected_book_ref)
     issues.extend(more)
     out = []
     for sku, row in raw.items():
@@ -223,11 +232,14 @@ def wb119_receipts(alias: str, day: date, hour: int, raw_header: Sequence[Any],
 
 def collar_receipts(day: date, hour: int, header: Sequence[Any],
                     rows: Iterable[Sequence[Any]], native: Iterable[NativeCell],
-                    bindings: Mapping[CellKey,str], owner_failure: str = "") -> Batch:
+                    bindings: Mapping[CellKey,str], owner_failure: str = "",
+                    source_book_ref: str = "", expected_book_ref: str = "") -> Batch:
     alias = "collar"
+    if not expected_book_ref or source_book_ref != expected_book_ref:
+        return Batch(alias,day,hour,(),("COLLAR_SOURCE_WORKBOOK_UNVERIFIED",))
     if hour not in SLOT_HOURS or tuple(header) != COLLAR_HEADER:
         return Batch(alias,day,hour,(),("COLLAR_SCHEMA_OR_SCOPE",))
-    targets, issues = _target_map(alias,native,bindings)
+    targets, issues = _target_map(alias,native,bindings,expected_book_ref)
     seen = set(); out = []
     for row in rows:
         try:
@@ -274,14 +286,15 @@ def ozon_current_receipts(alias: str, day: date, hour: int, source_stamp: dateti
                           independent_current_sha256: str,
                           source_cells: Iterable[OzonSourceCell],
                           native: Iterable[NativeCell],
-                          bindings: Mapping[CellKey,str], request_mode: str = "READBACK_ONLY") -> Batch:
+                          bindings: Mapping[CellKey,str], request_mode: str = "READBACK_ONLY",
+                          expected_book_ref: str = "") -> Batch:
     """Adapter for the existing Ozon atomic current-day order receiver.
 
     The native response proves only its declared current-day orders scope.
     A primary job summary or latest finance READONLY_PROBE is not accepted.
     """
     oid = OZON_ID.get(alias)
-    if oid is None or hour not in SLOT_HOURS:
+    if oid is None or hour not in SLOT_HOURS or not expected_book_ref:
         return Batch(alias,day,hour,(),("OZON_CABINET_OR_SLOT",))
     r = owner_receipt
     source_key = r.get("source_key","")
@@ -308,7 +321,7 @@ def ozon_current_receipts(alias: str, day: date, hour: int, source_stamp: dateti
         any(not isinstance(v,str) or not re.fullmatch(r"[0-9a-f]{64}",v) for v in digests) or
         type(r.get("source_rows")) is not int or r["source_rows"]<=0):
         return Batch(alias,day,hour,(),("OZON_CURRENT_ATOMIC_RECEIPT_UNVERIFIED",))
-    targets, issues = _target_map(alias,native,bindings)
+    targets, issues = _target_map(alias,native,bindings,expected_book_ref)
     seen=set();out=[]
     for src in source_cells:
         key=src.key
