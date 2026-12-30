@@ -1,0 +1,62 @@
+name: WB selected campaign V3 private PROBE and V4 parser review
+on:
+  pull_request:
+    branches: [mainggg]
+    paths:
+      - "wb_worker/selected_v3_private_probe.py"
+      - "wb_worker/test_selected_v3_private_probe.py"
+      - "wb_worker/traffic_v4_candidate.py"
+      - "wb_worker/test_traffic_v4_candidate.py"
+      - ".github/workflows/wb-campaign-v3-selected-private-probe.yml"
+  workflow_dispatch:
+    inputs:
+      store:
+        type: choice
+        required: true
+        options: [ap, aa, yv]
+      source_observed_at_utc:
+        type: string
+        required: true
+        description: Last exact same-cabinet source receipt UTC, at least 15 minutes old
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'wb-campaign-v3-private-probe-production' || format('wb-v3-v4-selected-review-{0}', github.run_id) }}
+  queue: max
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - run: |
+          python -m unittest discover -s wb_worker -p test_selected_v3_private_probe.py
+          python -m unittest discover -s wb_worker -p test_traffic_v4_candidate.py
+  selected-probe:
+    needs: offline
+    if: github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx
+      - name: Own selected cabinet protected receiver PROBE, no native write
+        env:
+          WB_API_TOKEN_AP: ${{ inputs.store == 'ap' && secrets.WB_API_TOKEN_AP || '' }}
+          WB_API_TOKEN_AA: ${{ inputs.store == 'aa' && secrets.WB_API_TOKEN_AA || '' }}
+          WB_API_TOKEN_YV: ${{ inputs.store == 'yv' && secrets.WB_API_TOKEN_YV || '' }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          SELECTED_STORE: ${{ inputs.store }}
+          SOURCE_OBSERVED_AT_UTC: ${{ inputs.source_observed_at_utc }}
+        run: python wb_worker/selected_v3_private_probe.py --store "$SELECTED_STORE" --source-observed-at-utc "$SOURCE_OBSERVED_AT_UTC"
