@@ -170,8 +170,8 @@ class ReceiptAuditTests(unittest.TestCase):
 
     def test_actual_observed_run_scope_cannot_mark_all6_GREEN(self):
         # Actual 30-Dec scheduler evidence (no business row values):
-        # 52730334642 private archive verified AP/AA/YV; no native visible cells.
-        # 52740280979 HZ current-only, DOM skipped, finance/closed not verified.
+        # Private archive verified AP/AA/YV; no native visible cells.
+        # Ozon HZ current-only, DOM skipped, finance/closed not verified.
         # Collar 15:35 current advertising campaign coverage=false.
         # Model only scope/certainty on synthetic cells, never invent values.
         r = self.receipts
