@@ -44,11 +44,11 @@ def ozon_receipt(alias="ozhz"):
     oid={"ozdom":"1","ozhz":"2"}[alias]
     full="a"*64; current="b"*64
     key=f"ozon-current-v1|cabinet={oid}|parent_sha256={full}|day={DAY.isoformat()}|scope_sha256={current}"
-    return dict(action="ozon_current_atomic_orders_receipt",mode="READBACK_ONLY",cabinet=oid,
+    return dict(ok=True,action="ozon_current_atomic_orders_receipt",mode="READBACK_ONLY",cabinet=oid,
                 day=DAY.isoformat(),source_key=key,source_rows=42,full_source_sha256=full,
                 current_source_sha256=current,native_write=False,current_day_readback=True,
                 historical_readback=False,finance_readback=False,receipt_only=True,
-                sku_rows=1,verified_day_rows=1,projection_sha256="c"*64)
+                sku_rows=1,verified_day_rows=2,projection_sha256="c"*64)
 
 
 class OwnerAdapterTests(unittest.TestCase):
@@ -151,7 +151,7 @@ class OwnerAdapterTests(unittest.TestCase):
         self.assertIn("DUPLICATE_COLLAR_DATE_SKU",b.issues)
         self.assertIn("COLLAR_SOURCE_ROW_INVALID",b.issues)
 
-    def ozon_batch(self,alias="ozhz",rec=None,cells=None):
+    def ozon_batch(self,alias="ozhz",rec=None,cells=None,request_mode="READBACK_ONLY"):
         r=ozon_receipt(alias)
         if rec is None: rec=r
         key=CellKey(alias,"123","orders_units","day",DAY)
@@ -159,7 +159,7 @@ class OwnerAdapterTests(unittest.TestCase):
         n=NativeCell(key,"own|day|I",0,at(14,32),True,
                      ozon_cell_source_key(r["source_key"],key),"atomic-native")
         return ozon_current_receipts(alias,DAY,12,at(14,31),rec,r["source_key"],
-                                     r["current_source_sha256"],source,[n],{key:n.target_ref})
+                                     r["current_source_sha256"],source,[n],{key:n.target_ref},request_mode=request_mode)
 
     def test_ozon_hz_atomic_current_day_receipt_only(self):
         b=self.ozon_batch()
@@ -168,6 +168,17 @@ class OwnerAdapterTests(unittest.TestCase):
         self.assertTrue(b.receipts[0].native_readback)
         self.assertEqual(b.receipts[0].key.metric,"orders_units")
         self.assertEqual(b.receipts[0].visible_value,0)
+
+    def test_primary_ozon_atomic_response_without_projection_hash(self):
+        # Actual v695 primary shape: no response mode or projection hash;
+        # known request was ATOMIC_PILOT. Native readback still independent.
+        r=ozon_receipt()
+        r.update(action="ozon_current_atomic_orders",native_write=True,requests=3,changed_cells=95)
+        for k in ("mode","projection_sha256","receipt_only","verified_day_rows"): del r[k]
+        self.assertFalse(self.ozon_batch(rec=r,request_mode="ATOMIC_PILOT").issues)
+        self.assertTrue(self.ozon_batch(rec=r).issues)
+        r["native_write"]=False;r["current_day_readback"]=False
+        self.assertTrue(self.ozon_batch(rec=r,request_mode="ATOMIC_PILOT").issues)
 
     def test_ozon_dom_skipped_hz_cannot_substitute(self):
         r=ozon_receipt("ozhz")
