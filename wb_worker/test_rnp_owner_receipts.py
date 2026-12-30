@@ -7,7 +7,7 @@ from rnp_owner_receipts import (WB119_HEADER, COLLAR_HEADER, WB_METRICS, NativeC
                                 OzonSourceCell, wb_row_source_key, collar_row_source_key,
                                 ozon_cell_source_key, wb119_receipts, collar_receipts,
                                 ozon_current_receipts, audit_owner_day, OwnerTrigger, check_owner_triggers,
-                                Finance90Key, validate_ap_finance90)
+                                Finance90Key, validate_ap_finance90, wb_current_formula, wb_native_formula_cell)
 
 DAY = date(2026,12,30)
 def at(hour,minute=0,second=0):
@@ -52,6 +52,45 @@ def ozon_receipt(alias="ozhz"):
 
 
 class OwnerAdapterTests(unittest.TestCase):
+    def native_formula_example(self,metric="orders_units",**kw):
+        row=wb_row()
+        number=83 if metric=="orders_units" else 84
+        code="pcs_ordersCount" if metric=="orders_units" else "pcs_ordersSumRub"
+        col="F" if metric=="orders_units" else "G"
+        args=dict(alias="aa",day=DAY,metric=metric,row_number=number,
+                  row_metadata=[123,"seller","name",code],raw_row=row,projection_row=row,
+                  source_book_ref="aa-book",target_book_ref="aa-book",
+                  independently_bound_book_ref="aa-book",target_sheet_id="433547363",
+                  target_a1=f"M{number}",independently_bound_target=f"433547363|M{number}",
+                  visible_day="Текущий срез",spreadsheet_timezone="Etc/GMT",
+                  visible_formula=wb_current_formula("aa",number,col),visible_effective_value=0,
+                  readback_at=at(16,44),receipt_id="native-formula-proof")
+        args.update(kw)
+        return wb_native_formula_cell(**args)
+
+    def test_actual_aa_formula_shape_and_two_metric_cells(self):
+        # Actual canonical formula shape M83; synthetic business row values.
+        expected='=IFERROR(LET(i;MATCH($F83;\'121_WB_Текущий_Подбор\'!$C$2:$C$500;0);d;INDEX(\'121_WB_Текущий_Подбор\'!$A$2:$A$500;i);cab;INDEX(\'121_WB_Текущий_Подбор\'!$B$2:$B$500;i);ok;INDEX(\'121_WB_Текущий_Подбор\'!$N$2:$N$500;i);v;INDEX(\'121_WB_Текущий_Подбор\'!$F$2:$F$500;i);IF(AND(INT(d)=INT(NOW()+3/24);cab="aa";ok=TRUE;ISNUMBER(v);LEN(TO_TEXT(v))>0);v;""));"")'
+        self.assertEqual(wb_current_formula("aa",83,"F"),expected)
+        a=self.native_formula_example();b=self.native_formula_example(metric="orders_rub")
+        self.assertEqual(a.target_ref,"433547363|M83")
+        self.assertEqual(b.target_ref,"433547363|M84")
+        self.assertTrue(a.readback_verified and b.readback_verified)
+
+    def test_native_formula_wrong_authority_or_axis_rejected(self):
+        for kw in (dict(visible_formula=wb_current_formula("ap",83,"F")),
+                   dict(visible_formula=wb_current_formula("aa",83,"G")),
+                   dict(visible_day="29.12.2026"),
+                   dict(spreadsheet_timezone="Europe/Moscow"),
+                   dict(target_a1="N83"),dict(target_book_ref="other"),
+                   dict(row_metadata=[123,"seller","name","pcs_ordersSumRub"]),
+                   dict(visible_effective_value="0 ₽")):
+            with self.assertRaises(ValueError): self.native_formula_example(**kw)
+
+    def test_native_formula_unproven_open_cart_coverage_not_assumed(self):
+        with self.assertRaisesRegex(ValueError,"WB_NATIVE_METRIC_UNVERIFIED"):
+            self.native_formula_example(metric="opens")
+
     def test_existing_wb_raw_header_scope(self):
         row=wb_row()
         b=wb_batch("aa",row)
