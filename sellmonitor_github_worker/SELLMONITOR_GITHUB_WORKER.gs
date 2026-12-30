@@ -7788,55 +7788,127 @@ function sellmonitorGithubWbInnerEnsureSheet_(ss,name,headers){
   return sh;
 }
 
+/* WB_INNER_SANYCH_DAY_LEGACY_SHADOW_V1
+ * Approved invariant: 618 exact A:AP historical duplicates on 21-26 Dec 2026,
+ * with blank AQ/AR; preserve every physical row and all business facts.
+ * Only explicit AO marker and immutable payload fingerprints allow exclusion.
+ * No deletes, guessed keys, automatic relabeling or cross-store filtering. */
+function sellmonitorGithubWbInnerSanychShadowSha_(value){
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,String(value),Utilities.Charset.UTF_8).map(function(b){var v=(b<0?b+256:b).toString(16);return v.length===1?'0'+v:v;}).join('');
+}
+function sellmonitorGithubWbInnerSanychShadowAudit_(rows,headers,tz,incoming){
+  var count=headers.length, expected=618, manifestHash='d9da4c49f22cfa58de3ff5aff0b5192bec54fbad10dda8fe5cc6114c0f5e77d7';
+  if(count!==44||headers[40]!=='Статус источника'||headers[41]!=='Источник'||headers[42]!=='Загружено'||headers[43]!=='Ключ')throw new Error('WB_SANYCH_SHADOW_SCHEMA');
+  function empty(v){return v===''||v==null;}
+  // Dates repeat for every SKU/day. Cache the existing authoritative normalization by typed input.
+  var dayCache=Object.create(null);
+  function dayKey(v){var k=v instanceof Date?'D:'+v.getTime():typeof v+':'+String(v);if(!Object.prototype.hasOwnProperty.call(dayCache,k))dayCache[k]=sellmonitorGithubWbInnerDateKey_(v,tz);return dayCache[k];}
+  function keyOf(r){
+    var date=dayKey(r[1]),end=dayKey(r[2]),nm=String(r[6]||'');
+    if(r[0]!=='ДЕНЬ'||r[5]!=='sanych_wb'||!/^\d+$/.test(nm)||!Number.isSafeInteger(Number(nm))||Number(nm)<=0||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date!==end||Number(r[3])!==1||Number(r[4])!==1)return '';
+    return 'D|'+date+'|sanych_wb|'+String(Number(nm));
+  }
+  var keys=Object.create(null),valid=[],shadow=[],emptyPhysical=0;
+  rows.forEach(function(r,i){
+    var k=String(r[count-1]||''),marker=String(r[40]||''),identity=keyOf(r);
+    if(!k&&r.every(empty)){emptyPhysical++;return;}
+    if(marker==='LEGACY_DUPLICATE_SHADOW'){
+      if(k||!empty(r[42])||!identity||identity.slice(2,12)<'2026-12-21'||identity.slice(2,12)>'2026-12-26'||r[41]!=='SELLMONITOR_INNER_MCP')throw new Error('WB_SANYCH_SHADOW_MARKER_INVALID:row:'+(i+2));
+      var payload=r.slice(0,42).map(function(v,j){if(j===40)return 'FACTUAL_INNER_ANALYTICS';if(j===1||j===2)return dayKey(v);return empty(v)?'':v;});
+      shadow.push({key:identity,payload:payload,row:i+2});return;
+    }
+    if(!identity||!k||k!==identity)throw new Error('WB_SANYCH_SHADOW_REAL_ROW_KEY_INVALID:row:'+(i+2));
+    if(keys[k])throw new Error('WB_SANYCH_SHADOW_CANONICAL_DUPLICATE:row:'+(i+2));
+    keys[k]=true;valid.push({row:i+2,key:k,values:r});
+  });
+  shadow.sort(function(a,b){return a.key.localeCompare(b.key);});
+  if(shadow.length!==expected||shadow.some(function(x,i){return !keys[x.key]||(i>0&&shadow[i-1].key===x.key);})||
+    sellmonitorGithubWbInnerSanychShadowSha_(JSON.stringify(shadow.map(function(x){return [x.key,x.payload];})))!==manifestHash)
+    throw new Error('WB_SANYCH_SHADOW_MANIFEST_MISMATCH:'+shadow.length);
+  var seenIncoming=Object.create(null);
+  (incoming||[]).forEach(function(r,i){var k=String(r[count-1]||'');if(!k||k!==keyOf(r)||seenIncoming[k]||r[40]==='LEGACY_DUPLICATE_SHADOW')throw new Error('WB_SANYCH_SHADOW_INCOMING_INVALID:row:'+(i+1));seenIncoming[k]=true;});
+  return {keyed:valid,shadowCount:shadow.length,emptyPhysical:emptyPhysical};
+}
+function sellmonitorGithubWbInnerSanychDayUpsertV3_(ss,sh,headers,rows,storeName){
+  var keyCol=headers.length,last=sh.getLastRow(),old=last>1?sh.getRange(2,1,last-1,keyCol).getValues():[],map={},duplicates=0;
+  var sanychShadow=storeName==='Саныч'&&sh.getName()==='90_SM_Факт_Дни';
+  var shadowBefore=sanychShadow?sellmonitorGithubWbInnerSanychShadowAudit_(old,headers,ss.getSpreadsheetTimeZone(),rows):null;
+  if(shadowBefore){shadowBefore.keyed.forEach(function(x){map[x.key]=x.row;});}else old.forEach(function(r,i){var k=String(r[keyCol-1]||'');if(!k)return;if(map[k])duplicates++;map[k]=i+2;});
+  if(duplicates)throw new Error('WB_INNER_TARGET_DUPLICATE_KEYS:'+sh.getName()+':'+duplicates);
+  var archive=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.archive,['Время архива','Лист','record_key','Старая строка JSON']);
+  var newRows=[],changedRows=[],archiveRows=[],archived=0,skippedIncomplete=0,verifiedRows=[];
+  /* WB_INNER_DATE_READBACK_V2 */
+  var targetTimeZone=ss.getSpreadsheetTimeZone();
+  var normalizeInnerRow=function(row){return row.map(function(v,i){
+    if(v instanceof Date)return (i===1||i===2)?Utilities.formatDate(v,targetTimeZone,'yyyy-MM-dd'):v.toISOString();
+    return v==null?'':String(v);
+  });};
+  rows.forEach(function(r){
+    var key=String(r[keyCol-1]||''),at=map[key];
+    if(!key)throw new Error('WB_INNER_SOURCE_EMPTY_KEY:'+sh.getName());
+    if(!at){newRows.push(r);verifiedRows.push(r);return;}
+    var prior=old[at-2],priorStatus=String(prior[keyCol-4]||''),nextStatus=String(r[keyCol-4]||'');
+    if(/^FACTUAL/.test(priorStatus)&&!/^FACTUAL/.test(nextStatus)){skippedIncomplete++;verifiedRows.push(prior);return;}
+    var sameData=normalizeInnerRow(prior.slice(0,keyCol-2).concat(prior.slice(keyCol-1))).join('\u001f')===normalizeInnerRow(r.slice(0,keyCol-2).concat(r.slice(keyCol-1))).join('\u001f');
+    if(!sameData){archiveRows.push([new Date(),sh.getName(),key,JSON.stringify(prior)]);changedRows.push({row:at,values:r});verifiedRows.push(r);}
+    else verifiedRows.push(prior);
+  });
+  if(archiveRows.length){
+    var ar=archive.getLastRow()+1;
+    if(ar+archiveRows.length-1>archive.getMaxRows())archive.insertRowsAfter(archive.getMaxRows(),Math.max(100,ar+archiveRows.length-1-archive.getMaxRows()));
+    archive.getRange(ar,1,archiveRows.length,4).setValues(archiveRows);
+    var archiveReadback=archive.getRange(ar,1,archiveRows.length,4).getValues();
+    for(var ai=0;ai<archiveRows.length;ai++){
+      if(String(archiveReadback[ai][1]||'')!==String(archiveRows[ai][1]||'')||
+         String(archiveReadback[ai][2]||'')!==String(archiveRows[ai][2]||'')||
+         String(archiveReadback[ai][3]||'')!==String(archiveRows[ai][3]||''))
+        throw new Error('WB_INNER_ARCHIVE_READBACK_FAILED:'+sh.getName()+':row:'+String(ar+ai));
+    }
+    archived=archiveRows.length;
+  }
+  changedRows.sort(function(a,b){return a.row-b.row;});
+  var i=0;
+  while(i<changedRows.length){var j=i+1;while(j<changedRows.length&&changedRows[j].row===changedRows[j-1].row+1)j++;sh.getRange(changedRows[i].row,1,j-i,keyCol).setValues(changedRows.slice(i,j).map(function(x){return x.values;}));i=j;}
+  if(newRows.length){
+    var atNew=sh.getLastRow()+1;
+    for(var n=0;n<newRows.length;n+=SMC_WB_INNER_SUMMARY_V1.chunk){
+      var part=newRows.slice(n,n+SMC_WB_INNER_SUMMARY_V1.chunk),need=atNew+part.length-1;
+      if(need>sh.getMaxRows())sh.insertRowsAfter(sh.getMaxRows(),Math.max(100,need-sh.getMaxRows()));
+      sh.getRange(atNew,1,part.length,keyCol).setValues(part);atNew+=part.length;
+    }
+  }
+  SpreadsheetApp.flush();
+  var finalLast=sh.getLastRow(),final=finalLast>1?sh.getRange(2,1,finalLast-1,keyCol).getValues():[],seen={},finalMap={},min='',max='';
+  var shadowAfter=sanychShadow?sellmonitorGithubWbInnerSanychShadowAudit_(final,headers,targetTimeZone,[]):null;
+  if(shadowAfter)final=shadowAfter.keyed.map(function(x){return x.values;});
+  final.forEach(function(r){var k=String(r[keyCol-1]||'');if(!k)throw new Error('WB_INNER_TARGET_EMPTY_KEY:'+sh.getName());if(seen[k])throw new Error('WB_INNER_READBACK_DUPLICATE:'+sh.getName());seen[k]=true;finalMap[k]=r;var d=String(r[1]||'');if(!min||d<min)min=d;if(!max||d>max)max=d;});
+  var verified=0;
+  verifiedRows.forEach(function(r){var k=String(r[keyCol-1]||''),rb=finalMap[k];if(!rb)throw new Error('WB_INNER_READBACK_MISSING:'+sh.getName()+':'+k);if(normalizeInnerRow(rb).join('|')!==normalizeInnerRow(r).join('|'))throw new Error('WB_INNER_READBACK_MISMATCH:'+sh.getName()+':'+k);verified++;});
+  if(final.length!==Object.keys(finalMap).length)throw new Error('WB_INNER_READBACK_COUNT_MISMATCH:'+sh.getName());
+  if(final.length>1){
+    var fmts=new Array(keyCol).fill('');fmts[1]='dd.mm.yyyy';fmts[2]='dd.mm.yyyy';
+    headers.forEach(function(h,i){if(/_rub$/.test(String(h)))fmts[i]='#,##0.00';else if(/^(margin|roi|buyout)$/.test(String(h)))fmts[i]='0.0%';else if(/(_qty|_count)$/.test(String(h)))fmts[i]='#,##0.##';});
+    var dirtyRows=changedRows.map(function(x){return x.row;});
+    if(newRows.length)for(var nr=last+1;nr<=last+newRows.length;nr++)dirtyRows.push(nr);
+    dirtyRows.sort(function(a,b){return a-b;});
+    var dirtyRanges=[];
+    for(var dr=0;dr<dirtyRows.length;dr++){var rowNo=dirtyRows[dr];if(!dirtyRanges.length||rowNo>dirtyRanges[dirtyRanges.length-1][0]+dirtyRanges[dirtyRanges.length-1][1])dirtyRanges.push([rowNo,1]);else dirtyRanges[dirtyRanges.length-1][1]=rowNo-dirtyRanges[dirtyRanges.length-1][0]+1;}
+    for(var d=0;d<dirtyRanges.length;d++){
+      var rowStart=dirtyRanges[d][0],rowCount=dirtyRanges[d][1],fmtStart=-1,fmtCurrent='';
+      for(var fi=0;fi<=fmts.length;fi++){var fmt=fi<fmts.length?fmts[fi]:'';if(fmt!==fmtCurrent){if(fmtCurrent)sh.getRange(rowStart,fmtStart+1,rowCount,fi-fmtStart).setNumberFormat(fmtCurrent);fmtCurrent=fmt;fmtStart=fi;}}
+    }
+    if(!sh.getFilter())sh.getRange(1,1,finalLast,keyCol).createFilter();
+  }
+  var digest=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(final),Utilities.Charset.UTF_8).map(function(b){var v=(b<0?b+256:b).toString(16);return v.length===1?'0'+v:v;}).join('');
+  return {sheet:sh.getName(),rows:final.length,new_rows:newRows.length,changed_rows:changedRows.length,archived_rows:archived,skipped_incomplete_rows:skippedIncomplete,min:min,max:max,verified:verified,sha256:digest,legacy_keys_filled:0,legacy_duplicate_rows_archived:0,legacy_duplicate_rows_removed:0,shadow_rows_preserved:shadowAfter?shadowAfter.shadowCount:0,physical_empty_rows_preserved:shadowAfter?shadowAfter.emptyPhysical:0};
+}
 function sellmonitorGithubWbInnerUpsert_(ss,sh,headers,rows,storeName){
+  if(storeName==='Саныч'&&sh.getName()===SMC_WB_INNER_SUMMARY_V1.tabs.day)return sellmonitorGithubWbInnerSanychDayUpsertV3_(ss,sh,headers,rows,storeName);
   var keyCol=headers.length,last=sh.getLastRow(),old=last>1?sh.getRange(2,1,last-1,keyCol).getValues():[],map={},duplicates=0;
   old.forEach(function(r,i){var k=String(r[keyCol-1]||'');if(!k)return;if(map[k])duplicates++;map[k]=i+2;});
   if(duplicates)throw new Error('WB_INNER_TARGET_DUPLICATE_KEYS:'+sh.getName()+':'+duplicates);
   var archive=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.archive,['Время архива','Лист','record_key','Старая строка JSON']);
   var newRows=[],changedRows=[],archiveRows=[],archived=0,skippedIncomplete=0,verifiedRows=[];
-  var legacyDuplicateRows=[],legacyKeyRepairs=[],legacyArchiveSeen={},identitySep=String.fromCharCode(31);
-  var isSanychLegacyDay=storeName==='Саныч'&&sh.getName()===SMC_WB_INNER_SUMMARY_V1.tabs.day;
-  if(isSanychLegacyDay){
-    var legacySeen={};
-    old.forEach(function(r,i){
-      if(String(r[keyCol-1]||''))return;
-      var rowNumber=i+2,grain=String(r[0]||'').trim(),shop=String(r[5]||'').trim(),nm=String(r[6]||'').trim();
-      var period=sellmonitorGithubWbInnerDateKey_(r[1],Session.getScriptTimeZone());
-      if(grain!=='ДЕНЬ'||shop!=='sanych_wb'||!nm||!period)
-        throw new Error('WB_INNER_LEGACY_KEY_UNDERIVABLE:'+sh.getName()+':row:'+rowNumber);
-      var derived=sellmonitorGithubWbInnerRowKey_('D',period,shop,nm);
-      if(legacySeen[derived])throw new Error('WB_INNER_LEGACY_KEY_COLLISION:'+sh.getName()+':rows:'+legacySeen[derived]+','+rowNumber+':'+derived);
-      legacySeen[derived]=rowNumber;
-      var existingAt=map[derived];
-      if(existingAt){
-        var keyed=old[existingAt-2];
-        if(JSON.stringify(r.slice(0,keyCol-2))!==JSON.stringify(keyed.slice(0,keyCol-2)))
-          throw new Error('WB_INNER_LEGACY_DUPLICATE_CONFLICT:'+sh.getName()+':rows:'+rowNumber+','+existingAt+':'+derived);
-        var legacyJson=JSON.stringify(r);
-        legacyDuplicateRows.push({row:rowNumber,existingRow:existingAt,key:derived,values:r,json:legacyJson});
-      }else{
-        map[derived]=rowNumber;
-        r[keyCol-1]=derived;
-        legacyKeyRepairs.push({row:rowNumber,key:derived});
-      }
-    });
-    if(legacyDuplicateRows.length){
-      var archiveLastExisting=archive.getLastRow();
-      if(archiveLastExisting>1){
-        archive.getRange(2,2,archiveLastExisting-1,3).getValues().forEach(function(r){
-          if(String(r[0]||'')!==sh.getName())return;
-          legacyArchiveSeen[String(r[1]||'')+identitySep+String(r[2]||'')]=true;
-        });
-      }
-      legacyDuplicateRows.forEach(function(x){
-        x.archiveIdentity=x.key+identitySep+x.json;
-        if(!legacyArchiveSeen[x.archiveIdentity]){
-          archiveRows.push([new Date(),sh.getName(),x.key,x.json]);
-          legacyArchiveSeen[x.archiveIdentity]=true;
-        }
-      });
-    }
-  }
   rows.forEach(function(r){
     var key=String(r[keyCol-1]||''),at=map[key];
     if(!key)throw new Error('WB_INNER_SOURCE_EMPTY_KEY:'+sh.getName());
@@ -7860,15 +7932,6 @@ function sellmonitorGithubWbInnerUpsert_(ss,sh,headers,rows,storeName){
     }
     archived=archiveRows.length;
   }
-  if(legacyKeyRepairs.length){
-    legacyKeyRepairs.sort(function(a,b){return a.row-b.row;});
-    for(var ki=0;ki<legacyKeyRepairs.length;){
-      var kj=ki+1;
-      while(kj<legacyKeyRepairs.length&&legacyKeyRepairs[kj].row===legacyKeyRepairs[kj-1].row+1)kj++;
-      sh.getRange(legacyKeyRepairs[ki].row,keyCol,kj-ki,1).setValues(legacyKeyRepairs.slice(ki,kj).map(function(x){return [x.key];}));
-      ki=kj;
-    }
-  }
   changedRows.sort(function(a,b){return a.row-b.row;});
   var i=0;
   while(i<changedRows.length){var j=i+1;while(j<changedRows.length&&changedRows[j].row===changedRows[j-1].row+1)j++;sh.getRange(changedRows[i].row,1,j-i,keyCol).setValues(changedRows.slice(i,j).map(function(x){return x.values;}));i=j;}
@@ -7879,17 +7942,6 @@ function sellmonitorGithubWbInnerUpsert_(ss,sh,headers,rows,storeName){
       if(need>sh.getMaxRows())sh.insertRowsAfter(sh.getMaxRows(),Math.max(100,need-sh.getMaxRows()));
       sh.getRange(atNew,1,part.length,keyCol).setValues(part);atNew+=part.length;
     }
-  }
-  if(legacyDuplicateRows.length){
-    legacyDuplicateRows.sort(function(a,b){return a.row-b.row;});
-    var deleteGroups=[];
-    for(var di=0;di<legacyDuplicateRows.length;){
-      var dj=di+1;
-      while(dj<legacyDuplicateRows.length&&legacyDuplicateRows[dj].row===legacyDuplicateRows[dj-1].row+1)dj++;
-      deleteGroups.push({start:legacyDuplicateRows[di].row,count:dj-di});
-      di=dj;
-    }
-    for(var dg=deleteGroups.length-1;dg>=0;dg--)sh.deleteRows(deleteGroups[dg].start,deleteGroups[dg].count);
   }
   SpreadsheetApp.flush();
   var finalLast=sh.getLastRow(),final=finalLast>1?sh.getRange(2,1,finalLast-1,keyCol).getValues():[],seen={},finalMap={},min='',max='';
@@ -7904,7 +7956,7 @@ function sellmonitorGithubWbInnerUpsert_(ss,sh,headers,rows,storeName){
     if(!sh.getFilter())sh.getRange(1,1,finalLast,keyCol).createFilter();
   }
   var digest=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(final),Utilities.Charset.UTF_8).map(function(b){var v=(b<0?b+256:b).toString(16);return v.length===1?'0'+v:v;}).join('');
-  return {sheet:sh.getName(),rows:final.length,new_rows:newRows.length,changed_rows:changedRows.length,archived_rows:archived,skipped_incomplete_rows:skippedIncomplete,legacy_keys_filled:legacyKeyRepairs.length,legacy_duplicate_rows_archived:legacyDuplicateRows.length,legacy_duplicate_rows_removed:legacyDuplicateRows.length,min:min,max:max,verified:verified,sha256:digest};
+  return {sheet:sh.getName(),rows:final.length,new_rows:newRows.length,changed_rows:changedRows.length,archived_rows:archived,skipped_incomplete_rows:skippedIncomplete,legacy_keys_filled:0,legacy_duplicate_rows_archived:0,legacy_duplicate_rows_removed:0,min:min,max:max,verified:verified,sha256:digest};
 }
 function sellmonitorGithubWbInnerWriteJournal_(ss,cfg,res,built,sourceIds,phase){
   var log=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.log,['Время запуска','Магазин','Источник частей','Строк фактов','Период с','Период по','Дней точных','Дней предварительных','Строк день/неделя/месяц','Новых','Изменённых','Архивировано','SHA-256']);
@@ -10638,10 +10690,13 @@ function wbCurrentOpsClaim_(alias) {
   // Unrelated finance/FBS shared ScriptLock remains untouched.
   var props=PropertiesService.getScriptProperties(), key='WB_CURRENT_OPS_LEASE_'+alias,
       token=Utilities.getUuid(), claim=LockService.getUserLock();
-  wbCurrentOpsNeed_(claim.tryLock(5000),'WB_CURRENT_BUSY');
+  var got=claim.tryLock(5000);
+  if(!got&&alias==='ap')console.log(JSON.stringify({action:'wb_ap_current_claim_diagnostic',reason:'USER_LOCK_NOT_ACQUIRED',source_api:false,native_write:false}));
+  wbCurrentOpsNeed_(got,'WB_CURRENT_BUSY');
   try {
     var now=Date.now(), prior=null;
     try{prior=JSON.parse(props.getProperty(key)||'null');}catch(ignored){}
+    if(prior&&Number(prior.expiresAt)>now&&alias==='ap')console.log(JSON.stringify({action:'wb_ap_current_claim_diagnostic',reason:'ACTIVE_ALIAS_LEASE',expiresAt:new Date(Number(prior.expiresAt)).toISOString(),source_api:false,native_write:false}));
     wbCurrentOpsNeed_(!prior||Number(prior.expiresAt)<=now,'WB_CURRENT_BUSY');
     props.setProperty(key,JSON.stringify({token:token,expiresAt:now+10*60*1000}));
     return {key:key,token:token};
@@ -10748,10 +10803,13 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
   var stores=SMC_WB_INNER_SUMMARY_V1.stores,
       routes={ap:stores.sanych_wb.id,aa:stores.air_wb.id,yv:stores.hozyayushka_wb.id};
   var lease=null;
+  var traceAp=state.alias==='ap'&&internalOptions&&internalOptions.watchdog===true;
+  function traceApNative(phase){if(traceAp)try{console.log(JSON.stringify({action:'wb_ap_current_native_phase',phase:phase,elapsedMs:Date.now()-current.getTime()}));}catch(ignored){}}
   try {
     if(!state.probe)lease=wbCurrentOpsClaim_(state.alias);
     var book=SpreadsheetApp.openById(routes[state.alias]);
     wbCurrentOpsNeed_(book.getId()===routes[state.alias],'WB_CURRENT_DESTINATION');
+    traceApNative('DESTINATION_OPEN');
     if(internalOptions&&internalOptions.watchdog===true){
       wbCurrentOpsNeed_(!state.probe,'WB_WATCHDOG_MODE');
       var guardNow=Date.now();
@@ -10764,9 +10822,11 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
       return wbCurrentOpsKnown_(SpreadsheetApp.openById(routes[k]).getSheetByName('01_Дни'));
     });
     wbCurrentOpsScope_(state,known,others);
+    traceApNative('ROSTER_SCOPE_DONE');
     var view=book.getSheetByName('00_Оперативный_срез');
     wbCurrentOpsNeed_(view&&view.getLastRow()>=4,'WB_CURRENT_VIEW_MISSING');
     var plan=wbCurrentOpsViewPlan_(view.getRange(1,1,view.getLastRow(),19).getValues(),state,known,Math.max(view.getMaxRows(),view.getLastRow()+state.count+1));
+    traceApNative('VIEW_PLAN_DONE');
     var source=book.getSheetByName('119_WB_Текущий_API');
     var rawHeaders=['Дата','Кабинет','nmId','Артикул WB','Название WB','Заказы ВБ, шт','Заказы ВБ, ₽','Переходы','Корзины',
       'Последнее наблюдение МСК','Проверка МСК','Каталог цен ожидает SKU','Воронка вернула SKU','Свежие показатели','Есть в РНП','Покрытие','Источник'];
@@ -10798,6 +10858,7 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
       viewRows=wbCurrentOpsViewGrowth_(viewRows,viewNeed,view.getMaxColumns(),totalCells,rawGrowth);
     }
     var batchTiming=null,batchPlanProof=null;
+    traceApNative('RAW_PLAN_DONE');
     if(internalOptions&&internalOptions.fastBatchPlanProbe===true){
       wbCurrentOpsNeed_(state.probe&&source,'WB_CURRENT_BATCH_PROBE_MODE');
       var preview=wbCurrentOpsBatchPlan_(source,view,rawWrites,plan.work);
@@ -10834,6 +10895,7 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
       }
       if(rawLast>source.getMaxRows()){source.insertRowsAfter(source.getMaxRows(),rawLast-source.getMaxRows());gridChanged=true;}
       // Explicit internal pilot only. Existing primary and watchdog behavior remains unchanged.
+      traceApNative('RAW_VIEW_WRITE_BEGIN');
       if(internalOptions&&internalOptions.fastBatch===true){
         if(gridChanged)SpreadsheetApp.flush();
         batchTiming=wbCurrentOpsFastWrite_(book,source,view,rawWrites,plan.work);
@@ -10843,6 +10905,7 @@ function sellmonitorGithubPublishWbCurrentOps_(body,internalOptions) {
       writeGroups(view,plan.work.filter(function(w){return !w.head;}),4,function(w){return w.values;},-1);
       writeGroups(view,plan.work,19,function(w){return [w.status];},-1);
       }
+      traceApNative('RAW_VIEW_WRITE_DONE');
     }
     return {ok:true,action:'publish_wb_current_ops',alias:state.alias,day:state.day,observed_at:state.stamp,probe:state.probe,
       source_rows:state.count,requested:state.requested,matched:plan.matched,raw_rows:rawWrites.length,full:state.full,readback:!state.probe,batchTiming:batchTiming,batchPlanProof:batchPlanProof};
@@ -11070,6 +11133,10 @@ function wbCurrentWatchdogTick_(alias) {
   }catch(e){
     var safe=String(e&&e.message||'');
     result.status=/^(?:WB_CURRENT_|WB_WATCHDOG_)[A-Z0-9_]{1,60}$/.test(safe)?safe:'WB_WATCHDOG_INTERNAL';
+    if(alias==='ap'&&result.status==='WB_WATCHDOG_INTERNAL')try{
+      var nativeClass=/quota|too many|429/i.test(safe)?'QUOTA':/timeout|timed out|maximum execution/i.test(safe)?'TIMEOUT':/permission|access denied|403/i.test(safe)?'ACCESS':/range|grid|cell/i.test(safe)?'RANGE':/spreadsheets|sheet service|service unavailable|backend/i.test(safe)?'SHEETS_SERVICE':'UNCLASSIFIED';
+      console.log(JSON.stringify({action:'wb_ap_current_native_diagnostic',reason:nativeClass,elapsedMs:Date.now()-now}));
+    }catch(ignored){}
   }finally{
     // Private status metadata only; never log raw source rows or credentials.
     if(persist&&result.status!=='DISABLED')props.setProperty(lastKey,JSON.stringify(result));
