@@ -39,6 +39,10 @@ jobs:
     if: github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg' && github.run_attempt == 1 && (inputs.store == 'DOM' || inputs.store == 'HOZYAIKA') && inputs.day == '2026-12-29'
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    concurrency:
+      group: ozon-performance-provider-${{ inputs.store }}
+      queue: max
+      cancel-in-progress: false
     env:
       OZON_STORE: ${{ inputs.store }}
       OZON_PHRASE_DAY: ${{ inputs.day }}
