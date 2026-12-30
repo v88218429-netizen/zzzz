@@ -2209,9 +2209,63 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
 
 
 
+    # Newer checked-in worker already has exact AP summary scopes and independent journal.
+    # Preserve that stronger contract rather than replay old text rewrites.
+    modern_summary = "var summaryMatch=phase.match(/^summary_(day|week|month)_" in worker_text
+    if modern_summary:
+        required_modern = [
+            "if(summaryMatch&&onlyStore!=='sanych_wb')throw new Error('WB_INNER_SUMMARY_PHASE_SANYCH_ONLY:'+phase);",
+            "if((summaryGrain==='week'&&!summaryDay)||(summaryGrain!=='week'&&summaryDay))throw new Error('WB_INNER_SUMMARY_PHASE_INVALID:'+phase);",
+            "if(summaryMatch){var periodMonth=period.slice(0,7);return periodMonth>=summaryPeriodStart.slice(0,7)&&periodMonth<=summaryPeriodEnd.slice(0,7);}",
+            "allRows=allRows.filter(function(r){var d=sellmonitorGithubWbInnerDateKey_(r[summaryDateIx],Session.getScriptTimeZone());return d>=summaryPeriodStart&&d<=summaryPeriodEnd;});",
+            "res[grain]=sellmonitorGithubWbInnerUpsert_(ss,target,head,built[grain],cfg.name);",
+            "sellmonitorGithubWbInnerWriteJournal_(ss,cfg,res,built,sourceIds,phase);",
+        ]
+        for anchor in required_modern:
+            if worker_text.count(anchor) != 1:
+                raise SystemExit("WB modern summary contract mismatch: "+anchor[:100])
+        build_anchors=["var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),summaryMatch?summaryMatch[1]:!!(dayMonthMatch||dayRangeMatch));", "var built=sellmonitorGithubWbInnerBuildRows_(buildRows,headers,shop,Session.getScriptTimeZone(),buildGrain);"]
+        if sum(worker_text.count(anchor) for anchor in build_anchors)!=1:
+            raise SystemExit("WB modern summary build contract mismatch")
+        def modern_replace(old,new):
+            global worker_text
+            if worker_text.count(old)!=1:
+                raise SystemExit("WB modern weekly chunk anchor mismatch: "+old[:100])
+            worker_text=worker_text.replace(old,new,1)
+        if "WB_RNP_WEEK_PERIOD_CHUNK_V1" not in worker_text:
+            old_guard="if(['all','summary','rnp_day','rnp_week','rnp_month','dashboard'].indexOf(phase)<0&&!dayMonthMatch&&!dayRangeMatch&&!summaryMatch)throw new Error('WB_INNER_UNKNOWN_PHASE:'+phase);"
+            modern_replace(old_guard, """/* WB_RNP_WEEK_PERIOD_CHUNK_V1 */
+  var weekRangeMatch=phase.match(/^rnp_week_(\\d{4})_(\\d{2})_(\\d{2})$/);
+  if(['all','summary','rnp_day','rnp_week','rnp_month','dashboard'].indexOf(phase)<0&&!dayMonthMatch&&!dayRangeMatch&&!summaryMatch&&!weekRangeMatch)throw new Error('WB_INNER_UNKNOWN_PHASE:'+phase);""")
+            old_end="var dayRangeEnd=dayRangeMatch?dayRangeMatch[1]+'-'+dayRangeMatch[2]+'-'+dayRangeMatch[4]:'';"
+            modern_replace(old_end,old_end+"""
+  var weekRangeStart=weekRangeMatch?weekRangeMatch[1]+'-'+weekRangeMatch[2]+'-'+weekRangeMatch[3]:'';
+  var weekRangeEnd='';
+  if(weekRangeMatch||(summaryMatch&&summaryGrain==='week')){
+    var exactWeekStart=weekRangeMatch?weekRangeStart:summaryPeriodStart;
+    var weekStartDate=new Date(exactWeekStart+'T00:00:00Z');
+    if(!isFinite(weekStartDate.getTime())||weekStartDate.getUTCDay()!==1||Utilities.formatDate(weekStartDate,'UTC','yyyy-MM-dd')!==exactWeekStart)throw new Error('WB_INNER_WEEK_PHASE_NOT_MONDAY:'+phase);
+    if(weekRangeMatch)weekRangeEnd=sellmonitorGithubWbInnerAddDays_(weekRangeStart,6);
+  }
+  var periodRangeStart=weekRangeMatch?weekRangeStart:dayRangeStart;
+  var periodRangeEnd=weekRangeMatch?weekRangeEnd:dayRangeEnd;""")
+            modern_replace("if(dayRangeMatch){var rangeMonth=dayRangeStart.slice(0,7);return (period>=dayRangeStart&&period<=dayRangeEnd)||(rangeMonth===dayRangeEnd.slice(0,7)&&period===rangeMonth+'-01');}","""if(dayRangeMatch||weekRangeMatch){
+          var rangeStart=weekRangeMatch?weekRangeStart:dayRangeStart,rangeEnd=weekRangeMatch?weekRangeEnd:dayRangeEnd;
+          var firstMonth=rangeStart.slice(0,7),lastMonth=rangeEnd.slice(0,7),sourceMonth=period.slice(0,7);
+          return /^\\d{4}-\\d{2}$/.test(sourceMonth)&&sourceMonth>=firstMonth&&sourceMonth<=lastMonth;
+        }""")
+            modern_replace("if(!chosen.length&&(dayMonthMatch||dayRangeMatch)){","if(!chosen.length&&(dayMonthMatch||dayRangeMatch||weekRangeMatch)){")
+            modern_replace("matrices:[{sheet:'01_Дни',rows:0,verified:0,sha256:'',no_source_data:true}]","matrices:[{sheet:weekRangeMatch?'02_Недели':'01_Дни',rows:0,verified:0,sha256:'',no_source_data:true}]")
+            modern_replace("var onlyGrain=phase==='all'?'':((dayMonthMatch||dayRangeMatch)?'day':phase.slice(4));","var onlyGrain=phase==='all'?'':((dayMonthMatch||dayRangeMatch)?'day':(weekRangeMatch?'week':phase.slice(4)));")
+            modern_replace("res.rnp=sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,cfg.name,shop,onlyGrain,dayMonthPrefix,dayRangeStart,dayRangeEnd);","res.rnp=sellmonitorGithubWbInnerSyncRnpMatrices_(ss,built,cfg.name,shop,onlyGrain,dayMonthPrefix,periodRangeStart,periodRangeEnd);")
+            modern_replace("if(period<spec.min||(spec.grain==='day'&&onlyPeriodPrefix&&period.indexOf(onlyPeriodPrefix)!==0)||(spec.grain==='day'&&onlyPeriodStart&&(period<onlyPeriodStart||period>onlyPeriodEnd)))return;","if(period<spec.min||(spec.grain==='day'&&onlyPeriodPrefix&&period.indexOf(onlyPeriodPrefix)!==0)||(spec.grain==='day'&&onlyPeriodStart&&(period<onlyPeriodStart||period>onlyPeriodEnd))||(spec.grain==='week'&&onlyPeriodStart&&(period<onlyPeriodStart||period>onlyPeriodEnd)))return;")
+            print("WB_RNP_WEEK_PERIOD_CHUNK=modern_summary_compatible")
+        elif not modern_summary and "weekRangeMatch=phase.match" not in worker_text:
+            raise SystemExit("WB modern weekly marker missing route")
+
     # Bounded one-week RNP chunks; select only source months that overlap the requested week.
     week_chunk_marker = "WB_RNP_WEEK_PERIOD_CHUNK_V1"
-    if week_chunk_marker not in worker_text:
+    if not modern_summary and week_chunk_marker not in worker_text:
         phase_anchor = """  var dayMonthMatch=phase.match(/^rnp_day_(\\d{4}_\\d{2})$/);
   var dayRangeMatch=phase.match(/^rnp_day_(\\d{4})_(\\d{2})_(\\d{2})_(\\d{2})$/);
   if(['all','summary','rnp_day','rnp_week','rnp_month','dashboard'].indexOf(phase)<0&&!dayMonthMatch&&!dayRangeMatch)throw new Error('WB_INNER_UNKNOWN_PHASE:'+phase);
@@ -2293,7 +2347,33 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
 
     # Bounded WB summary-grain phases: month scope per call, with adjacent source months for complete boundary weeks.
     summary_phase_marker = "WB_SUMMARY_GRAIN_PHASES_V1"
-    if summary_phase_marker not in worker_text:
+    if modern_summary:
+        format_anchor = """  if(final.length>1){
+    var fmts=new Array(keyCol).fill('');fmts[1]='dd.mm.yyyy';fmts[2]='dd.mm.yyyy';
+    headers.forEach(function(h,i){if(/_rub$/.test(String(h)))fmts[i]='#,##0.00';else if(/^(margin|roi|buyout)$/.test(String(h)))fmts[i]='0.0%';else if(/(_qty|_count)$/.test(String(h)))fmts[i]='#,##0.##';});
+    var fmtStart=-1,fmtCurrent='';for(var fi=0;fi<=fmts.length;fi++){var fmt=fi<fmts.length?fmts[fi]:'';if(fmt!==fmtCurrent){if(fmtCurrent)sh.getRange(2,fmtStart+1,final.length,fi-fmtStart).setNumberFormat(fmtCurrent);fmtCurrent=fmt;fmtStart=fi;}}
+    if(!sh.getFilter())sh.getRange(1,1,finalLast,keyCol).createFilter();
+  }"""
+        format_new = """  if(final.length>1){
+    var fmts=new Array(keyCol).fill('');fmts[1]='dd.mm.yyyy';fmts[2]='dd.mm.yyyy';
+    headers.forEach(function(h,i){if(/_rub$/.test(String(h)))fmts[i]='#,##0.00';else if(/^(margin|roi|buyout)$/.test(String(h)))fmts[i]='0.0%';else if(/(_qty|_count)$/.test(String(h)))fmts[i]='#,##0.##';});
+    var dirtyRows=changedRows.map(function(x){return x.row;});
+    if(newRows.length)for(var nr=last+1;nr<=last+newRows.length;nr++)dirtyRows.push(nr);
+    dirtyRows.sort(function(a,b){return a-b;});
+    var dirtyRanges=[];
+    for(var dr=0;dr<dirtyRows.length;dr++){var rowNo=dirtyRows[dr];if(!dirtyRanges.length||rowNo>dirtyRanges[dirtyRanges.length-1][0]+dirtyRanges[dirtyRanges.length-1][1])dirtyRanges.push([rowNo,1]);else dirtyRanges[dirtyRanges.length-1][1]=rowNo-dirtyRanges[dirtyRanges.length-1][0]+1;}
+    for(var d=0;d<dirtyRanges.length;d++){
+      var rowStart=dirtyRanges[d][0],rowCount=dirtyRanges[d][1],fmtStart=-1,fmtCurrent='';
+      for(var fi=0;fi<=fmts.length;fi++){var fmt=fi<fmts.length?fmts[fi]:'';if(fmt!==fmtCurrent){if(fmtCurrent)sh.getRange(rowStart,fmtStart+1,rowCount,fi-fmtStart).setNumberFormat(fmtCurrent);fmtCurrent=fmt;fmtStart=fi;}}
+    }
+    if(!sh.getFilter())sh.getRange(1,1,finalLast,keyCol).createFilter();
+  }"""
+        if worker_text.count(format_anchor) == 1:
+            worker_text = worker_text.replace(format_anchor, format_new, 1)
+        elif worker_text.count(format_anchor) != 0 or worker_text.count(format_new) != 1:
+            raise SystemExit("WB modern dirty-row format anchor mismatch")
+        print("WB_SUMMARY_GRAIN_PHASES=preserved_modern_contract")
+    elif summary_phase_marker not in worker_text:
         phase_start = "  var dayMonthMatch=phase.match(/^rnp_day_(\\d{4}_\\d{2})$/);"
         phase_new = "  /* WB_SUMMARY_GRAIN_PHASES_V1 */\n  var summaryPeriodMatch=phase.match(/^summary_(day|week|month)_(\\d{4})_(\\d{2})$/);\n  var summaryGrainMatch=summaryPeriodMatch||phase.match(/^summary_(day|week|month)$/);\n" + phase_start
         if worker_text.count(phase_start) != 1:
@@ -2431,7 +2511,9 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
 
     # Build only daily rows during the daily summary phase; week/month rollups run in their own phases.
     daily_only_marker = "WB_INNER_DAILY_ONLY_SUMMARY_V1"
-    if daily_only_marker not in worker_text:
+    if modern_summary:
+        print("WB_INNER_DAILY_ONLY_SUMMARY=preserved_modern_contract")
+    elif daily_only_marker not in worker_text:
         build_anchor = "var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),!!(dayMonthMatch||dayRangeMatch));"
         build_replacement = "/* WB_INNER_DAILY_ONLY_SUMMARY_V1 */\n      var built=sellmonitorGithubWbInnerBuildRows_(allRows,headers,shop,Session.getScriptTimeZone(),summaryGrainMatch?summaryGrainMatch[1]:!!(dayMonthMatch||dayRangeMatch));"
         if worker_text.count(build_anchor) != 1:
@@ -2754,7 +2836,9 @@ function sellmonitorGithubPublishOzonFinance_(payload) {
         raise SystemExit("INNER_CATALOG_REPAIR_TEMPLATE_MISSING")
     # Bound weekly summary reads and writes to one exact Monday-Sunday interval.
     exact_week_marker = "WB_SUMMARY_EXACT_WEEK_V2"
-    if exact_week_marker not in worker_text:
+    if modern_summary:
+        print("WB_SUMMARY_EXACT_WEEK=preserved_modern_contract")
+    elif exact_week_marker not in worker_text:
         regex_old = "var summaryPeriodMatch=phase.match(/^summary_(day|week|month)_(\\d{4})_(\\d{2})$/);"
         regex_new = "var summaryPeriodMatch=phase.match(/^summary_(day|week|month)_(\\d{4})_(\\d{2})(?:_(\\d{2}))?$/);"
         if worker_text.count(regex_old) != 1:
@@ -2852,7 +2936,9 @@ function sellmonitorGithubWbInnerOpenSpreadsheet_(id,label){
     # A targeted exact-week write uses the Sheets API and intentionally has no SpreadsheetApp destination handle.
     # Do not let the generic summary journal dereference ss=None after the verified week upsert.
     week_log_guard_marker = "WB_INNER_TARGETED_WEEK_SKIP_NULL_LOG_V1"
-    if week_log_guard_marker not in worker_text:
+    if modern_summary:
+        print("WB_INNER_TARGETED_WEEK_SKIP_NULL_LOG=not_applicable_modern_journal")
+    elif week_log_guard_marker not in worker_text:
         week_log_anchor = """if(phase==='all'||phase==='summary'||summaryGrainMatch){
         var log=sellmonitorGithubWbInnerEnsureSheet_(ss,SMC_WB_INNER_SUMMARY_V1.tabs.log,"""
         week_log_guard = """      if((phase==='all'||phase==='summary'||summaryGrainMatch)&&!exactWeekOnly){
@@ -2867,7 +2953,7 @@ function sellmonitorGithubWbInnerOpenSpreadsheet_(id,label){
         worker_text = re.sub(r"VERSION:\s*'github-worker-1\.3\.(\d+)'",
                              lambda match: "VERSION: 'github-worker-1.3." + str(int(match.group(1)) + 1) + "'",
                              worker_text, count=1)
-    elif "summaryGrainMatch)&&!exactWeekOnly" not in worker_text:
+    elif not modern_summary and "summaryGrainMatch)&&!exactWeekOnly" not in worker_text:
         raise SystemExit("WB targeted-week null log marker exists without guard")
 
     worker.write_text(worker_text, encoding="utf-8")
