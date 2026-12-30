@@ -36,3 +36,7 @@ if __name__=="__main__":
     try:main()
     except Exception as e:
         print("OZON_SELECTED_SOURCE_CANARY_BLOCKED class="+type(e).__name__);sys.exit(1)
+
+def public_day_receipt(store,report):
+    """Public GH log allowlist after existing signed native readback only."""
+    return {"store":store,"date":report["date"],"source_rows":report["source_rows"]["source_rows"],"sku_rows":len(report["sku_rows"]),"component_reconciled":True,"monetary_values_logged":False,"source_readback":True,"profit_claimed":False,"retained_buyout_claimed":False}
