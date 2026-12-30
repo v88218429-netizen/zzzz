@@ -13,6 +13,16 @@ class OwnerBridgeRedirect(urllib.request.HTTPRedirectHandler):
         target=urllib.parse.urlparse(newurl)
         proof.require(target.scheme=="https" and target.hostname in {"script.google.com","script.googleusercontent.com"} and target.port in (None,443),"BRIDGE_REDIRECT")
         return super().redirect_request(req,fp,code,msg,headers,newurl)
+def selected_commit_store(event, focus, label, store):
+    """Choose one signed canary or the explicitly scheduled store; never infer both from a push."""
+    if event=='push' and not focus:
+        choices=[name for name,tag in (('DOM','[ozon-stable-canary-dom]'),('HOZYAYUSHKA','[ozon-stable-canary-hz]')) if tag in label]
+        proof.require(len(choices)==1,'RELEASE_FOCUS_REQUIRED_NO_WRITE')
+        focus=choices[0]
+    elif not (event=='schedule' and focus=='SCHEDULED_BOTH'):
+        raise RuntimeError('OWN_FIN_SHAPE_RELEASE_FOCUS_REQUIRED_NO_WRITE')
+    return focus in {store,'SCHEDULED_BOTH'}
+
 def main():
     proof.require(os.environ.get("OZON_SKU_ACCRUAL_PROBE_ARMED")=="yes","NOT_ARMED")
     store=os.environ.get("OZON_STORE","")
@@ -25,6 +35,14 @@ def main():
     two_days=os.environ.get('OZON_SKU_ACCRUAL_TWO_DAY_READONLY')=='yes'
     source_commit=os.environ.get('OZON_SKU_ACCRUAL_SOURCE_ONLY_COMMIT')=='yes'
     proof.require(not source_commit or two_days,'COMMIT_SCOPE')
+    if source_commit:
+        event=os.getenv('GITHUB_EVENT_NAME','')
+        label=''
+        if event=='push':
+            event_file=os.getenv('GITHUB_EVENT_PATH','')
+            proof.require(bool(event_file),'RELEASE_EVENT_REQUIRED_NO_WRITE')
+            label=str((json.loads(Path(event_file).read_text()).get('head_commit') or {}).get('message') or '')
+        source_commit=selected_commit_store(event,os.getenv('OZON_FINANCE_TARGET_MODE',''),label,store)
     roster,catalog_counts,*_=own_roster(fetch,include_archived=two_days)
     now=dt.datetime.now(dt.timezone.utc);today=now.astimezone(dt.timezone(dt.timedelta(hours=3))).date()
     first=today-dt.timedelta(days=1) if two_days else max(dt.date(2026,12,1),today-dt.timedelta(days=30));last=today
@@ -71,6 +89,18 @@ def main():
     proof.require(result.get("action")==payload["action"] and result.get("cabinet")==payload["target_cabinet"] and result.get("source_digest")==payload["source_digest"] and result.get("probe") is True and result.get("native_writes")==0 and result.get("roster_verified") is True and result.get("day_rows")==len(a[5]) and result.get("sku_day_rows")==len(a[6]) and result.get("fee_rows")==len(a[7]),"PROBE_RECEIPT")
     print("OZON_SKU_ACCRUAL_PRIVATE_PROBE="+json.dumps({"store":store,"scope_verified":True,"days":result["day_rows"],"sku_day_rows":result["sku_day_rows"],"fee_rows":result["fee_rows"],"source_only_sku_day_rows":result.get("source_only_sku_day_rows"),"native_writes":0},sort_keys=True),flush=True)
     if source_commit:
+        stable=os.getenv('OZON_FINANCE_STABLE_REQUIRED','yes')=='yes'
+        if stable:
+            proof.require(result.get('latest_by_date') is True,"STABLE_RECEIVER_REQUIRED_NO_WRITE")
+            if result.get('idempotent') is True:
+                proof.require(result.get('readback') is True and result.get('existing_readback_verified') is True,"EXISTING_RECEIPT_REQUIRED_NO_WRITE")
+                print("OZON_FINANCE_SOURCE_ALREADY_VERIFIED=store="+store+";from="+a[2]+";to="+a[3]+";native_writes=0;readback=true",flush=True)
+                return
+            proof.require(result.get('planned_only') is True and result.get('idempotent') is False,"STABLE_PLAN_REQUIRED_NO_WRITE")
+            if store=='DOM' and os.getenv('OZON_FINANCE_DOM_FIRST_CANARY','yes')=='yes':
+                # Prior ambiguous snapshot: first native write is authorized only
+                # after the read-only owner plan shows all three source tabs new.
+                proof.require(result.get('new_tabs')==3,"DOM_FIRST_CANARY_REQUIRES_THREE_ABSENT_TABS_NO_WRITE")
         plan_key=result.get("source_plan_key")
         proof.require(isinstance(plan_key,str) and re.fullmatch(r"[a-f0-9]{64}",plan_key) is not None,"COMMIT_PLAN_KEY")
         commit=dict(payload,mode="SOURCE_ONLY_COMMIT",expected_probe_key=plan_key,signature=hmac.new(secret.encode(),(payload["source_digest"]+"|"+payload["observed_at"]+"|SOURCE_ONLY_COMMIT|"+plan_key).encode(),hashlib.sha256).hexdigest())
