@@ -274,8 +274,8 @@ def ozon_current_receipts(alias: str, day: date, hour: int, source_stamp: dateti
                           independent_current_sha256: str,
                           source_cells: Iterable[OzonSourceCell],
                           native: Iterable[NativeCell],
-                          bindings: Mapping[CellKey,str]) -> Batch:
-    """Adapter for the existing receipt-only Ozon current-day order receiver.
+                          bindings: Mapping[CellKey,str], request_mode: str = "READBACK_ONLY") -> Batch:
+    """Adapter for the existing Ozon atomic current-day order receiver.
 
     The native response proves only its declared current-day orders scope.
     A primary job summary or latest finance READONLY_PROBE is not accepted.
@@ -286,12 +286,22 @@ def ozon_current_receipts(alias: str, day: date, hour: int, source_stamp: dateti
     r = owner_receipt
     source_key = r.get("source_key","")
     pattern = r"^ozon-current-v1\|cabinet="+oid+r"\|parent_sha256=[0-9a-f]{64}\|day="+day.isoformat()+r"\|scope_sha256=[0-9a-f]{64}$"
-    digests = (r.get("full_source_sha256"),r.get("current_source_sha256"),r.get("projection_sha256"))
-    if (r.get("action")!="ozon_current_atomic_orders_receipt" or r.get("mode")!="READBACK_ONLY" or
+    digests = (r.get("full_source_sha256"),r.get("current_source_sha256"))
+    # Primary response has no mode/projection hash; the actual request mode
+    # must be known, and source+native per-cell evidence remains mandatory.
+    receipt_only = (request_mode=="READBACK_ONLY" and r.get("action")=="ozon_current_atomic_orders_receipt" and
+                    r.get("mode","READBACK_ONLY")=="READBACK_ONLY" and
+                    r.get("receipt_only") is True and r.get("native_write") is False and
+                    type(r.get("verified_day_rows")) is int and r["verified_day_rows"]>=2)
+    atomic = (request_mode=="ATOMIC_PILOT" and r.get("action")=="ozon_current_atomic_orders" and
+              r.get("native_write") in (True,False) and type(r.get("native_write")) is bool and
+              type(r.get("requests")) is int and type(r.get("changed_cells")) is int)
+    if receipt_only: digests += (r.get("projection_sha256"),)
+    if (r.get("ok") is not True or not (receipt_only or atomic) or
         str(r.get("cabinet"))!=oid or r.get("day")!=day.isoformat() or
-        r.get("receipt_only") is not True or r.get("current_day_readback") is not True or
+        r.get("current_day_readback") is not True or
         r.get("historical_readback") is not False or r.get("finance_readback") is not False or
-        r.get("native_write") is not False or not isinstance(source_key,str) or not re.fullmatch(pattern,source_key) or
+        not isinstance(source_key,str) or not re.fullmatch(pattern,source_key) or
         source_key!=independent_source_key or r.get("current_source_sha256")!=independent_current_sha256 or
         f'parent_sha256={r.get("full_source_sha256")}' not in source_key or
         f'scope_sha256={r.get("current_source_sha256")}' not in source_key or
