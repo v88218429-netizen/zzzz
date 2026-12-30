@@ -7,7 +7,6 @@ from decimal import Decimal, InvalidOperation
 from dataclasses import dataclass
 TZ=dt.timezone(dt.timedelta(hours=3))
 CAB={"DOM":"1","HOZYAYUSHKA":"2"}
-RNP={"DOM":"13hpXsVJjuTsjx7aseCHBgcgmglI1UWdhTT0j6Ce-pIc","HOZYAYUSHKA":"1ccLKvHf6mqdwFQVAGPjfash7QNAA3cszW-oHKw2eWTc"}
 HEX=re.compile(r"^[a-f0-9]{64}$")
 def require(ok,code):
     if not ok: raise ValueError(code)
@@ -33,8 +32,8 @@ def utc_bounds(first,last):
     b=dt.datetime.combine(last,dt.time(23,59,59),TZ).astimezone(dt.timezone.utc)
     return a,b
 def iso_z(value):return value.isoformat().replace("+00:00","Z")
-def frozen_roster(store,items,receipt,now):
-    require(store in CAB and isinstance(receipt,dict) and str(receipt.get("cabinet"))==CAB[store] and receipt.get("native_roster_verified") is True and receipt.get("source_id")==RNP[store] and isinstance(receipt.get("roster_count"),int) and receipt.get("roster_count")==len(items) and isinstance(receipt.get("digest"),str) and HEX.fullmatch(receipt["digest"]),"ROSTER_RECEIPT")
+def frozen_roster(store,items,receipt,now,expected_source_id):
+    require(store in CAB and isinstance(receipt,dict) and str(receipt.get("cabinet"))==CAB[store] and receipt.get("native_roster_verified") is True and isinstance(expected_source_id,str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{10,100}",expected_source_id)) and receipt.get("source_id")==expected_source_id and isinstance(receipt.get("roster_count"),int) and receipt.get("roster_count")==len(items) and isinstance(receipt.get("digest"),str) and HEX.fullmatch(receipt["digest"]),"ROSTER_RECEIPT")
     require(isinstance(items,list) and 1<=len(items)<=1000,"ROSTER_SIZE")
     age=(now.astimezone(dt.timezone.utc)-stamp(receipt.get("observed_at"))).total_seconds();require(0<=age<=3*3600,"ROSTER_STALE")
     by={}
@@ -59,14 +58,14 @@ class Scope:
     def cabinet(self):return CAB[self.store]
     @property
     def kind(self):return "DAY" if self.first==self.last else "DIRECT_PERIOD"
-def selected_scope(store,first,last,items,receipt,now,page_size=1000):
+def selected_scope(store,first,last,items,receipt,now,expected_source_id,page_size=1000):
     a,b=day(first),day(last)
     require(isinstance(now,dt.datetime) and now.tzinfo is not None,"NOW")
     today=now.astimezone(TZ).date()
     # Conservative public-access window and computation lag, no Premium-only period.
     require(a<=b<=today-dt.timedelta(days=2) and a>=today-dt.timedelta(days=30),"CLOSED_FREE_PERIOD")
     require(isinstance(page_size,int) and not isinstance(page_size,bool) and 1<=page_size<=1000,"PAGE_SIZE")
-    roster=frozen_roster(store,items,receipt,now)
+    roster=frozen_roster(store,items,receipt,now,expected_source_id)
     return Scope(store,a,b,tuple(tuple(x) for x in roster),receipt["digest"],page_size)
 def request_for(scope,page,rate_receipt,now):
     # Prior actual account-specific rate receipt; never assume a reset or budget.
