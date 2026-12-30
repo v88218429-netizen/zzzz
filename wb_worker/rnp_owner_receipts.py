@@ -426,3 +426,64 @@ def validate_ap_finance90(rows: Iterable[Finance90Key]) -> tuple[str,...]:
     if any(k not in active for k in shadows):
         issues.append("FINANCE90_SHADOW_ORPHAN")
     return tuple(sorted(set(issues)))
+
+
+# Exact current-row formula shape independently observed in AA native workbook.
+# Other owners/metrics are not accepted until their native formula and metric
+# code match an explicitly verified contract. Do not regex-guess arbitrary
+# spreadsheet formulas or use formatted strings as effective values.
+WB_NATIVE_METRIC_CODES = {"orders_units": ("pcs_ordersCount","F"),
+                          "orders_rub": ("pcs_ordersSumRub","G")}
+
+
+def wb_current_formula(alias: str, row_number: int, source_col: str) -> str:
+    if alias not in WB or type(row_number) is not int or row_number<1 or source_col not in ("F","G","H","I"):
+        raise ValueError("WB_NATIVE_FORMULA_SCOPE")
+    tab="'121_WB_Текущий_Подбор'!"
+    return (f'=IFERROR(LET(i;MATCH($F{row_number};{tab}$C$2:$C$500;0);'
+            f'd;INDEX({tab}$A$2:$A$500;i);cab;INDEX({tab}$B$2:$B$500;i);'
+            f'ok;INDEX({tab}$N$2:$N$500;i);v;INDEX({tab}${source_col}$2:${source_col}$500;i);'
+            f'IF(AND(INT(d)=INT(NOW()+3/24);cab="{alias}";ok=TRUE;ISNUMBER(v);'
+            'LEN(TO_TEXT(v))>0);v;""));"")')
+
+
+def wb_native_formula_cell(alias: str, day: date, metric: str,
+                           row_number: int, row_metadata: Sequence[Any],
+                           raw_row: Sequence[Any], projection_row: Sequence[Any],
+                           source_book_ref: str, target_book_ref: str,
+                           independently_bound_book_ref: str,
+                           target_sheet_id: str, target_a1: str,
+                           independently_bound_target: str,
+                           visible_day: Any, spreadsheet_timezone: str, visible_formula: str,
+                           visible_effective_value: Any, readback_at: datetime,
+                           receipt_id: str) -> NativeCell:
+    """Bind exact raw119/121 and native effective cell, not a workflow log.
+
+    row_metadata is native F:I. visible_day is the native M2 current-slice label;
+    Etc/GMT workbook timezone plus explicit formula +3h and native readback
+    timestamp bind the current day. No stale adjacent N/O date is substituted.
+    The read plan independently resolves the owner workbook, sheet and row.
+    """
+    if alias not in WB or metric not in WB_NATIVE_METRIC_CODES:
+        raise ValueError("WB_NATIVE_METRIC_UNVERIFIED")
+    code,col=WB_NATIVE_METRIC_CODES[metric]
+    if (not independently_bound_book_ref or source_book_ref!=independently_bound_book_ref or
+        target_book_ref!=independently_bound_book_ref):
+        raise ValueError("WB_NATIVE_BOOK_MISMATCH")
+    if target_a1!=f"M{row_number}" or not target_sheet_id or independently_bound_target!=target_sheet_id+"|"+target_a1:
+        raise ValueError("WB_NATIVE_TARGET_MISMATCH")
+    if (len(row_metadata)!=4 or row_metadata[3]!=code or len(raw_row)!=17 or len(projection_row)!=17 or
+        _identity(tuple(raw_row))!=_identity(tuple(projection_row)) or raw_row[1]!=alias or
+        _date(raw_row[0])!=day or visible_day!="Текущий срез" or spreadsheet_timezone!="Etc/GMT" or
+        not isinstance(readback_at,datetime) or readback_at.tzinfo is None or readback_at.astimezone(MSK).date()!=day or
+        _sku(row_metadata[0])!=_sku(raw_row[2]) or row_metadata[1]!=raw_row[3] or
+        row_metadata[2]!=raw_row[4] or raw_row[16]!="WB_ANALYTICS_PRODUCTS_PERIOD_V1" or
+        raw_row[13] is not True):
+        raise ValueError("WB_NATIVE_SOURCE_OR_ROW_MISMATCH")
+    if visible_formula!=wb_current_formula(alias,row_number,col):
+        raise ValueError("WB_NATIVE_FORMULA_MISMATCH")
+    if not _numeric(visible_effective_value) or not receipt_id:
+        raise ValueError("WB_NATIVE_EFFECTIVE_VALUE_UNVERIFIED")
+    key=CellKey(alias,_sku(raw_row[2]),metric,"day",day)
+    return NativeCell(key,independently_bound_target,visible_effective_value,readback_at,
+                      True,wb_row_source_key(alias,day,raw_row),receipt_id,target_book_ref)
