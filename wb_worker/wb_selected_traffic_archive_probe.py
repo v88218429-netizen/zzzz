@@ -65,7 +65,58 @@ def extract(read_member, scope):
             "selected_shop_verified":True,"archive_global_ok":source.get("ok") is True,
             "coverage":counts,"native_writes":0,"marketplace_calls":0,"full_roster_claimed":False}
 
-def check_archive(archive,scope):
+
+CLOSED_DAYS = tuple("2026-12-%02d" % d for d in range(23,30))
+CLOSED_SCHEMA = "WB_CREATED_GROSS_V1"
+
+def closed_digest(alias, day, observations):
+    import hashlib
+    # Identical local comparison canonical form, decimal integer counts and SKU keys.
+    body = {"schema":CLOSED_SCHEMA,"shop":alias,"date":day,
+            "rows":[[nm, observations[nm]] for nm in sorted(observations)]}
+    return hashlib.sha256(json.dumps(body,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def extract_closed(read_member, scope):
+    if scope not in ALIASES: raise ValueError("unapproved scope")
+    alias = ALIASES[scope]
+    source = json.loads(read_member("status.json"))
+    at = dt.datetime.fromisoformat(source["finishedAt"].replace("Z","+00:00"))
+    if at.tzinfo is None or at.astimezone(MSK).date() < dt.date(2026,12,30):
+        raise ValueError("archive stale")
+    selected = source.get("shops",{}).get(alias,{})
+    if selected.get("ok") is not True: raise ValueError("selected seller not verified")
+    # Completeness requires exact observed zero rows, not implicit zeros for absent keys.
+    rows = {day:{} for day in CLOSED_DAYS}
+    inp = csv.DictReader(io.StringIO(read_member("funnel_sku_day.csv")))
+    if not set(SCHEMAS["funnel"][1]) <= set(inp.fieldnames or []): raise ValueError("schema")
+    for r in inp:
+        day=r["date"]
+        if r["shop"] != alias or day not in rows: continue
+        nm=int(number(r["nm_id"],True))
+        if nm<=0 or nm in rows[day]: raise ValueError("duplicate or invalid exact SKU date key")
+        rows[day][nm]=int(number(r["order_count"],True))
+        number(r["open_count"],True);number(r["cart_count"],True);number(r["order_sum_rub"])
+    expected = selected.get("funnel_nm_ids")
+    missing = selected.get("funnel_missing_closed_day_products")
+    roster_health = (type(expected) is int and expected>0 and type(missing) is int and missing==0)
+    keysets=[set(rows[day]) for day in CLOSED_DAYS]
+    consistent = bool(keysets[0]) and all(keys==keysets[0] for keys in keysets)
+    closed_roster_candidate = roster_health and consistent and all(len(keys)==expected for keys in keysets)
+    # Archive health can establish expected count, never independently prove identity of full roster.
+    scope_receipts = {day:{"sku_keys":len(rows[day]),
+                          "gross_sha256":closed_digest(alias,day,rows[day]) if len(rows[day])>=10 else None,
+                          "coverage":"CANDIDATE_EXPECTED_COUNT" if closed_roster_candidate else "PARTIAL_OR_UNVERIFIED"}
+                      for day in CLOSED_DAYS}
+    return {"scope":scope,"source":"WB_TRAFFIC_ENCRYPTED_STATE","observed_at":at.isoformat(),
+            "selected_shop_verified":True,"archive_global_ok":source.get("ok") is True,
+            "expected_roster_count":expected if type(expected) is int else None,
+            "closed_day_missing_health_count":missing if type(missing) is int else None,
+            "coverage":scope_receipts,"same_keys_all_days":consistent,
+            "candidate_expected_roster_count":closed_roster_candidate,
+            "digest_schema":CLOSED_SCHEMA,"native_writes":0,"marketplace_calls":0,
+            "full_roster_claimed":False,"created_cohort_complete":False}
+
+def check_archive(archive,scope,mode='recent28_30'):
     with tarfile.open(archive,mode="r:gz") as a:
         members={}
         for m in a.getmembers():
@@ -79,11 +130,13 @@ def check_archive(archive,scope):
             m=members[name]
             if m.size>90_000_000:raise ValueError("oversized traffic member")
             with a.extractfile(m) as f:return f.read().decode("utf-8-sig")
-        return extract(read,scope)
+        return extract_closed(read,scope) if mode=='closed23_29' else extract(read,scope)
 
 def main():
-    if len(sys.argv)!=3 or sys.argv[2] not in ALIASES:raise ValueError("scope")
-    result=check_archive(sys.argv[1],sys.argv[2])
+    if len(sys.argv) not in (3,4) or sys.argv[2] not in ALIASES:raise ValueError("scope")
+    mode=sys.argv[3] if len(sys.argv)==4 else "recent28_30"
+    if mode not in ("recent28_30","closed23_29"):raise ValueError("mode")
+    result=check_archive(sys.argv[1],sys.argv[2],mode)
     print("WB_SELECTED_TRAFFIC_COVERAGE="+json.dumps(result,sort_keys=True))
 if __name__=="__main__":
     try:main()
