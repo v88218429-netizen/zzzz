@@ -25,6 +25,8 @@ def main():
     two_days=os.environ.get('OZON_SKU_ACCRUAL_TWO_DAY_READONLY')=='yes'
     source_commit=os.environ.get('OZON_SKU_ACCRUAL_SOURCE_ONLY_COMMIT')=='yes'
     proof.require(not source_commit or two_days,'COMMIT_SCOPE')
+    latest_readonly=os.environ.get('OZON_FINANCE_LATEST_READONLY_PROBE')=='yes'
+    if latest_readonly:proof.require(two_days and not source_commit,'LATEST_READONLY_SCOPE')
     roster,catalog_counts,*_=own_roster(fetch,include_archived=two_days)
     now=dt.datetime.now(dt.timezone.utc);today=now.astimezone(dt.timezone(dt.timedelta(hours=3))).date()
     first=today-dt.timedelta(days=1) if two_days else max(dt.date(2026,12,1),today-dt.timedelta(days=30));last=today
@@ -69,6 +71,10 @@ def main():
         raise RuntimeError(code.group(0) if code else "OWN_FIN_SHAPE_BRIDGE_REJECTED") from None
     a=payload["canonical"]
     proof.require(result.get("action")==payload["action"] and result.get("cabinet")==payload["target_cabinet"] and result.get("source_digest")==payload["source_digest"] and result.get("probe") is True and result.get("native_writes")==0 and result.get("roster_verified") is True and result.get("day_rows")==len(a[5]) and result.get("sku_day_rows")==len(a[6]) and result.get("fee_rows")==len(a[7]),"PROBE_RECEIPT")
+    if latest_readonly:
+        proof.require(result.get("latest_by_date") is True,"LATEST_RECEIVER_REQUIRED_NO_WRITE")
+        proof.require(result.get("planned_only") is True or (result.get("idempotent") is True and result.get("existing_readback_verified") is True),"LATEST_RECEIVER_PLAN_REQUIRED_NO_WRITE")
+        print("OZON_LATEST_OWNER_READONLY_PROBE="+json.dumps({"store":store,"cabinet":result["cabinet"],"latest_by_date":True,"native_writes":0,"new_tabs":result.get("new_tabs"),"idempotent":result.get("idempotent"),"days":result["day_rows"],"sku_day_rows":result["sku_day_rows"],"fee_rows":result["fee_rows"]},sort_keys=True),flush=True)
     print("OZON_SKU_ACCRUAL_PRIVATE_PROBE="+json.dumps({"store":store,"scope_verified":True,"days":result["day_rows"],"sku_day_rows":result["sku_day_rows"],"fee_rows":result["fee_rows"],"source_only_sku_day_rows":result.get("source_only_sku_day_rows"),"native_writes":0},sort_keys=True),flush=True)
     if source_commit:
         plan_key=result.get("source_plan_key")
