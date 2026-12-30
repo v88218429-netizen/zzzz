@@ -60,8 +60,8 @@ class OwnerAdapterTests(unittest.TestCase):
         args=dict(alias="aa",day=DAY,metric=metric,row_number=number,
                   row_metadata=[123,"seller","name",code],raw_row=row,projection_row=row,
                   source_book_ref="aa-book",target_book_ref="aa-book",
-                  independently_bound_book_ref="aa-book",target_sheet_id="433547363",
-                  target_a1=f"M{number}",independently_bound_target=f"433547363|M{number}",
+                  independently_bound_book_ref="aa-book",target_sheet_id="grid-123",
+                  target_a1=f"M{number}",independently_bound_target=f"grid-123|M{number}",
                   visible_day="Текущий срез",spreadsheet_timezone="Etc/GMT",
                   visible_formula=wb_current_formula("aa",number,col),visible_effective_value=0,
                   readback_at=at(16,44),receipt_id="native-formula-proof")
@@ -73,8 +73,8 @@ class OwnerAdapterTests(unittest.TestCase):
         expected='=IFERROR(LET(i;MATCH($F83;\'121_WB_Текущий_Подбор\'!$C$2:$C$500;0);d;INDEX(\'121_WB_Текущий_Подбор\'!$A$2:$A$500;i);cab;INDEX(\'121_WB_Текущий_Подбор\'!$B$2:$B$500;i);ok;INDEX(\'121_WB_Текущий_Подбор\'!$N$2:$N$500;i);v;INDEX(\'121_WB_Текущий_Подбор\'!$F$2:$F$500;i);IF(AND(INT(d)=INT(NOW()+3/24);cab="aa";ok=TRUE;ISNUMBER(v);LEN(TO_TEXT(v))>0);v;""));"")'
         self.assertEqual(wb_current_formula("aa",83,"F"),expected)
         a=self.native_formula_example();b=self.native_formula_example(metric="orders_rub")
-        self.assertEqual(a.target_ref,"433547363|M83")
-        self.assertEqual(b.target_ref,"433547363|M84")
+        self.assertEqual(a.target_ref,"grid-123|M83")
+        self.assertEqual(b.target_ref,"grid-123|M84")
         self.assertTrue(a.readback_verified and b.readback_verified)
 
     def test_native_formula_wrong_authority_or_axis_rejected(self):
