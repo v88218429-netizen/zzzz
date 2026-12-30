@@ -51,6 +51,9 @@ def normalize_v4(payload, requested, begin, end, alias, currency="RUB"):
         d=date.fromisoformat(row.get("date",""))
         _require(d0<=d<=d1 and row.get("date")==d.isoformat(),"UNEXPECTED_DATE")
         placement,conversion=row.get("placement"),row.get("conversionType")
+        # Live V4 emits singular recommendation; canonical legacy placement remains recommendations.
+        if placement == "recommendation":
+            placement = "recommendations"
         _require(placement in PLACEMENTS and conversion in CONVERSIONS,"UNKNOWN_GRAIN")
         _require(row.get("currency")==currency,"CURRENCY_MISMATCH")
         key=(alias,d.isoformat(),ad,nm,placement,conversion)

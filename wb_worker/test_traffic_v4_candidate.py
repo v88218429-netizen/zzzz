@@ -37,4 +37,16 @@ class T(unittest.TestCase):
         z=r();del z["views"];x=norm([z]);self.assertIsNone(x["zones"][0]["views"]);self.assertIsNone(x["rollup"][0]["paid"]["views"])
     def test_no_avg_pos_outside_search(self):
         with self.assertRaisesRegex(ValueError,"AVG_POS_WRONG_GRAIN"):norm([r(p="recommendations")])
+    def test_live_singular_recommendation_canonical(self):
+        x=norm([r(p="recommendation",pos=None)])
+        self.assertEqual(x["raw"][0]["key"][4],"recommendations")
+        self.assertEqual(x["zones"][0]["key"][4],"recommendations")
+        self.assertEqual(x["rollup"][0]["paid"]["sum"],Decimal("165.1"))
+    def test_singular_plural_same_grain_not_double_counted(self):
+        with self.assertRaisesRegex(ValueError,"DUPLICATE_RAW_KEY"):
+            norm([r(p="recommendation",pos=None),r(p="recommendations",pos=None)])
+    def test_singular_wrong_pos_still_rejected(self):
+        with self.assertRaisesRegex(ValueError,"AVG_POS_WRONG_GRAIN"):
+            norm([r(p="recommendation")])
 if __name__=="__main__":unittest.main()
+
