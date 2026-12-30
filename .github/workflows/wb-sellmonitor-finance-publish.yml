@@ -227,6 +227,48 @@ jobs:
                   output_file.write("resume_store=" + str(store_id) + "\n")
                   output_file.write("resume_phase=" + str(phase) + "\n")
 
+          def read_dispatch_inputs():
+              if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+                  return {}
+              with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event_file:
+                  obj = json.load(event_file)
+              return obj.get("inputs") or {}
+          def select_sanych_bounded_summary(event_name, requested, matrix_store, inputs, available):
+              if event_name != "workflow_dispatch" or not re.fullmatch(r"summary_(?:day|week|month)_.*", requested):
+                  return None
+              # This exact route is deliberately limited to selected Sanych monthly day summaries.
+              # Unsupported dated scopes must fail closed instead of silently replaying summary/all periods.
+              if not re.fullmatch(r"summary_day_\d{4}_\d{2}", requested) or requested not in available:
+                  raise SystemExit("WB_BOUNDED_SUMMARY_UNSUPPORTED_SCOPE")
+              if inputs.get("store") != "sanych_wb" or matrix_store != "sanych_wb" or inputs.get("resume_attempt") != "1":
+                  raise SystemExit("WB_BOUNDED_SUMMARY_STORE_OR_ATTEMPT_SCOPE")
+              return requested
+          def bounded_sanych_receipt_matches(item, phase):
+              if not isinstance(item, dict) or item.get("store") != "Саныч" or item.get("phase") != phase:
+                  return False
+              grain = "day"
+              data = item.get(grain)
+              if not summary_readback_matches(data, "sanych_wb", phase) or data.get("sheet") != "90_SM_Факт_Дни":
+                  return False
+              target_month = phase[len("summary_day_"):].replace("_","-")
+              try:
+                  lo = date.fromisoformat(str(item.get("source_min") or ""))
+                  hi = date.fromisoformat(str(item.get("source_max") or ""))
+              except ValueError:
+                  return False
+              if not (lo <= hi and lo.strftime("%Y-%m")==target_month and hi.strftime("%Y-%m")==target_month):
+                  return False
+              checks = item.get("source_checks")
+              ids = item.get("source_ids")
+              count = item.get("source_rows")
+              if type(count) is not int or count <= 0 or int(data.get("verified",-1)) != count:
+                  return False
+              if not (isinstance(checks,list) and checks and isinstance(ids,list) and len(ids)==len(checks)==item.get("source_parts") and len(set(ids))==len(ids)):
+                  return False
+              return all(isinstance(v,dict) and str(v.get("part_id","")).startswith("WB-sanych_wb-inner_finance-")
+                  and type(v.get("rows")) is int and v["rows"]>0 and v.get("distinct")==v["rows"]
+                  and re.fullmatch(r"[a-fA-F0-9]{64}",str(v.get("checksum",""))) for v in checks)
+
           for store_index, store_id in enumerate(expected):
               daily_phases = hozyayushka_chunks if store_id == "hozyayushka_wb" else sanych_chunks
               monthly_summary_phases = [f"summary_{grain}_{month.removeprefix('rnp_day_')}" for grain in ("month", "day") for month in months]
@@ -234,17 +276,26 @@ jobs:
               all_phases = [*summary_phases, *daily_phases, *week_phases, "rnp_month", "dashboard"]
               store_result = {"store_id": store_id}
               candidate_resume_phase = resume_phase
+              bounded_phase = select_sanych_bounded_summary(os.environ.get("GITHUB_EVENT_NAME"), resume_phase_input,
+                  selected_store, read_dispatch_inputs(), monthly_summary_phases)
               if store_id in ("air_wb", "sanych_wb", "hozyayushka_wb"):
                   legacy_daily = re.fullmatch(r"rnp_day_(\d{4})_(\d{2})", candidate_resume_phase)
                   if legacy_daily:
                       candidate_resume_phase = f"rnp_day_{legacy_daily.group(1)}_{legacy_daily.group(2)}_01_07"
               if candidate_resume_phase in ("summary_week", "summary_month", "summary_day"):
                   candidate_resume_phase = next((p for p in summary_phases if p.startswith(candidate_resume_phase + "_")), summary_phases[0])
-              phase_checkpoint = candidate_resume_phase if candidate_resume_phase in all_phases else summary_phases[0]
-              checkpoint_index = all_phases.index(phase_checkpoint)
-              completed_phases = all_phases[:checkpoint_index]
-              # Resume at the exact requested or unverified phase; replaying all summary phases defeats bounded retries.
-              phases = all_phases[checkpoint_index:]
+              if bounded_phase:
+                  phase_checkpoint = bounded_phase
+                  completed_phases = []
+                  phases = [bounded_phase]
+              else:
+                  if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and candidate_resume_phase not in all_phases:
+                      raise SystemExit("WB_FINANCE_UNSUPPORTED_MANUAL_PHASE")
+                  phase_checkpoint = candidate_resume_phase if candidate_resume_phase in all_phases else summary_phases[0]
+                  checkpoint_index = all_phases.index(phase_checkpoint)
+                  completed_phases = all_phases[:checkpoint_index]
+                  # Resume at the exact requested or unverified phase; replaying all summary phases defeats bounded retries.
+                  phases = all_phases[checkpoint_index:]
               prior_rnp = [p for p in completed_phases if p.startswith("rnp_")]
               if prior_rnp:
                   store_result["rnp"] = {}
@@ -268,7 +319,7 @@ jobs:
                   }).encode("utf-8")
                   result = None
                   last = None
-                  for attempt in range(1, 5):
+                  for attempt in range(1, 2 if bounded_phase else 5):
                       req = urllib.request.Request(
                           url, data=body,
                           headers={"Content-Type": "application/json"},
@@ -284,7 +335,7 @@ jobs:
                           detail = exc.read(1200).decode("utf-8", "replace").replace("\\n", " ")[:600]
                           last = "HTTP_" + str(exc.code) + ":" + detail
                           retryable_http = exc.code == 429 or exc.code in (500, 502, 503, 504)
-                          if retryable_http and attempt < 4:
+                          if retryable_http and not bounded_phase and attempt < 4:
                               retry_after = exc.headers.get("Retry-After", "")
                               try:
                                   delay = min(120, max(1, int(retry_after)))
@@ -317,7 +368,7 @@ jobs:
                           "connection refused", "temporarily unavailable", "service is currently unavailable", "service spreadsheets",
                           "429", "too many requests", "rate limit", "lock_busy", "502", "503", "504", "empty response",
                       ))
-                      if retryable and attempt < 4:
+                      if retryable and not bounded_phase and attempt < 4:
                           retry_after = 0
                           if isinstance(result, dict):
                               try:
@@ -361,7 +412,7 @@ jobs:
                       no_source_expected = sanych_waiting_week(item, store_id, phase, today)
                       if no_source_expected:
                           waiting_phases.append(phase)
-                      if not no_source_expected and (grain not in ("day", "week", "month") or not summary_readback_matches(data, store_id, phase)):
+                      if not no_source_expected and (grain not in ("day", "week", "month") or not summary_readback_matches(data, store_id, phase) or (bounded_phase and not bounded_sanych_receipt_matches(item, phase))):
                           last = "WB summary readback mismatch in " + grain + ": " + json.dumps(item, ensure_ascii=False)[:1200]
                           errors.append("WB finance summary readback failed for " + store_id + ": " + last)
                           failed_phases.append((store_id, phase))
@@ -460,7 +511,7 @@ jobs:
                       verification = "matrix_readback=" + str((item.get("rnp") or {}).get("readback")) + ";matrices=" + str(len((item.get("rnp") or {}).get("matrices") or []))
                   else:
                       verification = "dashboard=" + str((item.get("dashboard") or {}).get("ok"))
-                  next_action = phases[phase_index + 1] if phase_index + 1 < len(phases) else "этапы магазина завершены"
+                  next_action = phases[phase_index + 1] if phase_index + 1 < len(phases) else ("только выбранная фаза завершена" if bounded_phase else "этапы магазина завершены")
                   with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as checkpoint_file:
                       if not summary_header_written:
                           checkpoint_file.write("### Контроль публикации WB\n\n| Кабинет | Период | Фаза | Версия источника | Итог | Проверка чтением | Следующее действие |\n|---|---|---|---|---|---|---|\n")
@@ -473,6 +524,12 @@ jobs:
                       print("STORE=" + store_id + " PHASE=" + phase + " STATUS=NO_SOURCE_DATA;source_max=" + str(source_facts["max"]), flush=True)
                   else:
                       print("STORE=" + store_id + " PHASE=" + phase + " OK=yes", flush=True)
+              if bounded_phase:
+                  if not any(s == store_id for s, _ in failed_phases) and "day" in (store_result.get("summary") or {}):
+                      verified.append(store_result)
+                      checkpoint_resume(store_id, "complete")
+                      print("WB_BOUNDED_SUMMARY_OK=store:" + store_id + ";phase:" + bounded_phase + ";readback=verified", flush=True)
+                  continue
               missing_state = []
               summary_state = store_result.get("summary") or {}
               missing_summary = [grain for grain in ("day", "week", "month") if grain not in summary_state]
@@ -554,7 +611,10 @@ jobs:
                   else:
                       checkpoint_file.write("\n| all | current | " + retry_phase + " | unknown | RETRY_REQUIRED | этап не прошёл проверку | повторить с этой фазы |\n")
               raise SystemExit("WB finance phased publication incomplete: " + json.dumps({"verified": len(verified), "expected": len(expected), "errors": errors}, ensure_ascii=False))
-          print("WB_FINANCE_PHASED_PUBLICATION_OK stores=" + str(len(verified)), flush=True)
+          if re.fullmatch(r"summary_day_\d{4}_\d{2}", resume_phase_input) and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+              print("WB_BOUNDED_FINANCE_PUBLICATION_OK stores=" + str(len(verified)), flush=True)
+          else:
+              print("WB_FINANCE_PHASED_PUBLICATION_OK stores=" + str(len(verified)), flush=True)
           PY
 
       # Publish output survives a failed step; the exact terminal marker is visible
