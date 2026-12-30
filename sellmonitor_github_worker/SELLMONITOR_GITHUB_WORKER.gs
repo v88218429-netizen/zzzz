@@ -5243,8 +5243,119 @@ function sellmonitorGithubPublishAdClusters_(body) {
           source:body.source,quality:body.quality};
 }
 
+/* WB_SELECTED_TRAFFIC_DAILY_REPAIR_V1: scoped append-only native 04 recovery. */
+function wbSelectedTrafficRowsV1_(alias, datasets, observed) {
+  const need=(x,s)=>{if(!x)throw Error('WB_SELECTED_TRAFFIC_'+s);};
+  const days=['2026-12-28','2026-12-29','2026-12-30'], ds=Object.keys(datasets).sort();
+  need(JSON.stringify(ds)===JSON.stringify(['ads','funnel','organic']),'DATASETS');
+  const g={}; days.forEach(d=>g[d]={ads:[],funnel:[],organic:[]});
+  for(const name of ds){
+    const rows=datasets[name];need(Array.isArray(rows)&&rows.length>0&&rows.length<=3000,'ROWS');
+    const seen=new Set();
+    rows.forEach(r=>{
+      need(Array.isArray(r)&&r[0]===alias&&days.includes(r[1]),'ROW_SCOPE');
+      const width=name==='ads'?13:name==='funnel'?9:14;
+      need(r.length===width&&r.every(x=>typeof x==='string'&&x.length<=1000),'ROW_WIDTH');
+      const id=r[name==='ads'?3:2],campaign=name==='ads'?r[2]:'';
+      need(/^[1-9][0-9]{0,15}$/.test(id)&&(name!=='ads'||/^[1-9][0-9]{0,15}$/.test(campaign)),'ROW_KEY');
+      const k=[r[1],id,campaign].join('|');need(!seen.has(k),'DUP_KEY');seen.add(k);g[r[1]][name].push(r);
+    });
+  }
+  function num(v){if(v==='')return null;const n=Number(v);need(Number.isFinite(n)&&n>=0,'NUMERIC');return n;}
+  function sum(rows,i){const v=rows.map(r=>num(r[i]));return v.some(x=>x===null)?'':v.reduce((a,b)=>a+b,0);}
+  return days.map(d=>{
+    const x=g[d];need(x.ads.length&&x.funnel.length&&x.organic.length,'DATE_GAP');
+    const views=sum(x.ads,4),clicks=sum(x.ads,5),spend=sum(x.ads,8),paidOrders=sum(x.ads,7);
+    const opens=sum(x.funnel,4),carts=sum(x.funnel,5),orders=sum(x.funnel,6),rub=sum(x.funnel,7);
+    // Whole-day organic requires aligned exact product denominators AND complete source flags.
+    let paid='',organic='',state='НЕПОЛНО · не считать нулём';
+    if(x.organic.every(r=>r[10]==='DERIVED_COMPLETE')){
+      const f=new Map(x.funnel.map(r=>[r[2],num(r[4])])), a=new Map(), os=new Set();let exact=true;
+      x.ads.forEach(r=>{const n=num(r[5]);if(n===null)exact=false;else a.set(r[3],(a.get(r[3])||0)+n);});
+      x.organic.forEach(r=>{
+        const sku=r[2],t=num(r[4]),p=num(r[5]),o=num(r[6]);os.add(sku);
+        if(t===null||p===null||o===null||f.get(sku)!==t||(a.get(sku)||0)!==p||t-p!==o)exact=false;
+      });
+      if(os.size!==f.size||Array.from(a.keys()).some(k=>!os.has(k)))exact=false;
+      if(exact&&clicks!==''&&opens!==''&&sum(x.organic,4)===opens&&sum(x.organic,5)===clicks){
+        paid=sum(x.organic,5);organic=sum(x.organic,6);state='ПОЛНЫЙ РАСЧЁТ';
+      }else state='РАСХОЖДЕНИЕ · значения скрыты';
+    }
+    return [d,views,clicks,spend,paidOrders,opens,carts,orders,rub,paid,organic,state,x.ads.length,x.funnel.length,x.organic.length,observed,'WB Promotion /adv/v3/fullstats; WB Analytics products/history'];
+  });
+}
+function wbSelectedTrafficAppendPlanV1_(incoming, oldRows, oldFormulas, oldNotes, cfg, dayValue, digest) {
+  const need=(x,s)=>{if(!x)throw Error('WB_SELECTED_TRAFFIC_'+s);};
+  const seen=new Set(),lastDays=[];let prior='';
+  need(oldRows.length===oldFormulas.length&&oldRows.length===oldNotes.length,'SNAPSHOT');
+  oldRows.forEach((r,i)=>{
+    const d=dayValue(r[0]);
+    if(!d){need(r.every(x=>x===''||x==null)&&oldFormulas[i].every(x=>!x)&&oldNotes[i].every(x=>!x),'EMPTY_ROW_OCCUPIED');return;}
+    need(/^\d{4}-\d{2}-\d{2}$/.test(d)&&!seen.has(d)&&d>=prior,'NATIVE_DATE_ORDER');
+    seen.add(d);lastDays.push(d);prior=d;
+  });
+  const planned=[],preserved=[],blocked=[];
+  incoming.forEach(r=>{
+    const day=r[0];need(r.length===17,'CANDIDATE_WIDTH');
+    if(seen.has(day)){preserved.push(day);return;}
+    if(day<prior){blocked.push(day);return;}
+    const idx=cfg.lastRow+planned.length+1;
+    need(idx<=cfg.maxRows,'CAPACITY');
+    const values=cfg.alias==='aa'?r.concat(['Предварительно · покрытие проверить']):r.slice();
+    planned.push({row:idx,day,values});prior=day;
+  });
+  const identity=digest(JSON.stringify([cfg.alias,cfg.book,cfg.lastRow,cfg.maxRows,cfg.sourceDigest,oldRows,oldFormulas,oldNotes,planned]));
+  return {planned,preserved,blocked,identity};
+}
+function sellmonitorGithubSelectedTrafficDailyRepairV1_(body) {
+  const need=(x,s)=>{if(!x)throw Error('WB_SELECTED_TRAFFIC_'+s);};
+  const scopes={aa:{name:'AIR',book:'1-j79hqo5cKfz72SVqWzgFTV4eJeaNH2W5RsPr1P4rNg'},yv:{name:'Хозяюшка',book:'1H_UpoQa0ZsY3hnnS6R4cM2xXiqezFRYa0ZDLhVYfZbQ'}},a=String(body.store_alias||''),cfg=scopes[a];
+  const mode=body.mode, allowed=['action','token','selected_daily_repair','store_alias','mode','sync_status','datasets','source_digest','archive_sha256','expected_plan'];
+  need(cfg&&body.action==='publish_wb_traffic'&&body.selected_daily_repair===true&&['PLAN_ONLY','APPLY_SCOPED'].includes(mode)&&Object.keys(body).every(k=>allowed.includes(k)),'REQUEST');
+  need(typeof body.token==='string'&&body.token.length>0,'AUTH');
+  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+  need(hex(body.source_digest)&&hex(body.archive_sha256),'DIGEST');
+  if(mode==='PLAN_ONLY')need(body.expected_plan==null,'PLAN_MODE');
+  else need(hex(body.expected_plan),'PLAN_KEY');
+  const status=body.sync_status||{},obs=String(status.finishedAt||''),stamp=Date.parse(obs);
+  need(status.shops&&status.shops[a]&&status.shops[a].ok===true&&Number.isFinite(stamp)&&stamp<=Date.now()+60000&&Utilities.formatDate(new Date(stamp),'Europe/Moscow','yyyy-MM-dd')==='2026-12-30','SOURCE_STATUS');
+  // Selected scoped mode validates only its own cabinet/date; the original broad route remains unchanged.
+  const sourceDigest=sellmonitorGithubSha256Hex_(JSON.stringify([a,obs,body.archive_sha256,body.datasets]));
+  need(sourceDigest===body.source_digest,'SOURCE_DIGEST');
+  const incoming=wbSelectedTrafficRowsV1_(a,body.datasets,obs);
+  ['ads','funnel','organic'].forEach(name=>sellmonitorGithubNormalizeWbTrafficRows_(name,body.datasets[name],obs));
+  const lock=LockService.getScriptLock();need(lock.tryLock(1000),'OWNER_BUSY');
+  try {
+    const ss=SpreadsheetApp.openById(cfg.book),sh=ss.getSheetByName('04_Трафик');
+    need(ss.getId()===cfg.book&&sh,'TARGET');
+    const headers=['Дата','Показы рекламы','Клики рекламы','Расход рекламы, ₽','Заказы рекламы','Переходы в карточку','Добавления в корзину','Заказы воронки','Сумма заказов воронки, ₽','Клики рекламы для сверки','Органические клики (расчёт)','Статус расчёта органики','Строк рекламы','Строк воронки','Строк расчёта органики','Идентификатор сбора','Источники'];
+    if(a==='aa')headers.push('Состояние дня');
+    const w=headers.length,last=sh.getLastRow(),maxRows=sh.getMaxRows();
+    need(last>=1&&last<=5000&&sh.getMaxColumns()>=w&&JSON.stringify(sh.getRange(1,1,1,w).getDisplayValues()[0])===JSON.stringify(headers),'HEADER');
+    const range=last>1?sh.getRange(2,1,last-1,w):null,old=range?range.getValues():[],fm=range?range.getFormulas():[],notes=range?range.getNotes():[];
+    function dayValue(x){return x instanceof Date&&!isNaN(x.getTime())?Utilities.formatDate(x,ss.getSpreadsheetTimeZone(),'yyyy-MM-dd'):String(x||'').trim().slice(0,10);}
+    const p=wbSelectedTrafficAppendPlanV1_(incoming,old,fm,notes,{alias:a,book:cfg.book,lastRow:last,maxRows,sourceDigest},dayValue,sellmonitorGithubSha256Hex_);
+    const reply={ok:true,action:'publish_wb_traffic',selected_daily_repair:true,scope:a,source_digest:sourceDigest,plan_key:p.identity,observed_at:obs,planned_days:p.planned.map(r=>r.day),preserved_existing_days:p.preserved,blocked_non_tail_days:p.blocked,native_writes:0,readback:false};
+    if(mode==='PLAN_ONLY')return reply;
+    need(body.expected_plan===p.identity,'PLAN_CHANGED');
+    if(!p.planned.length){reply.readback=true;return reply;}
+    function uv(v){return typeof v==='number'?{numberValue:v}:{stringValue:String(v)};}
+    const note='WB_SELECTED_TRAFFIC_DAILY_REPAIR_V1; observed archive '+obs+'; SHA256 '+body.archive_sha256+'; selected cabinet '+a+'; observed partial, not complete roster';
+    const requests=p.planned.map(r=>({updateCells:{range:{sheetId:sh.getSheetId(),startRowIndex:r.row-1,endRowIndex:r.row,startColumnIndex:0,endColumnIndex:w},rows:[{values:r.values.map((v,i)=>({userEnteredValue:uv(v),...(i===15?{note}:{})}))}],fields:'userEnteredValue,note'}}));
+    // Only the verified reserved empty tail. No insert, clear, historical replacement, or other sheet.
+    for(const r of p.planned){const z=sh.getRange(r.row,1,1,w);need(z.getValues()[0].every(v=>v===''||v==null)&&z.getFormulas()[0].every(v=>!v)&&z.getNotes()[0].every(v=>!v),'TAIL_RACE');}
+    Sheets.Spreadsheets.batchUpdate({requests},cfg.book);
+    SpreadsheetApp.flush();
+    const back=range?range.getValues():[],bf=range?range.getFormulas():[],bn=range?range.getNotes():[];
+    need(JSON.stringify([back,bf,bn])===JSON.stringify([old,fm,notes]),'NON_TARGET_CHANGED');
+    for(const r of p.planned){const q=sh.getRange(r.row,1,1,w),v=q.getValues()[0];need(dayValue(v[0])===r.day&&v.slice(1).every((x,i)=>typeof r.values[i+1]==='number'?typeof x==='number'&&Math.abs(x-r.values[i+1])<1e-8:String(x)===String(r.values[i+1]))&&q.getNotes()[0][15]===note,'READBACK');}
+    reply.native_writes=p.planned.length*w;reply.readback=true;return reply;
+  }finally{lock.releaseLock();}
+}
+
 function sellmonitorGithubPublishWbTraffic_(body) {
   body = body || {};
+  if (body.selected_daily_repair===true) return sellmonitorGithubSelectedTrafficDailyRepairV1_(body);
   var status = body.sync_status || {};
   var shops = status.shops || {};
   ['ap','aa','yv'].forEach(function(shop) {
