@@ -475,6 +475,32 @@ def collect_snapshots(out: pathlib.Path) -> dict[str, Any]:
     return {**manifest, "available_cabinets": available}
 
 
+def _search_receipt_status(result: Any, expected: int) -> tuple[str, int]:
+    """Fail closed with bounded non-sensitive diagnostics; never log the raw response."""
+    if not isinstance(result, dict):
+        return "RESPONSE_NOT_OBJECT", 0
+    if result.get("ok") is not True:
+        return "RESPONSE_NOT_OK", 0
+    if result.get("skipped"):
+        return "RESPONSE_SKIPPED", 0
+    if "search_rows" not in result or result["search_rows"] is None:
+        return "SEARCH_ROWS_MISSING", 0
+    raw = result["search_rows"]
+    if type(raw) is int:
+        written = raw
+    elif isinstance(raw, str) and re.fullmatch(r"[0-9]{1,12}", raw):
+        written = int(raw)
+    else:
+        return "SEARCH_ROWS_INVALID", 0
+    if written < 0:
+        return "SEARCH_ROWS_INVALID", 0
+    if written < expected:
+        return "SEARCH_ROWS_SHORT", written
+    if written > expected:
+        return "SEARCH_ROWS_EXCESS", written
+    return "ACCEPTED", written
+
+
 def publish_snapshots(out: pathlib.Path, bridge_url: str, bridge_key: str) -> dict[str, int]:
     """Send only factual rows to the authenticated Sheets bridge, never Git."""
     if not bridge_url or not bridge_key:
@@ -516,9 +542,9 @@ def publish_snapshots(out: pathlib.Path, bridge_url: str, bridge_key: str) -> di
             ) from exc
         except Exception as exc:
             raise RuntimeError(f"{cabinet}: authenticated search publication failed: {type(exc).__name__}") from exc
-        written = int(result.get("search_rows") or 0) if isinstance(result, dict) else 0
-        if not isinstance(result, dict) or result.get("ok") is not True or result.get("skipped") or written != len(rows):
-            raise RuntimeError(f"{cabinet}: search publication row-count or acceptance mismatch")
+        receipt_status, written = _search_receipt_status(result, len(rows))
+        if receipt_status != "ACCEPTED":
+            raise RuntimeError(f"{cabinet}: search publication row-count or acceptance mismatch; reason={receipt_status}")
         counts[cabinet] = written
         print(f"{cabinet}: published factual position rows={written}; source={snap['trust_status']}")
     return counts

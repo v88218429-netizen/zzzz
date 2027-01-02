@@ -102,6 +102,32 @@ class SearchSnapshotTests(unittest.TestCase):
             self.assertEqual(received[1].method, "GET")
             self.assertEqual(received[1].url.path, "/exec/echo")
 
+    def test_receipt_mismatch_diagnostics_remain_fail_closed(self):
+        cases = [
+            (None, "RESPONSE_NOT_OBJECT"),
+            ({"ok": False, "search_rows": 2}, "RESPONSE_NOT_OK"),
+            ({"ok": True, "skipped": True, "search_rows": 2}, "RESPONSE_SKIPPED"),
+            ({"ok": True}, "SEARCH_ROWS_MISSING"),
+            ({"ok": True, "search_rows": None}, "SEARCH_ROWS_MISSING"),
+            ({"ok": True, "search_rows": True}, "SEARCH_ROWS_INVALID"),
+            ({"ok": True, "search_rows": 2.9}, "SEARCH_ROWS_INVALID"),
+            ({"ok": True, "search_rows": "2.0"}, "SEARCH_ROWS_INVALID"),
+            ({"ok": True, "search_rows": -1}, "SEARCH_ROWS_INVALID"),
+            ({"ok": True, "search_rows": 1}, "SEARCH_ROWS_SHORT"),
+            ({"ok": True, "search_rows": 3}, "SEARCH_ROWS_EXCESS"),
+            ({"ok": True, "search_rows": 2}, "ACCEPTED"),
+            ({"ok": True, "search_rows": "2"}, "ACCEPTED"),
+        ]
+        for result, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(search._search_receipt_status(result, 2)[0], expected)
+
+    def test_receipt_diagnostic_does_not_expose_raw_private_response(self):
+        result = {"ok": False, "secret": "fake-secret", "search_rows": 2}
+        status, _ = search._search_receipt_status(result, 2)
+        self.assertEqual(status, "RESPONSE_NOT_OK")
+        self.assertNotIn("fake-secret", status)
+
     def test_full_acceptance_stays_red_when_one_source_is_unavailable(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
             "WB_API_TOKEN_AA": "air-test-token",
