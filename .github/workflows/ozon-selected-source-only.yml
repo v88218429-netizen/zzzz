@@ -1,0 +1,60 @@
+name: Ozon selected source-only encrypted (no native write)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ozon-selected-source-only.yml'
+      - '.github/workflows/ozon-performance-probe.yml'
+      - '.github/workflows/ozon-selected-phrase-probe.yml'
+      - 'ozon_performance_radar/selected_source_only.py'
+      - 'ozon_performance_radar/test_selected_source_only.py'
+  workflow_dispatch:
+    inputs:
+      store:
+        required: true
+        type: choice
+        options: [DOM, HOZYAIKA]
+      day:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests cryptography
+      - run: python3 -m unittest discover -s ozon_performance_radar -p test_selected_source_only.py
+  selected:
+    needs: offline
+    if: github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg' && github.run_attempt == 1 && (inputs.store == 'DOM' || inputs.store == 'HOZYAIKA')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: ozon-performance-provider-${{ inputs.store }}
+      queue: max
+      cancel-in-progress: false
+    env:
+      OZON_STORE: ${{ inputs.store }}
+      OZON_SOURCE_DAY: ${{ inputs.day }}
+      OZON_SELECTED_SOURCE_ONLY: 'yes'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests cryptography
+      - name: Existing provider lease cooldown
+        run: sleep 60
+      - name: Selected own encrypted source only
+        env:
+          OZON_PROVIDER_LEASE_READY: 'yes'
+          OZON_PERF_CLIENT_SECRET: ${{ secrets[inputs.store == 'DOM' && 'OZON_PERF_DOM_SECRET' || 'OZON_PERF_HOZYAIKA_SECRET'] }}
+        run: python3 ozon_performance_radar/selected_source_only.py

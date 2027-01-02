@@ -72,6 +72,10 @@ jobs:
             secret_name: OZON_PERF_HOZYAIKA_SECRET
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    concurrency:
+      group: ozon-performance-provider-${{ matrix.store }}
+      queue: max
+      cancel-in-progress: false
     env:
       OZON_STORE: ${{ matrix.store }}
       OZON_CURRENT_ONLY_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.current_only_probe == true }}
