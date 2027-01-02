@@ -1,0 +1,133 @@
+{
+  "generated_at": "2027-01-02T04:32:56.168700+00:00",
+  "health": "degraded",
+  "acceptance_ready": false,
+  "acceptance_status": "not_ready",
+  "acceptance_blockers": [
+    "Саныч: обход рекламы не подтверждён в пределах последних 120 мин. (текущий проход 34/35 кампаний, 66/66 товаров; подтверждённого недавнего полного обхода нет).",
+    "AIR: обход рекламы не подтверждён в пределах последних 120 мин. (текущий проход 8/9 кампаний, 65/65 товаров; подтверждённого недавнего полного обхода нет).",
+    "Хозяюшка: обход рекламы не подтверждён в пределах последних 120 мин. (текущий проход 33/38 кампаний, 80/84 товаров; подтверждённого недавнего полного обхода нет).",
+    "AIR: юнит-экономика подтверждена для 64/65 рекламируемых товаров по точному nmID и кабинету.",
+    "Хозяюшка: юнит-экономика подтверждена для 59/84 рекламируемых товаров по точному nmID и кабинету."
+  ],
+  "optional_data_warnings": [
+    "Поисковые факты неполные: свежих 0/2423, заблокировано 2423; рекламные решения не используют их как обязательное условие."
+  ],
+  "acceptance_economics": {
+    "snapshot_date": "2027-01-02",
+    "age_days": 0,
+    "coverage_by_shop": {
+      "ap": {
+        "advertised_products": 66,
+        "matched_products": 66,
+        "decision_ready_products": 66
+      },
+      "aa": {
+        "advertised_products": 65,
+        "matched_products": 64,
+        "decision_ready_products": 64
+      },
+      "yv": {
+        "advertised_products": 84,
+        "matched_products": 59,
+        "decision_ready_products": 59
+      }
+    }
+  },
+  "acceptance_query_facts": {
+    "status": "blocked",
+    "rows": 2423,
+    "fresh_rows": 0,
+    "blocked_rows": 2423,
+    "ready_query_actions": 0
+  },
+  "connected_cabinets": 3,
+  "clean_cabinets": 3,
+  "expected_cabinets": 3,
+  "sheets_live": true,
+  "dashboard_published": true,
+  "optimizer_state_shops": 3,
+  "optimizer_sweeps_complete": 0,
+  "optimizer_sweep_progress": {
+    "ap": {
+      "sweep_id": 500,
+      "campaigns_seen": 34,
+      "campaigns_total": 35,
+      "products_seen": 66,
+      "products_total": 66,
+      "campaign_product_pairs_seen": 190,
+      "campaign_product_pairs_total": 192,
+      "campaign_product_pairs_scanned": 0,
+      "cursor_before": 4,
+      "cursor_after": 16,
+      "eligible_campaigns": 35,
+      "campaigns_scanned": 12,
+      "scan_error_count": 0,
+      "last_completed_at": null,
+      "complete": false
+    },
+    "aa": {
+      "sweep_id": 693,
+      "campaigns_seen": 8,
+      "campaigns_total": 9,
+      "products_seen": 65,
+      "products_total": 65,
+      "campaign_product_pairs_seen": 156,
+      "campaign_product_pairs_total": 157,
+      "campaign_product_pairs_scanned": 0,
+      "cursor_before": 0,
+      "cursor_after": 0,
+      "eligible_campaigns": 9,
+      "campaigns_scanned": 9,
+      "scan_error_count": 0,
+      "last_completed_at": null,
+      "complete": false
+    },
+    "yv": {
+      "sweep_id": 567,
+      "campaigns_seen": 33,
+      "campaigns_total": 38,
+      "products_seen": 80,
+      "products_total": 84,
+      "campaign_product_pairs_seen": 176,
+      "campaign_product_pairs_total": 191,
+      "campaign_product_pairs_scanned": 0,
+      "cursor_before": 0,
+      "cursor_after": 12,
+      "eligible_campaigns": 38,
+      "campaigns_scanned": 12,
+      "scan_error_count": 0,
+      "last_completed_at": null,
+      "complete": false
+    }
+  },
+  "optimizer_sweep_error_counts": {
+    "ap": 0,
+    "aa": 0,
+    "yv": 0
+  },
+  "query_status": "needs_refresh",
+  "query_facts_status": "blocked",
+  "query_operational_ready": false,
+  "query_rows": 2423,
+  "fresh_query_rows": 0,
+  "blocked_query_rows": 2423,
+  "ready_query_actions": 0,
+  "search_publish": {
+    "air": {
+      "ok": true,
+      "skipped": true,
+      "reason": "wb_search_no_query_rows",
+      "cabinet": "air",
+      "observed_at": "2027-01-02T04:16:48.656152+00:00"
+    },
+    "hozyushka": {
+      "ok": true,
+      "skipped": true,
+      "reason": "wb_search_no_query_rows",
+      "cabinet": "hozyushka",
+      "observed_at": "2027-01-02T04:17:17.046125+00:00"
+    }
+  },
+  "source_error_stages": []
+}
