@@ -70,7 +70,13 @@ def self_test():
     assert classify_clasp_failure("Error 403: permission denied")=="PERMISSION"
     assert classify_clasp_failure("access token expired")=="AUTH"
     assert parse_version("xsynth @695", "synth") is None
-    print("OWNER_PREFLIGHT_SYNTHETIC=17_PASS")
+    assert immutable_diff({"X":"a","Y":"b"},{"X":"c","Y":"b"})==[("X","a","c")]
+    try:
+        immutable_diff({"X":"a"},{"Y":"a"})
+    except ValueError as e:
+        assert str(e)=="PROJECT_FILE_SET_CHANGED"
+    else: raise AssertionError("HEAD file-set guard failed")
+    print("OWNER_PREFLIGHT_SYNTHETIC=19_PASS")
 
 def read_config():
     # Reuse existing owner's deployed project selector; do not duplicate any IDs.
@@ -186,10 +192,16 @@ def inspect_processes(script_id):
     except Exception:
         print("OWNER_PROCESS_SNAPSHOT=UNKNOWN_RESPONSE")
 
+
+def immutable_diff(before,after):
+    if set(before)!=set(after):
+        raise ValueError("PROJECT_FILE_SET_CHANGED")
+    return [(k,before[k],after[k]) for k in sorted(before) if before[k]!=after[k]]
+
 def main():
     script_id,deployment_id=read_config()
-    # Use the same already configured owner clasp path as the precise release.
-    # Unlike the previous REST attempt, no deployment retrieval is guessed.
+    # Read established owner deployment, immutable source, and current editable
+    # base. No assumption of an immutable candidate version; no mutation.
     with tempfile.TemporaryDirectory(prefix="sanych-owner-preflight-") as tmp:
         root=Path(tmp)
         owner=config_dir(root,"owner",script_id)
@@ -201,23 +213,34 @@ def main():
         if version!=695:
             raise StageFailure("LIST_DEPLOYMENTS;EXPECTED_695_MISMATCH")
         current=config_dir(root,"current695",script_id)
-        candidate=config_dir(root,"candidate696",script_id)
+        head=config_dir(root,"editable-head",script_id)
         invoke_clasp("PULL_V695",["pull","--versionNumber","695"],current)
         print("OWNER_IMMUTABLE_V695=READ")
-        invoke_clasp("PULL_V696",["pull","--versionNumber","696"],candidate)
-        print("OWNER_IMMUTABLE_V696=READ")
-        before,after=snapshot(current),snapshot(candidate)
+        invoke_clasp("PULL_HEAD",["pull"],head)
+        print("OWNER_EDITABLE_HEAD=READ")
+        before,after=snapshot(current),snapshot(head)
+        print("OWNER_IMMUTABLE_FILE_COUNT="+str(len(before))+";OWNER_HEAD_FILE_COUNT="+str(len(after)))
         if set(before)!=set(after):
-            raise StageFailure("COMPARE_IMMUTABLE;FILE_SET_CHANGED")
-        changed=sum(before[k]!=after[k] for k in before)
-        print("OWNER_IMMUTABLE_FILE_COUNT="+str(len(before))+";CANDIDATE_CHANGED_FILE_COUNT="+str(changed))
-        if changed!=2:
-            raise StageFailure("COMPARE_IMMUTABLE;EXACT_TWO_FILE_DIFF_UNPROVEN")
-        # Read the pointer again after both immutable reads. Never infer a
-        # runtime lease or reviewed digest match from an unchanged pointer.
+            raise StageFailure("COMPARE_HEAD;FILE_SET_CHANGED")
+        changed=immutable_diff(before,after)
+        print("OWNER_HEAD_CHANGED_FILE_COUNT="+str(len(changed)))
+        # Do not print file paths or contents: equality is reviewed from hashes.
+        for key,old,new in changed:
+            key_hash=hashlib.sha256(key.encode()).hexdigest()
+            print("OWNER_HEAD_DIFF_FILE_KEY_SHA256="+key_hash+";IMMUTABLE_SHA256="+old+";HEAD_SHA256="+new)
         if parse_version(invoke_clasp("RECHECK_DEPLOYMENTS",["list-deployments"],owner),deployment_id)!=version:
             raise StageFailure("RECHECK_DEPLOYMENTS;POINTER_CHANGED")
         print("OWNER_IMMUTABLE_PROJECT_SET=UNCHANGED;STABLE_POINTER=UNCHANGED")
+        # Immutable version capacity is just observation, not a request to create.
+        try:
+            versions=invoke_clasp("LIST_VERSIONS",["list-versions"],owner)
+            numbers=[int(x) for x in re.findall(r"(?m)^\s*(\d+)\s+-",versions)]
+            if numbers:
+                print("OWNER_VERSION_COUNT="+str(len(set(numbers)))+";LATEST_VERSION="+str(max(numbers)))
+            else:
+                print("OWNER_VERSION_CAPACITY=UNKNOWN")
+        except StageFailure:
+            print("OWNER_VERSION_CAPACITY=UNKNOWN")
     inspect_processes(script_id)
     print("OWNER_PREFLIGHT=OPEN;EXACT_REVIEWED_DIGESTS_UNVERIFIED;LIVE_LEASE_UNVERIFIED")
 
