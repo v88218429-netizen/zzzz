@@ -1,0 +1,75 @@
+name: WB selected archived traffic 04 repair guarded
+on:
+  pull_request:
+    paths:
+      - "wb_worker/wb_selected_traffic_daily_repair_sender.py"
+      - "wb_worker/test_wb_selected_traffic_daily_repair_sender.py"
+      - "sellmonitor_github_worker/wb_selected_traffic_daily_repair.test.cjs"
+      - ".github/workflows/wb-selected-traffic-daily-repair.yml"
+  workflow_dispatch:
+    inputs:
+      store:
+        required: true
+        type: choice
+        options: [air_wb, hozyayushka_wb]
+      mode:
+        required: true
+        type: choice
+        options: [PLAN_ONLY, APPLY_SCOPED]
+      expected_plan:
+        description: "Exact PLAN_ONLY receipt plan key (required for apply)"
+        required: false
+        type: string
+      expected_source:
+        description: "Exact PLAN_ONLY source digest (required for apply)"
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node sellmonitor_github_worker/wb_selected_traffic_daily_repair.test.cjs
+      - run: python3 -m unittest discover -s wb_worker -p test_wb_selected_traffic_daily_repair_sender.py
+  selected:
+    if: github.repository == 'v88218429-netizen/zzzz' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/mainggg'
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: sellmonitor-wb-traffic-summary-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 8ca1f338eddecb5ad54fdeaa48716850a85d7367
+          path: .wb-encrypted-archive
+          persist-credentials: false
+      - name: Selected verified archive 28–30 only; no provider collection
+        env:
+          STATE_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          WEBHOOK_SECRET: ${{ secrets.SELLMONITOR_GITHUB_WEBHOOK_SECRET }}
+          SELECTED_STORE: ${{ inputs.store }}
+          SELECTED_MODE: ${{ inputs.mode }}
+          EXPECTED_PLAN: ${{ inputs.expected_plan }}
+          EXPECTED_SOURCE: ${{ inputs.expected_source }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          runtime="$(mktemp -d "$RUNNER_TEMP/wb-selected-traffic-repair-XXXXXX")"
+          trap 'rm -rf -- "$runtime"' EXIT
+          test -n "$STATE_SECRET"
+          case "$SELECTED_STORE" in air_wb|hozyayushka_wb) ;; *) exit 1 ;; esac
+          case "$SELECTED_MODE" in PLAN_ONLY|APPLY_SCOPED) ;; *) exit 1 ;; esac
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_SECRET \
+            -in .wb-encrypted-archive/state/traffic.tar.gz.enc -out "$runtime/traffic.tar.gz"
+          unset STATE_SECRET
+          python3 wb_worker/wb_selected_traffic_daily_repair_sender.py "$runtime/traffic.tar.gz" "$SELECTED_STORE" "$SELECTED_MODE"
