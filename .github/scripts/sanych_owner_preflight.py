@@ -3,6 +3,8 @@ import hashlib
 import json
 import os
 import re
+import subprocess
+import tempfile
 import sys
 import urllib.error
 import urllib.parse
@@ -61,7 +63,14 @@ def self_test():
     assert process_status({"processes":[{"processStatus":"UNKNOWN"}]})=="BUSY_OR_UNKNOWN"
     assert process_status({"nextPageToken":"more"})=="UNKNOWN"
     assert process_status({"processes":[{"processStatus":"COMPLETED"}]})=="OBSERVED_CLEAR"
-    print("OWNER_PREFLIGHT_SYNTHETIC=10_PASS")
+    assert parse_version(" - synthetic @695 - example", "synthetic")==695
+    assert parse_version(" - another @695", "synthetic") is None
+    assert parse_version("synthetic @695\nsynthetic @696", "synthetic") is None
+    assert classify_clasp_failure("Request failed with status code 404")=="NOT_FOUND"
+    assert classify_clasp_failure("Error 403: permission denied")=="PERMISSION"
+    assert classify_clasp_failure("access token expired")=="AUTH"
+    assert parse_version("xsynth @695", "synth") is None
+    print("OWNER_PREFLIGHT_SYNTHETIC=17_PASS")
 
 def read_config():
     # Reuse existing owner's deployed project selector; do not duplicate any IDs.
@@ -103,63 +112,125 @@ def credential_candidates(cfg):
         client_secret=find(c,{"client_secret","clientSecret"}) or find(cfg,{"client_secret","clientSecret"})
         yield access,refresh,client_id,client_secret
 
-def main():
-    script_id,deployment_id=read_config()
-    s,d=map(lambda x:urllib.parse.quote(x,safe=""),(script_id,deployment_id))
-    base=ROOT+"projects/"+s
-    cfg=json.loads(os.environ["CLASPRC_JSON"])
-    access=None
-    response=None
-    for token,refresh,client_id,client_secret in credential_candidates(cfg):
-        try:
-            if token:
-                response=read_json(base+"/deployments/"+d,token)
-                access=token
-                break
-        except urllib.error.HTTPError as e:
-            if e.code not in (401,403):raise
-            if e.code==403:continue
-        if refresh and client_id and client_secret:
-            form=urllib.parse.urlencode({"client_id":client_id,"client_secret":client_secret,"refresh_token":refresh,"grant_type":"refresh_token"}).encode()
-            try:
-                token=read_json("https://oauth2.googleapis.com/token",data=form)["access_token"]
-                response=read_json(base+"/deployments/"+d,token)
-                access=token
-                break
-            except urllib.error.HTTPError as e:
-                if e.code not in (400,401,403):raise
-    if not access: raise ValueError("OWNER_ACCESS_UNPROVEN")
-    if not exact_deployment(response,script_id,deployment_id,695):
-        raise ValueError("EXACT_CURRENT_VERSION_695_UNPROVEN")
-    before=read_json(base+"/content?versionNumber=695",access)
-    after=read_json(base+"/content?versionNumber=696",access)
-    changed=compare_contents(before,after)
-    if len(changed)!=2:
-        raise ValueError("EXACT_TWO_FILE_DIFF_UNPROVEN")
-    print("OWNER_DEPLOYMENT_POINTER=EXPECTED;IMMUTABLE_PROJECT_SET=UNCHANGED;CANDIDATE_CHANGED_FILE_COUNT=2")
+
+def parse_version(text, deployment):
+    versions = []
+    for line in text.splitlines():
+        matched = re.search(r"(?<![A-Za-z0-9_-])" + re.escape(deployment) + r"\s*@\s*(\d+)\b", line)
+        if matched: versions.append(int(matched.group(1)))
+    return versions[0] if len(versions)==1 else None
+
+def classify_clasp_failure(text):
+    text=text.lower()
+    if re.search(r"\b404\b|not found",text): return "NOT_FOUND"
+    if re.search(r"\b403\b|permission denied|forbidden|insufficient permission",text): return "PERMISSION"
+    if re.search(r"\b401\b|unauthorized|invalid_grant|not logged in|token expired|authentication",text): return "AUTH"
+    return "COMMAND_FAILED"
+
+class StageFailure(Exception):
+    pass
+
+def invoke_clasp(stage,args,cwd):
     try:
-        params=urllib.parse.urlencode([("scriptId",script_id),("pageSize","50")]+[("scriptProcessFilter.statuses",status) for status in ("RUNNING","PAUSED","DELAYED","UNKNOWN","PROCESS_STATUS_UNSPECIFIED")])
-        observed=read_json(ROOT+"processes:listScriptProcesses?"+params,access)
+        proc=subprocess.run(["clasp",*args],cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=75)
+    except subprocess.TimeoutExpired:
+        raise StageFailure(stage+";TIMEOUT") from None
+    except OSError:
+        raise StageFailure(stage+";COMMAND_UNAVAILABLE") from None
+    if proc.returncode:
+        # Inspect only to classify; never emit authenticated command output.
+        detail=(proc.stdout+proc.stderr).decode(errors="replace")
+        raise StageFailure(stage+";"+classify_clasp_failure(detail))
+    return proc.stdout.decode(errors="replace")
+
+def config_dir(root,name,script_id):
+    p=root/name
+    p.mkdir(mode=0o700)
+    (p/".clasp.json").write_text(json.dumps({"scriptId":script_id,"rootDir":"."}))
+    return p
+
+def snapshot(root):
+    if not (root/"appsscript.json").is_file():
+        raise StageFailure("IMMUTABLE_PULL;MANIFEST_MISSING")
+    result={str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in root.rglob("*") if p.is_file() and not p.name.startswith(".")}
+    if not result:
+        raise StageFailure("IMMUTABLE_PULL;CONTENT_MISSING")
+    return result
+
+def inspect_processes(script_id):
+    cfg=json.loads(os.environ["CLASPRC_JSON"])
+    candidates=list(credential_candidates(cfg))
+    if len(candidates)!=1:
+        print("OWNER_PROCESS_SNAPSHOT=UNKNOWN_PROFILE;LIVE_LEASE_UNVERIFIED")
+        return
+    access,refresh,client_id,client_secret=candidates[0]
+    params=urllib.parse.urlencode([("scriptId",script_id),("pageSize","50")]+[("scriptProcessFilter.statuses",status) for status in ("RUNNING","PAUSED","DELAYED","UNKNOWN","PROCESS_STATUS_UNSPECIFIED")])
+    url=ROOT+"processes:listScriptProcesses?"+params
+    try:
+        try:
+            if not access:
+                raise StageFailure("PROCESS_SNAPSHOT;ACCESS_UNAVAILABLE")
+            observed=read_json(url,access)
+        except urllib.error.HTTPError as e:
+            if e.code!=401 or not (refresh and client_id and client_secret):
+                raise
+            form=urllib.parse.urlencode({"client_id":client_id,"client_secret":client_secret,"refresh_token":refresh,"grant_type":"refresh_token"}).encode()
+            access=read_json("https://oauth2.googleapis.com/token",data=form)["access_token"]
+            observed=read_json(url,access)
         print("OWNER_PROCESS_SNAPSHOT="+process_status(observed))
     except urllib.error.HTTPError as e:
         print("OWNER_PROCESS_SNAPSHOT=UNKNOWN_HTTP_"+str(e.code))
-    # An apparently idle process snapshot is not a lock. Never authorize a
-    # deployment or canary until exact reviewed digests and a lease guard are
-    # independently proven. No write methods or deployment actions here.
+    except StageFailure:
+        print("OWNER_PROCESS_SNAPSHOT=UNKNOWN_ACCESS")
+    except Exception:
+        print("OWNER_PROCESS_SNAPSHOT=UNKNOWN_RESPONSE")
+
+def main():
+    script_id,deployment_id=read_config()
+    # Use the same already configured owner clasp path as the precise release.
+    # Unlike the previous REST attempt, no deployment retrieval is guessed.
+    with tempfile.TemporaryDirectory(prefix="sanych-owner-preflight-") as tmp:
+        root=Path(tmp)
+        owner=config_dir(root,"owner",script_id)
+        output=invoke_clasp("LIST_DEPLOYMENTS",["list-deployments"],owner)
+        version=parse_version(output,deployment_id)
+        if version is None:
+            raise StageFailure("LIST_DEPLOYMENTS;EXACT_STABLE_POINTER_UNPROVEN")
+        print("OWNER_DEPLOYMENT_POINTER_VERSION="+str(version))
+        if version!=695:
+            raise StageFailure("LIST_DEPLOYMENTS;EXPECTED_695_MISMATCH")
+        current=config_dir(root,"current695",script_id)
+        candidate=config_dir(root,"candidate696",script_id)
+        invoke_clasp("PULL_V695",["pull","--versionNumber","695"],current)
+        print("OWNER_IMMUTABLE_V695=READ")
+        invoke_clasp("PULL_V696",["pull","--versionNumber","696"],candidate)
+        print("OWNER_IMMUTABLE_V696=READ")
+        before,after=snapshot(current),snapshot(candidate)
+        if set(before)!=set(after):
+            raise StageFailure("COMPARE_IMMUTABLE;FILE_SET_CHANGED")
+        changed=sum(before[k]!=after[k] for k in before)
+        print("OWNER_IMMUTABLE_FILE_COUNT="+str(len(before))+";CANDIDATE_CHANGED_FILE_COUNT="+str(changed))
+        if changed!=2:
+            raise StageFailure("COMPARE_IMMUTABLE;EXACT_TWO_FILE_DIFF_UNPROVEN")
+        # Read the pointer again after both immutable reads. Never infer a
+        # runtime lease or reviewed digest match from an unchanged pointer.
+        if parse_version(invoke_clasp("RECHECK_DEPLOYMENTS",["list-deployments"],owner),deployment_id)!=version:
+            raise StageFailure("RECHECK_DEPLOYMENTS;POINTER_CHANGED")
+        print("OWNER_IMMUTABLE_PROJECT_SET=UNCHANGED;STABLE_POINTER=UNCHANGED")
+    inspect_processes(script_id)
     print("OWNER_PREFLIGHT=OPEN;EXACT_REVIEWED_DIGESTS_UNVERIFIED;LIVE_LEASE_UNVERIFIED")
 
 if __name__=="__main__":
     self_test()
     if sys.argv[1:]==["--read-only"]:
         try: main()
-        except urllib.error.HTTPError as e:
-            print("OWNER_PREFLIGHT=OPEN;HTTP_"+str(e.code))
+        except StageFailure as e:
+            # StageFailure strings above are fixed codes, never raw command data.
+            print("OWNER_PREFLIGHT=OPEN;"+str(e))
             sys.exit(1)
         except Exception as e:
-            # Never emit exception text, request URLs, owner identity or raw data.
-            safe_reasons={"CONTENT_MISSING","FILE_SCHEMA","DUPLICATE_FILE","PROJECT_FILE_SET_CHANGED","OWNER_SELECTOR_MISSING","AUTH_CONFIG_UNKNOWN","OWNER_ACCESS_UNPROVEN","EXACT_CURRENT_VERSION_695_UNPROVEN","EXACT_TWO_FILE_DIFF_UNPROVEN"}
-            reason=str(e) if isinstance(e,ValueError) and str(e) in safe_reasons else type(e).__name__
-            print("OWNER_PREFLIGHT=OPEN;"+reason)
+            print("OWNER_PREFLIGHT=OPEN;"+type(e).__name__)
             sys.exit(1)
     elif sys.argv[1:] != ["--self-test"]:
         sys.exit(2)
