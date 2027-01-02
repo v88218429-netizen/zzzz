@@ -28,10 +28,23 @@ jobs:
     if: github.repository == 'v88218429-netizen/zzzz' && github.ref == 'refs/heads/mainggg' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     needs: synthetic
     runs-on: ubuntu-latest
-    timeout-minutes: 6
-    env:
-      CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install existing clasp tooling
+        run: npm install -g @google/clasp
       - name: Inspect existing deployment and immutable project versions
-        run: python3 .github/scripts/sanych_owner_preflight.py --read-only
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLASPRC_JSON"
+          umask 077
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          python3 .github/scripts/sanych_owner_preflight.py --read-only
