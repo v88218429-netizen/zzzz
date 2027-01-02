@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import shutil
 import tempfile
 import sys
 import urllib.error
@@ -76,7 +77,16 @@ def self_test():
     except ValueError as e:
         assert str(e)=="PROJECT_FILE_SET_CHANGED"
     else: raise AssertionError("HEAD file-set guard failed")
-    print("OWNER_PREFLIGHT_SYNTHETIC=19_PASS")
+    synthetic_old=OLD_ANCHOR+b"\nold\n"
+    synthetic_new=NEW_ANCHOR+b"\nnew\n"
+    synthetic_live=b"prefix\n"+synthetic_old+END_ANCHOR+b"\nsuffix"
+    assert apply_reviewed_segment(synthetic_live,synthetic_old,synthetic_new)==b"prefix\n"+synthetic_new+END_ANCHOR+b"\nsuffix"
+    try:
+        apply_reviewed_segment(synthetic_live,synthetic_old+b"changed",synthetic_new)
+    except StageFailure as e:
+        assert str(e)=="PRIVATE_HEAD_ANCHOR;REVIEW_BASE_NOT_BYTE_IDENTICAL"
+    else:raise AssertionError("anchor mismatch did not fail closed")
+    print("OWNER_PREFLIGHT_SYNTHETIC=21_PASS")
 
 def read_config():
     # Reuse existing owner's deployed project selector; do not duplicate any IDs.
@@ -198,6 +208,148 @@ def immutable_diff(before,after):
         raise ValueError("PROJECT_FILE_SET_CHANGED")
     return [(k,before[k],after[k]) for k in sorted(before) if before[k]!=after[k]]
 
+
+REVIEW_BASE="9adce3905d49c7b51fd218b34fd89de1924047f6"
+REVIEW_HEAD="45072496c132cd39e60688c57f50017651256f31"
+REVIEW_PATH="sellmonitor_github_worker/SELLMONITOR_GITHUB_WORKER.gs"
+OLD_ANCHOR=b"function sellmonitorGithubWbInnerUpsert_(ss,sh,headers,rows,storeName){"
+NEW_ANCHOR=b"/* WB_INNER_SANYCH_DAY_LEGACY_SHADOW_V1"
+END_ANCHOR=b"function sellmonitorGithubWbInnerWriteJournal_(ss,cfg,res,built,sourceIds,phase){"
+OLD_REVIEWED_DIGEST="fc954ff7d0845d2918ecd13147799ad51fdb18b30adc3acfe6d3bf3f78500367"
+NEW_REVIEWED_DIGEST="34966cb773e4099b0f9c1fda7808cdadca6544f8cda6d2c99e5c083abc60ed91"
+EXPECTED_HEAD_WORKER="31889cfd2c4258baf3b0b01b171112a794abc430e9c4706514bfdff2400c9081"
+EXPECTED_OTHER_FIX="5d0eef1bbda040094a60bf3f70ac2b9039e0633d95bb686fbb79c99fb11bdb81"
+
+def digest(blob): return hashlib.sha256(blob).hexdigest()
+
+def unique_segment(blob, start, end):
+    if blob.count(start)!=1 or blob.count(end)!=1:
+        raise StageFailure("CANDIDATE_ANCHOR;MISSING_OR_AMBIGUOUS")
+    i,j=blob.index(start),blob.index(end)
+    if j<=i: raise StageFailure("CANDIDATE_ANCHOR;BAD_ORDER")
+    return i,j,blob[i:j]
+
+def invoke_private(stage, args, cwd=None, timeout=75):
+    # Never release source, credential or interpreter output in public logs.
+    try:
+        p=subprocess.run(args,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise StageFailure(stage+";TIMEOUT") from None
+    except OSError:
+        raise StageFailure(stage+";COMMAND_UNAVAILABLE") from None
+    if p.returncode:
+        raise StageFailure(stage+";FAILED")
+    return p.stdout
+
+def reviewed_segments():
+    # Exact public reviewed commits, not the changing default branch.
+    for rev in (REVIEW_BASE,REVIEW_HEAD):
+        invoke_private("FETCH_REVIEWED_REF",["git","fetch","--no-tags","--depth=1","origin",rev])
+    old_full=invoke_private("READ_REVIEW_BASE",["git","show",REVIEW_BASE+":"+REVIEW_PATH])
+    new_full=invoke_private("READ_REVIEW_HEAD",["git","show",REVIEW_HEAD+":"+REVIEW_PATH])
+    old=unique_segment(old_full,OLD_ANCHOR,END_ANCHOR)[2]
+    new=unique_segment(new_full,NEW_ANCHOR,END_ANCHOR)[2]
+    if digest(old)!=OLD_REVIEWED_DIGEST or digest(new)!=NEW_REVIEWED_DIGEST:
+        raise StageFailure("REVIEW_SEGMENT;DIGEST_MISMATCH")
+    if b".deleteRows(" in new or b"function sellmonitorGithubWbInnerSanychDayUpsertV3_" not in new:
+        raise StageFailure("REVIEW_SEGMENT;SCOPE_GUARD")
+    return old,new
+
+def apply_reviewed_segment(live,old,new):
+    i,j,actual=unique_segment(live,OLD_ANCHOR,END_ANCHOR)
+    if actual!=old:
+        raise StageFailure("PRIVATE_HEAD_ANCHOR;REVIEW_BASE_NOT_BYTE_IDENTICAL")
+    combined=live[:i]+new+live[j:]
+    if combined[:i]!=live[:i] or combined[i+len(new):]!=live[j:]:
+        raise StageFailure("CANDIDATE_SCOPE;OTHER_WORKER_BYTES_CHANGED")
+    return combined
+
+def candidate_logic_test(root,old,new):
+    # Synthetic-only fixture: real identity data is neither fetched nor printed.
+    # Mock digest is deliberately controlled to exercise positive/negative gate
+    # behavior; it does NOT prove the current private manifest matches.
+    path=root/"test-reviewed-upsert.cjs"
+    path.write_text(NODE_TEST)
+    a=root/"public-old-segment.js";b=root/"public-new-segment.js"
+    a.write_bytes(old);b.write_bytes(new)
+    invoke_private("CANDIDATE_REGRESSION",["node",str(path),str(a),str(b)],root)
+
+def stage_candidate(root,head,before,after):
+    # Exact witnesses observed in the prior authorized comparison. If another
+    # owner has changed anything, stop instead of overwriting their work.
+    if len(before)!=47 or len(after)!=47 or set(before)!=set(after):
+        raise StageFailure("CANDIDATE_SCOPE;EXPECTED_47_FILE_SET_MISMATCH")
+    changes=immutable_diff(before,after)
+    if len(changes)!=2 or set(x[2] for x in changes)!={EXPECTED_HEAD_WORKER,EXPECTED_OTHER_FIX}:
+        raise StageFailure("CANDIDATE_SCOPE;HEAD_WITNESS_CHANGED")
+    workers=[p for p in head.rglob("SELLMONITOR_GITHUB_WORKER.js") if p.is_file()]
+    if len(workers)!=1:
+        raise StageFailure("CANDIDATE_SCOPE;WORKER_MISSING_OR_AMBIGUOUS")
+    worker=workers[0]; rel=str(worker.relative_to(head))
+    live=worker.read_bytes()
+    if digest(live)!=EXPECTED_HEAD_WORKER:
+        raise StageFailure("CANDIDATE_SCOPE;WORKER_SHA_CHANGED")
+    old,new=reviewed_segments()
+    # Run regression on the exact reviewed pair even if the live anchor later
+    # proves different, so a missing applicability is never mistaken for CI.
+    candidate_logic_test(root,old,new)
+    print("REVIEWED_AP_SEGMENT_SYNTHETIC=10_PASS;MANIFEST_RUNTIME_UNVERIFIED")
+    combined=apply_reviewed_segment(live,old,new)
+    copy=root/"candidate-local-only"
+    shutil.copytree(head,copy)
+    candidate_worker=copy/rel
+    candidate_worker.write_bytes(combined)
+    invoke_private("PRIVATE_CANDIDATE_NODE_SYNTAX",["node","--check",str(candidate_worker)],copy)
+    check=snapshot(copy)
+    if set(check)!=set(after) or [k for k in after if check[k]!=after[k]]!=[rel]:
+        raise StageFailure("PRIVATE_CANDIDATE_SCOPE;OTHER_FILES_CHANGED")
+    if EXPECTED_OTHER_FIX not in check.values():
+        raise StageFailure("PRIVATE_CANDIDATE_SCOPE;OTHER_FIX_NOT_PRESERVED")
+    print("PRIVATE_CANDIDATE_SCOPE=47_OF_47;CHANGED_WORKER_COUNT=1;OTHER_46_UNCHANGED;OTHER_FIX_PRESERVED;OUTSIDE_AP_SEGMENT_UNCHANGED;NODE_SYNTAX=PASS")
+    print("NEW_INDEPENDENT_CANDIDATE_SHA256="+digest(combined)+";NOT_A_PRIOR_APPROVED_VERSION")
+    # Candidate is scoped and checked, but remains only in this ephemeral runner.
+    # Never create an Apps Script version, push source, or switch the pointer.
+
+NODE_TEST=r'''
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const old=fs.readFileSync(process.argv[2],'utf8'),nw=fs.readFileSync(process.argv[3],'utf8');
+const manifest=nw.match(/manifestHash='([0-9a-f]{64})'/)[1];
+let digestGood=true;
+const mock=()=>({
+  sellmonitorGithubWbInnerDateKey_:v=>String(v),
+  Utilities:{DigestAlgorithm:{SHA_256:'sha'},Charset:{UTF_8:'utf8'},computeDigest:()=>Array.from(Buffer.from(digestGood?manifest:'00'.repeat(32),'hex'))},
+  SMC_WB_INNER_SUMMARY_V1:{tabs:{day:'90_SM_Факт_Дни',archive:'archive'},chunk:10},
+  sellmonitorGithubWbInnerEnsureSheet_:()=>({}),
+  SpreadsheetApp:{flush:()=>{}},
+});
+const ctx=mock();vm.createContext(ctx);vm.runInContext(nw,ctx);
+const headers=Array(44).fill('');headers[40]='Статус источника';headers[41]='Источник';headers[42]='Загружено';headers[43]='Ключ';
+const rows=[];
+for(let i=0;i<618;i++){
+  const date='2026-12-'+String(21+Math.floor(i/103));
+  const key='D|'+date+'|sanych_wb|'+(i+1);
+  const r=Array(44).fill('');
+  r[0]='ДЕНЬ';r[1]=date;r[2]=date;r[3]=1;r[4]=1;r[5]='sanych_wb';r[6]=i+1;r[40]='FACTUAL_INNER_ANALYTICS';r[41]='SELLMONITOR_INNER_MCP';r[43]=key;
+  rows.push(r);
+  const shadow=r.slice();shadow[40]='LEGACY_DUPLICATE_SHADOW';shadow[43]='';rows.push(shadow);
+}
+const audit=(r=rows,incoming=[])=>ctx.sellmonitorGithubWbInnerSanychShadowAudit_(r,headers,'UTC',incoming);
+const clone=r=>r.map(x=>x.slice());
+assert.equal(audit().shadowCount,618);
+assert.equal(audit().keyed.length,618);
+assert.throws(()=>audit(rows.concat([rows[0]])),/CANONICAL_DUPLICATE/);
+assert.throws(()=>audit(rows.slice(0,-1)),/MANIFEST_MISMATCH/);
+let bad=clone(rows);bad[1][41]='WRONG';assert.throws(()=>audit(bad),/MARKER_INVALID/);
+assert.throws(()=>audit(rows,[rows[0],rows[0]]),/INCOMING_INVALID/);
+digestGood=false;assert.throws(()=>audit(),/MANIFEST_MISMATCH/);digestGood=true;
+assert(!nw.includes('.deleteRows('));
+const oldCtx=mock(),newCtx=mock();vm.createContext(oldCtx);vm.createContext(newCtx);vm.runInContext(old,oldCtx);vm.runInContext(nw,newCtx);
+const ss={getSpreadsheetTimeZone:()=> 'UTC'},sh={getLastRow:()=>1,getName:()=> 'other'};
+assert.deepEqual(JSON.parse(JSON.stringify(oldCtx.sellmonitorGithubWbInnerUpsert_(ss,sh,headers,[],'Other'))),JSON.parse(JSON.stringify(newCtx.sellmonitorGithubWbInnerUpsert_(ss,sh,headers,[],'Other'))));
+newCtx.sellmonitorGithubWbInnerSanychDayUpsertV3_=()=> 'AP_ONLY';
+assert.equal(newCtx.sellmonitorGithubWbInnerUpsert_(ss,{getName:()=> '90_SM_Факт_Дни'},headers,[],'Саныч'),'AP_ONLY');
+'''
+
 def main():
     script_id,deployment_id=read_config()
     # Read established owner deployment, immutable source, and current editable
@@ -241,8 +393,8 @@ def main():
                 print("OWNER_VERSION_CAPACITY=UNKNOWN")
         except StageFailure:
             print("OWNER_VERSION_CAPACITY=UNKNOWN")
-    inspect_processes(script_id)
-    print("OWNER_PREFLIGHT=OPEN;EXACT_REVIEWED_DIGESTS_UNVERIFIED;LIVE_LEASE_UNVERIFIED")
+        stage_candidate(root,head,before,after)
+    print("OWNER_PREFLIGHT=OPEN;LIVE_LEASE_UNVERIFIED_PRIOR_PROCESS_HTTP403;NO_VERSION_CREATED")
 
 if __name__=="__main__":
     self_test()
