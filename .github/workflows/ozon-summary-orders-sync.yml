@@ -443,6 +443,13 @@ jobs:
                       last = type(exc).__name__ + ":" + str(exc)[:240]
                       if attempt == 4:
                           raise RuntimeError("OZON_API_REQUEST_FAILED:" + api_context["store"] + ":" + api_context["flow"] + ":" + str(api_context["page"]) + ":" + endpoint + ":" + last)
+                      # FBS first-page timeout only: adapt within the original five-attempt budget.
+                      # An issued cursor is never reused with a different page limit.
+                      timed_out = isinstance(exc, TimeoutError) or (isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError))
+                      if (current_orders_only and target_cabinet == "1" and endpoint == "/v4/posting/fbs/list"
+                          and body.get("cursor") == "" and timed_out and type(body.get("limit")) is int and body["limit"] > 25):
+                          body["limit"] = max(25, body["limit"] // 2)
+                          print("OZON_FBS_RETRY_LIMIT="+str(body["limit"])+";reason=first_page_timeout;scope=current_dom", flush=True)
                       delay = 2 ** attempt
                   time.sleep(delay)
               raise RuntimeError("OZON_API_RETRY_EXHAUSTED:" + endpoint + ":" + str(last))
@@ -455,6 +462,16 @@ jobs:
               if not isinstance(postings, list):
                   raise RuntimeError("OZON_API_POSTINGS_MISSING")
               return result, postings, bool(result.get("has_next", response.get("has_next", False)))
+
+          def explicit_empty_terminal(response):
+              # Absence of has_next is not evidence of complete enumeration.
+              if not isinstance(response, dict):
+                  return False
+              page = response.get("result", response)
+              if not isinstance(page, dict) or page.get("postings") != []:
+                  return False
+              signals = [obj["has_next"] for obj in (response, page) if "has_next" in obj]
+              return bool(signals) and all(flag is False for flag in signals)
 
           def writer_lock_retry(result, store, attempt, stage):
               if not isinstance(result, dict):
@@ -493,6 +510,7 @@ jobs:
                   store_pages = 0
                   store_postings = 0
                   duplicate_postings = 0
+                  explicit_empty_flows = set()
                   # Same posting number across FBO/FBS is one posting, not two.
                   seen_postings = {}
                   def order_amount_minor(product, qty):
@@ -568,6 +586,8 @@ jobs:
                           "with": {"analytics_data": False, "financial_data": False},
                       }, headers)
                       page, postings, has_next = page_parts(response)
+                      if not cursor and explicit_empty_terminal(response):
+                          explicit_empty_flows.add("FBO")
                       store_pages += 1
                       store_postings += len(postings)
                       page_dates = []
@@ -618,14 +638,19 @@ jobs:
                   cursor = ""
                   seen_cursors = set()
                   previous_fbs_oldest = None
+                  fbs_limit = 100
                   while True:
                       api_context.update({"store": label, "flow": "FBS", "page": store_pages + 1})
                       body = {
-                          "dir": "DESC", "filter": dict(window, status=""), "limit": 100, "cursor": cursor,
+                          "dir": "DESC", "filter": dict(window, status=""), "limit": fbs_limit, "cursor": cursor,
                           "with": {"analytics_data": False, "financial_data": False},
                       }
                       response = api_post("/v4/posting/fbs/list", body, headers)
+                      # A reduced first-page limit stays fixed for all issued cursors.
+                      fbs_limit = body["limit"]
                       page, postings, has_next = page_parts(response)
+                      if not cursor and explicit_empty_terminal(response):
+                          explicit_empty_flows.add("FBS")
                       store_pages += 1
                       store_postings += len(postings)
                       page_dates = []
@@ -673,6 +698,12 @@ jobs:
                       if store_pages >= 5000:
                           raise RuntimeError("OZON_FBS_PAGE_GUARD:" + label)
 
+                  # This proof distinguishes a genuine empty source from incomplete/missing.
+                  # The deployed receiver does not yet advertise COMPLETE_EMPTY support.
+                  # Do not publish or pretend native zeros; surface a distinct diagnostic.
+                  if current_orders_only and not records_by_key and store_postings == 0 and explicit_empty_flows == {"FBO", "FBS"}:
+                      print("OZON_CURRENT_SOURCE_COMPLETE_EMPTY=true;cabinet="+cabinet+";day="+coverage_to+";native_write=false", flush=True)
+                      raise SystemExit("OZON_CURRENT_EMPTY_RECEIVER_CONTRACT_REQUIRED")
                   completed_accounts.append(cabinet)
                   store_page_counts[label] = store_pages
                   store_posting_counts[label] = store_postings
