@@ -6,8 +6,8 @@ import ast,hashlib,os,re,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 WF=ROOT/".github/workflows/ozon-summary-orders-sync.yml"
-# Re-reviewed: only current_orders_only live branch changed; stripped PLAN_ONLY bytes unchanged.
-DIGEST="8c190def97a5c0ee4337d167a84d722ef19fc7859c2ac138ba48992f0d1cdd07"
+# Re-reviewed: source timeout adaptation and explicit-empty fence; PLAN_ONLY has current_orders_only=false.
+DIGEST="9d06258348464dcaaaf60c9b42c69ba36a5bdca58295c0d5b3f6198e09dc8568"
 def load_plan():
     text=WF.read_text()
     step=text.index("      - name: Fetch Ozon Seller API pages, publish and verify this cabinet")
