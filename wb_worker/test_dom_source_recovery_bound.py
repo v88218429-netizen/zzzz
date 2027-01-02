@@ -298,5 +298,66 @@ class TestDomPilotFanout(unittest.TestCase):
             for event in ("schedule","workflow_dispatch"):
                 self.assertTrue(self.active(expr,event,"[dom-current-atomic-pilot-after-deploy]"))
 
+
+class TestCurrentDomAdaptiveAndEmpty(unittest.TestCase):
+    """Synthetic provider responses exercise the actual production script excerpt."""
+    def publish_tree(self):
+        section=next(textwrap.dedent(x.split("\n          PY",1)[0]) for x in WF.split("python - <<'PY'\n")[1:] if "def explicit_empty_terminal" in x)
+        return ast.parse(section)
+    def actual_nodes(self,*names):
+        tree=self.publish_tree()
+        nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names]
+        self.assertEqual(len(nodes),len(names))
+        return compile(ast.Module(body=nodes,type_ignores=[]),"<actual-ozon-source-contract>","exec")
+    def retry(self,error_count=2,cursor="",cabinet="1",current=True,http=None):
+        calls=[]
+        def open_url(req,timeout):
+            calls.append(json.loads(req.data)["limit"])
+            if len(calls)<=error_count:
+                if http is not None:
+                    raise urllib.error.HTTPError(req.full_url,http,"synthetic",{},io.BytesIO(b"{}"))
+                raise TimeoutError("synthetic")
+            return io.BytesIO(b'{"postings":[],"has_next":false}')
+        ns={"urllib":urllib,"json":json,"time":time,"api_context":{"store":"DOM","flow":"FBS","page":2},
+            "target_cabinet":cabinet,"current_orders_only":current}
+        exec(self.actual_nodes("api_post"),ns)
+        body={"cursor":cursor,"limit":100}
+        with patch.object(urllib.request,"urlopen",open_url),patch.object(time,"sleep"),contextlib.redirect_stdout(io.StringIO()):
+            try:ns["api_post"]("/v4/posting/fbs/list",body,{})
+            except RuntimeError as exc:return calls,body["limit"],str(exc)
+        return calls,body["limit"],None
+    def test_first_dom_timeout_adapts_without_extra_attempts(self):
+        self.assertEqual(self.retry()[:2],([100,50,25],25))
+        calls,limit,error=self.retry(error_count=5)
+        self.assertEqual(calls,[100,50,25,25,25]);self.assertIsNotNone(error)
+        self.assertIn('fbs_limit = body["limit"]',WF)
+        self.assertIn('"limit": fbs_limit, "cursor": cursor',WF)
+    def test_cursor_other_cabinet_and_closed_days_unchanged(self):
+        for kw in ({"cursor":"opaque"},{"cabinet":"2"},{"current":False}):
+            self.assertEqual(self.retry(**kw)[:2],([100,100,100],100))
+    def test_429_retry_without_limit_change_403_no_retry(self):
+        self.assertEqual(self.retry(http=429)[:2],([100,100,100],100))
+        self.assertEqual(self.retry(http=403)[0],[100])
+    def test_only_explicit_complete_empty_terminal_response(self):
+        ns={};exec(self.actual_nodes("explicit_empty_terminal"),ns)
+        empty=ns["explicit_empty_terminal"]
+        self.assertTrue(empty({"postings":[],"has_next":False}))
+        self.assertTrue(empty({"result":{"postings":[],"has_next":False}}))
+        for bad in ({"postings":[]},{"postings":[],"has_next":0},{"postings":[],"has_next":True},
+                    {"result":{"postings":[],"has_next":False},"has_next":True},
+                    {"postings":None,"has_next":False},{"postings":[{}],"has_next":False}):
+            self.assertFalse(empty(bad))
+    def test_both_flows_empty_stops_before_native_writer(self):
+        node=next(n for n in ast.walk(self.publish_tree()) if isinstance(n,ast.If) and "explicit_empty_flows" in ast.unparse(n.test) and "OZON_CURRENT_EMPTY_RECEIVER_CONTRACT_REQUIRED" in ast.unparse(n))
+        code=compile(ast.Module(body=[node],type_ignores=[]),"<actual-empty-source-fence>","exec")
+        ns={"current_orders_only":True,"records_by_key":{},"store_postings":0,"explicit_empty_flows":{"FBO","FBS"},
+            "cabinet":"1","coverage_to":"2027-01-01"}
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out),self.assertRaisesRegex(SystemExit,"OZON_CURRENT_EMPTY_RECEIVER_CONTRACT_REQUIRED"):
+            exec(code,ns)
+        self.assertIn("native_write=false",out.getvalue())
+        for extra in ({"explicit_empty_flows":{"FBS"}},{"store_postings":1},{"records_by_key":{"any":1}},{"current_orders_only":False}):
+            exec(code,dict(ns,**extra))
+
 if __name__=="__main__":unittest.main()
 
