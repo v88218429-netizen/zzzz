@@ -597,6 +597,19 @@ jobs:
 
           repo = os.environ["GITHUB_REPOSITORY"]
           token = os.environ["GH_TOKEN"]
+          # publish explicitly excludes attempts 2 and 3. Never queue a child
+          # that cannot execute; leave the failed checkpoint open for proof.
+          def recovery_open(reason, attempt, store="unknown", phase="unknown"):
+              print("WB_RECOVERY_OPEN=reason:"+reason+";attempt:"+str(attempt)+";store:"+store+";phase:"+phase+";native_commit:unverified;scheduled_check:unchanged", flush=True)
+          def recovery_attempt_allowed(value):
+              if value not in ("0", "1", "2", "3"):
+                  return None
+              return int(value) if int(value) < 1 else None
+          attempt_input = os.environ.get("RECOVERY_ATTEMPT", "0") or "0"
+          attempt = recovery_attempt_allowed(attempt_input)
+          if attempt is None:
+              recovery_open("retry_budget_max1" if attempt_input in ("1","2","3") else "invalid_attempt", attempt_input)
+              raise SystemExit(0)
           store = os.environ.get("RECOVERY_STORE", "all")
           phase = os.environ.get("RECOVERY_PHASE", "summary") or "summary"
           recovery_wait = 0
@@ -744,10 +757,40 @@ jobs:
           except Exception as exc:
               reason = "HTTP_" + str(exc.code) if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
               print("WB_RECOVERY_MATRIX_LOG=unavailable;reason="+reason, flush=True)
-          attempt = int(os.environ.get("RECOVERY_ATTEMPT", "0") or "0")
-          if attempt >= 3:
-              print("WB_AUTOMATIC_RECOVERY=paused;attempt="+str(attempt)+";reason=bounded_retry_budget;scheduled_checkpoint_resume=enabled", flush=True)
-              raise SystemExit(0)
+          def eligible_recovery_phase(store, candidate, today):
+              if store not in ("sanych_wb", "hozyayushka_wb"):
+                  return False
+              # This exact main publisher declares summary_phases=["summary"].
+              # AP legacy summary is not a bounded recovery; monthly/weekly
+              # summary aliases would silently fall back to it. Keep OPEN.
+              if candidate == "summary":
+                  return store == "hozyayushka_wb"
+              if candidate in ("rnp_week", "rnp_month", "dashboard"):
+                  return True
+              match = re.fullmatch(r"rnp_day_(\d{4})_(\d{2})_(\d{2})_(\d{2})", candidate or "")
+              if not match:
+                  return False
+              y,m,start,end = map(int, match.groups())
+              try:
+                  first = date(y,m,start)
+                  last = date(y,m,end)
+              except ValueError:
+                  return False
+              return date(2026,9,1) <= first <= today and first == last
+          phase_witnesses = {}
+          for match in globals().get("failures", []):
+              failed_store, failed_phase = match.group(1).strip(), match.group(2).strip()
+              if failed_store not in globals().get("blocked_stores", set()):
+                  phase_witnesses.setdefault(failed_store, set()).add(failed_phase)
+          for recovery_store in recovery_stores:
+              candidate = phase_by_store.get(recovery_store)
+              observed_phases = phase_witnesses.get(recovery_store, set())
+              if observed_phases != {candidate} or not candidate:
+                  recovery_open("conflicting_phase" if len(observed_phases)>1 else "exact_store_phase_unproven", attempt, recovery_store, "unknown")
+                  raise SystemExit(0)
+              if not eligible_recovery_phase(recovery_store, candidate, date.today()):
+                  recovery_open("unsupported_or_unbounded_phase", attempt, recovery_store, candidate or "unknown")
+                  raise SystemExit(0)
           if not recovery_wait:
               recovery_wait = min(600, 15 * (2 ** min(6, max(0, attempt))))
               recovery_wait_reason = "bounded_exponential_backoff"
@@ -755,7 +798,7 @@ jobs:
           time.sleep(recovery_wait)
           url = "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/workflows/wb-sellmonitor-finance-publish.yml/dispatches"
           runs_url = "https://api.github.com/repos/" + repo + "/actions/workflows/wb-sellmonitor-finance-publish.yml/runs?branch=" + urllib.parse.quote(os.environ["RECOVERY_REF"], safe="") + "&event=workflow_dispatch&per_page=20"
-          recovery_attempt = min(3, int(os.environ.get("RECOVERY_ATTEMPT", "0")) + 1)
+          recovery_attempt = attempt + 1
           for recovery_store in recovery_stores:
               recovery_phase = phase_by_store.get(recovery_store, phase) if recovery_store != "all" else phase
               before_runs = json.loads(api_get(runs_url)).get("workflow_runs", [])
@@ -796,5 +839,9 @@ jobs:
                   time.sleep(2)
               if not child:
                   raise SystemExit("WB_RECOVERY_CHILD_RUN_NOT_VISIBLE:store:" + recovery_store)
-              print("WB_RECOVERY_CHILD_RUN=id:" + str(child.get("id")) + ";status:" + str(child.get("status")) + ";conclusion:" + str(child.get("conclusion") or "pending") + ";store:" + recovery_store + ";phase:" + phase, flush=True)
+              print("WB_RECOVERY_CHILD_RUN=id:" + str(child.get("id")) + ";status:" + str(child.get("status")) + ";conclusion:" + str(child.get("conclusion") or "pending") + ";store:" + recovery_store + ";phase:" + recovery_phase, flush=True)
+              # A child run existing is not a successful publish or native commit.
+              # Leave checkpoint OPEN until exact terminal publish leg and native
+              # digest/readback proof are independently verified.
+              recovery_open("child_pending_native_commit" if child.get("status") != "completed" else "child_terminal_native_commit_unverified", recovery_attempt, recovery_store, recovery_phase)
           PY

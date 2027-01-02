@@ -1,0 +1,32 @@
+name: Sanych owner preflight (read-only)
+on:
+  pull_request:
+    paths:
+      - "sellmonitor_github_worker/sanych_owner_preflight.py"
+      - ".github/workflows/wb-sanych-owner-preflight.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: sanych-owner-preflight-read-only
+  cancel-in-progress: false
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 sellmonitor_github_worker/sanych_owner_preflight.py --self-test
+  owner-inspect:
+    if: github.event_name == 'workflow_dispatch'
+    needs: synthetic
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect existing deployment and immutable project versions
+        run: python3 sellmonitor_github_worker/sanych_owner_preflight.py --read-only
